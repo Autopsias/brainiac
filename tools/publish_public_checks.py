@@ -161,13 +161,9 @@ def suite_parallel_args(python: str) -> tuple[list[str], str]:
 # The canonical parallel suite invocation (AGENTS.md §8). `--dist loadfile`
 # keeps every test in one FILE on one worker, which is what makes the parallel
 # run stable — the fcntl lock tests, the autouse env isolation and the node
-# suite all assume file-local ordering. Measured 2026-08-13: 14:53 sequential
-# -> ~3:15 parallel, identical pass set. The one deselect asserts against LIVE
-# host COS ledgers and is machine-bound by design; it is deselected in the
-# sequential gates too, so parallel coverage equals sequential coverage.
-SUITE_DESELECT = (
-    "tests/test_cos_runverify_body_corpus.py::"
-    "test_corpus_join_zero_false_positives_across_every_real_historical_run")
+# suite all assume file-local ordering. Empty now that COS corpus tests live in
+# `brainiac-cos`.
+SUITE_DESELECT: str = ""
 
 
 SUITE_CACHE = Path(__file__).resolve().parents[1] / "_evidence" / "releases" / ".suite-pass.json"
@@ -215,9 +211,9 @@ def phase_tests(worktree: Path, *, reuse_pass_for_sha: str | None = None) -> str
         if cached:
             return f"{cached} [reused: same commit {reuse_pass_for_sha[:9]} passed earlier this release]"
     parallel_args, mode = _pp.suite_parallel_args(sys.executable)
+    deselect_args = ["--deselect", SUITE_DESELECT] if SUITE_DESELECT else []
     proc = _pp._run(
-        [sys.executable, "-m", "pytest", "-q", *parallel_args,
-         "--deselect", SUITE_DESELECT],
+        [sys.executable, "-m", "pytest", "-q", *parallel_args, *deselect_args],
         cwd=worktree, timeout=3600)
     # stdout AND stderr: pytest reports a startup failure on stderr, and a
     # summary built from stdout alone came back blank (v0.20.23 dry run).
@@ -313,19 +309,19 @@ def scanner_self_test(terms: list[str], scan=_scan_tree) -> None:
 
 
 def _no_cos_gate(checker: Path, args: list[str], cwd: Path, what: str) -> None:
-    """ADR 0013: the public release carries no COS (the private email assistant).
-    `export_check_no_cos.py` is the one judge; a missing checker fails too."""
+    """Clean-room release gate: public exports/dists carry zero private/COS files.
+    `check_cleanroom_dist.py` is the one judge; a missing checker fails too."""
     proc = _pp._run([sys.executable, str(checker), *args], cwd=cwd)
     if proc.returncode != 0:
         tail = "\n".join(f"{proc.stdout or ''}\n{proc.stderr or ''}".strip().splitlines()[-40:])
-        raise _pp.PublishError(f"{what} carries the COS (exit {proc.returncode}) — "
+        raise _pp.PublishError(f"{what} failed clean-room check (exit {proc.returncode}) — "
                                f"hard gate, no override:\n{tail}")
 
 
 def assert_dist_has_no_cos(export_dir: Path, artifacts: list[Path]) -> None:
-    """The built wheel and sdist: no COS path, import or call. Runs after the
-    build AND again before the first upload, so a resumed run re-checks too."""
-    _no_cos_gate(export_dir / "tools" / "export_check_no_cos.py",
+    """The built wheel and sdist: no private COS path, import or runbook. Runs after
+    the build AND again before the first upload, so a resumed run re-checks too."""
+    _no_cos_gate(export_dir / "tools" / "check_cleanroom_dist.py",
                  ["--dist", *map(str, artifacts)], export_dir, "the built wheel/sdist")
 
 
@@ -343,7 +339,7 @@ def phase_export(worktree: Path, scratch: Path, denylist: Path) -> Path:
         raise _pp.PublishError(
             f"contamination scan found {hits} hit(s) in the export tree — "
             f"hard gate, no override; scrub the tracked files and re-tag")
-    _no_cos_gate(worktree / "tools" / "export_check_no_cos.py",
+    _no_cos_gate(worktree / "tools" / "check_cleanroom_dist.py",
                  ["--export-dir", str(export_dir)], worktree, "the export tree")
     return export_dir
 

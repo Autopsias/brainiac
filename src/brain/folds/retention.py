@@ -5,12 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from .context import MaintenanceRun
-from .. import (_optional, deliverables_ledger, deliverables_previous,
+from .. import (deliverables_ledger, deliverables_previous,
                 deliverables_shelf, maintenance, querylog)
-
-# ADR 0013: the COS corpus exists only where COS does.
-if _optional.cos_available():
-    from .. import cos_corpus
 
 
 class RetentionFoldsMixin:
@@ -41,8 +37,6 @@ class RetentionFoldsMixin:
                             "inspect hook plugin and re-run maintain",
                         )
                     )
-        elif _optional.cos_available():
-            self.cos_corpus_retention_fold(run)
         self.deliverables_previous_retention_fold(run)
 
     def duplicate_retention_fold(self, run: MaintenanceRun) -> None:
@@ -123,56 +117,6 @@ class RetentionFoldsMixin:
                 maintenance.blocked_item(
                     f"query-log retention fold failed: {exc}",
                     "host query ledger",
-                    "next maintain run",
-                )
-            )
-
-    def cos_corpus_retention_fold(self, run: MaintenanceRun) -> None:
-        """Prune whole expired COS corpus runs using the real UTC clock."""
-        try:
-            result = cos_corpus.prune(self.vault)
-            run.results["cos_corpus_retention"] = result
-            if not run.dry_run and not result["errors"]:
-                run.state[cos_corpus.PRUNE_MARKER] = {
-                    "last_run": cos_corpus.cos.utcnow().date().isoformat()
-                }
-            if result["errors"]:
-                run.blocked.append(
-                    maintenance.blocked_item(
-                        "COS capture-corpus retention did not complete: "
-                        f"{'; '.join(result['errors'][:3])} — expired mail bodies "
-                        "are still on disk and status will keep reporting retention "
-                        "as not run here",
-                        "COS capture corpus",
-                        "next maintain run",
-                    )
-                )
-            if result["pruned"]:
-                run.auto_fixed.append(
-                    maintenance.auto_fixed_item(
-                        "cos-corpus-retention",
-                        "COS capture corpus",
-                        f"pruned {len(result['pruned'])} corpus file(s) older than "
-                        f"{result['retention_days']}d",
-                    )
-                )
-            if result["held"]:
-                run.action_required.append(
-                    maintenance.action_required_item(
-                        f"{len(result['held'])} expired capture corpus/corpora are "
-                        "past retention but never closed",
-                        "an unclosed corpus is never auto-deleted — its capture stage "
-                        "may still hold the file open",
-                        "confirm no run is writing them, then `brain cos-corpus-close "
-                        "<run>` so they age out",
-                        "COS capture corpus",
-                    )
-                )
-        except Exception as exc:
-            run.blocked.append(
-                maintenance.blocked_item(
-                    f"COS capture-corpus retention fold failed: {exc}",
-                    "COS capture corpus",
                     "next maintain run",
                 )
             )

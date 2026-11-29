@@ -5,8 +5,6 @@ import os
 import sys
 from pathlib import Path
 
-from . import _optional
-
 class HostPathUnsafe(RuntimeError):
     """A path that must be host-private resolves somewhere a Cowork VM can see.
 
@@ -377,11 +375,7 @@ def warn_if_lock_dir_fallback(vault: str | os.PathLike[str] | None = None) -> No
                     provider, "log_ingest_defect",
                     vault_root(vault), "host-lock-dir-fallback", full_message,
                 )
-        elif _optional.cos_available():
-            from . import cos
-
-            cos.log_defect(vault, "host-lock-dir-fallback", full_message)
-        else:  # no COS defect log in this engine (ADR 0013): say it on stderr
+        else:
             sys.stderr.write(f"brain: host-lock-dir-fallback: {full_message}\n")
     except Exception:  # noqa: BLE001 — diagnosis must never break the lock path
         pass

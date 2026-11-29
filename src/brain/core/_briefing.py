@@ -12,7 +12,6 @@ from ._shared import (
     source_repo_root,
     vault_writer_lock,
 )
-from .. import _optional
 
 
 class _CoreBriefingMixin:
@@ -175,9 +174,6 @@ class _CoreBriefingMixin:
                         if cand is not None:
                             cos_liveness = cand
                             break
-                elif _optional.cos_available():
-                    from .. import cos as cos_mod
-                    cos_liveness = cos_mod.batch_liveness(self.vault)
             except Exception:  # noqa: BLE001 — a liveness read never breaks the brief
                 cos_liveness = None
 

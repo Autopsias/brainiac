@@ -133,9 +133,18 @@ EXCLUDE_PREFIXES = (
     # Private architecture & extraction docs (excluded from public export,
     # 2026-11-26): internal multi-plan specification and live vault paths.
     "SPEC.md",
+    # Private plan acceptance reports (excluded 2026-11-28): record internal
+    # multi-repo SHAs, private COS verification, and owner release checklists.
+    "docs/acceptance/",
     # Private Plan 2 Step 4 live cutover runbook (references private COS paths,
     # launchd jobs, rollback-export, and host-private cos-state.sqlite).
     "docs/operations/p2-step4-cutover-runbook.md",
+    # Private COS extraction manifest and ADRs (moved from retired COS_EXCLUDES
+    # in cos-06 once COS code was stripped from profile-a-brain).
+    "docs/cos-",
+    "docs/cos-extraction-manifest.json",
+    "docs/adr/0013-public-export-excludes-cos.md",
+    "docs/adr/0015-cos-extraction-and-off-mount-state.md",
 )
 
 # Suffix excludes (fixed 2026-07-12): session evidence artifacts carry raw
@@ -145,58 +154,6 @@ EXCLUDE_PREFIXES = (
 # real terms into the export tree. Any `-evidence.md` is an internal artifact;
 # never ship it. (Root-cause fix accompanies scrubbing the tracked files.)
 EXCLUDE_SUFFIXES = ("-evidence.md",)
-
-# ADR 0013 (2026-09-22, owner decisions): the public product is the second
-# brain. The COS (Chief of Staff — the private email assistant: nightly
-# mailbox run, drafts, morning sheet, read-back, email bridge) stays private.
-# One tree carries both; THIS list is the one place that says which files are
-# the COS, and every export drops them. `tools/export_check_no_cos.py` reads
-# it from here and proves the result. Each prefix was checked against every
-# tracked path: nothing that is not COS starts with any of them.
-# NOT COS: `src/brain/ingest/handlers/email.py`, the generic `.eml` file
-# handler — a saved email dropped in inbox/ is ingested like any other file.
-COS_EXCLUDES = (
-    "src/brain/cos/",
-    "src/brain/cos_",
-    "src/brain/cli_cmds/cos_",
-    "src/brain/core/_cos_facade.py",
-    "src/brain/folds/cos.py",
-    # ADR 0013 §5: the commitment spine writes into COS folders and feeds its
-    # grounding pack; core reaches it only through guarded calls (s03).
-    "src/brain/spine.py",
-    "src/brain/spine_render.py",
-    "src/brain/_assets/tools/cos_",
-    "src/brain/_assets/cos/",
-    "src/brain/_assets/overlay/template/cos/",
-    "tools/cos_",
-    "tools/launchd/com.brainiac.cos-",
-    "tools/launchd/install-cos-jobs.sh",
-    "tools/launchd/reload-cos-nightly.sh",
-    "scripts/cos-",
-    "overlay/template/cos/",
-    "docs/cos-",
-    "docs/cos-extraction-manifest.json",
-    "docs/adr/0013-public-export-excludes-cos.md",
-    "eval/cos_",
-    "eval/configs/cos-",
-    "eval/fixtures/build_cos_corpus_synthetic.py",
-    "eval/fixtures/cos-",
-    ".claude/skills/chief-of-staff/",
-    ".claude/skills/cos-nightly/",
-    ".agents/skills/chief-of-staff/",
-    "plugins/brainiac-extras/skills/chief-of-staff/",
-    # ADR 0013 §5 rulings applied in s04: the pre-commit guard that stops a
-    # commit while a COS night runs, and the COS sheet-listener ADR.
-    "tools/check_no_live_nightly.sh",
-    "docs/adr/0014-sheet-session-listener.md",
-    # ADR 0015 (2026-11-26): private COS extraction architecture & security triage.
-    "docs/adr/0015-cos-extraction-and-off-mount-state.md",
-)
-
-
-def is_cos_path(rel: str) -> bool:
-    """True when a repo-relative path is COS by the rule set above."""
-    return rel.startswith(COS_EXCLUDES)
 
 
 def tracked_files(repo_root: Path) -> list[str]:
@@ -208,13 +165,26 @@ def tracked_files(repo_root: Path) -> list[str]:
     paths = [p for p in out.decode("utf-8").split("\0") if p]
     return [p for p in paths
             if not p.startswith(EXCLUDE_PREFIXES)
-            and not p.endswith(EXCLUDE_SUFFIXES)
-            and not is_cos_path(p)]
+            and not p.endswith(EXCLUDE_SUFFIXES)]
+
+
+def dry_run_check(repo_root: Path) -> list[str]:
+    """Enumerate clean-room paths without writing and verify zero excluded files."""
+    files = tracked_files(repo_root)
+    leaked = [p for p in files if p.startswith(EXCLUDE_PREFIXES) or p.endswith(EXCLUDE_SUFFIXES)]
+    if leaked:
+        raise SystemExit(f"FAIL: excluded path(s) in tracked export list: {leaked[:10]}")
+    from check_cleanroom_dist import check_static
+
+    static_hits = check_static(repo_root)
+    if static_hits:
+        raise SystemExit(f"FAIL: static clean-room check found issues: {static_hits[:10]}")
+    return files
 
 
 def export(repo_root: Path, output_dir: Path) -> list[str]:
     # Refuse a folder that already holds files: the copy below never deletes,
-    # so an old export's COS files (or any file dropped since) would survive
+    # so an old export's files (or any file dropped since) would survive
     # into this one and ship.
     if output_dir.exists() and (not output_dir.is_dir() or any(output_dir.iterdir())):
         raise SystemExit(f"FAIL: --output {output_dir} is not empty; export into a new or empty folder")
@@ -228,8 +198,7 @@ def export(repo_root: Path, output_dir: Path) -> list[str]:
         shutil.copy2(src, dst)
         manifest.append(rel)
 
-    # Shared files whose private copy must keep COS get a COS-free public copy.
-    write_public_copies(repo_root, output_dir, set(manifest), is_cos_path)
+    write_public_copies(repo_root, output_dir, set(manifest))
     assert_exported_version_stamp(output_dir)
 
     manifest.sort()
@@ -268,11 +237,19 @@ def assert_exported_version_stamp(output_dir: Path) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", required=True, help="destination directory for the export tree")
+    parser.add_argument("--output", help="destination directory for the export tree")
+    parser.add_argument("--dry-run", action="store_true", help="check export policy without writing files")
     parser.add_argument("--repo-root", default=str(REPO_ROOT), help="repo root to export from (default: this repo)")
     args = parser.parse_args()
 
-    manifest = export(Path(args.repo_root).resolve(), Path(args.output).resolve())
+    repo_root = Path(args.repo_root).resolve()
+    if args.dry_run:
+        files = dry_run_check(repo_root)
+        print(f"Dry run OK: {len(files)} clean-room files selected, 0 excluded leaks")
+        return 0
+    if not args.output:
+        parser.error("--output is required unless --dry-run is specified")
+    manifest = export(repo_root, Path(args.output).resolve())
     print(f"Exported {len(manifest)} files to {args.output}")
     return 0
 

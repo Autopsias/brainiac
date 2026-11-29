@@ -33,7 +33,6 @@ from pathlib import Path
 from typing import Any
 
 from . import config as _config
-from . import _optional
 from .alerts_staging import (  # noqa: F401 — re-exported for callers/tests
     _UNTRIAGED_FALLBACK,
     _UNTRIAGED_PREFIX_FALLBACK,
@@ -244,19 +243,9 @@ def _extension_vault_alerts(
                     f"host hook vault_alerts failed: {type(exc).__name__}: {exc}",
                     name,
                 ))
-    elif _optional.cos_available():
-        if role != "vm":
-            from . import cos_runverify as _cos_alerts         # noqa: PLC0415
-            heartbeat = _cos_alerts.sheet_heartbeat(
-                vault,
-                now=datetime.datetime.combine(
-                    today, datetime.time(12, 0), tzinfo=datetime.timezone.utc),
-            )
-            if heartbeat.get("firing"):
-                out.append(_alert("cos:sheet-heartbeat", heartbeat["text"], name))
-    elif (vault / "cos-ops").is_dir() or _config.cos_ops_dir(vault).is_dir():
-        out.append(_alert("cos:code-missing", "this vault runs the COS nightly, but the "
-                          "installed engine has no COS code — reinstall the private build",
+    elif role != "vm" and ((vault / "cos-ops").is_dir() or _config.cos_ops_dir(vault).is_dir()):
+        out.append(_alert("cos:code-missing", "this vault runs the COS nightly, but no "
+                          "COS host hook provider is registered — install/enable brainiac-cos",
                           name))
     if role != "vm" and _host_hooks.providers_with(all_hooks, "private_state_warnings"):
         for warning in _config.collect_private_state_warnings(vault, hooks=all_hooks):

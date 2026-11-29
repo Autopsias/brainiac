@@ -7,6 +7,19 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.22.0] — 2026-11-28
+### Added
+- **Repeated searches answer in about half a second.** The first read command (`search`, `get`, `recent`, `grep`, `dossier` and the other read verbs) starts a resident engine that keeps the models loaded; the next commands use it. Measured on a real vault: a search without rerank went from 2.45 s to 0.56 s, with rerank from 9.76 s to 5.04 s. The output is byte-identical and the classification filter still applies. The engine holds about 2.8 GB once the reranker loads and stops after 120 idle seconds (`$BRAIN_WARM_ENGINE_IDLE_S`); `BRAIN_WARM_ENGINE=0` turns it off. Changed code on disk, a different `BRAIN_` environment, `--role vm` or Windows run the command in-process as before.
+
+### Removed
+- **Completed Chief-of-Staff extraction (`0.22.0`, ADR-0015 Step 5).** Stripped all extracted `src/brain/cos/`, legacy `_optional.cos_available()` fallbacks, COS core mixins, and the 17 top-level `cos`/`cos-*` CLI verbs (`VM_ALLOWED` 23 → 22), while retaining allowlisted `brain.host_hooks` (`HostHookProvider`) dispatch for companion plugins (`brainiac-cos`).
+
+### Fixed
+- **A crashing attachment parser no longer stops the ingest run.** Each attachment is parsed in a child process. A crash quarantines that one file as `parser_crashed`, a hang past `$BRAIN_PARSE_TIMEOUT_S` (900 s) as `parser_timeout`, and the run goes on. The child runs as the same account: it contains crashes and hangs, not a parser exploit. It adds about 0.5 to 2 s per file; `BRAIN_PARSE_ISOLATION=0` parses in-process.
+- **Images are decoded only as PNG, JPEG, WEBP, GIF, BMP or TIFF.** A file with another image format inside is quarantined as `image_open_error` instead of reaching one of Pillow's rarely used decoders.
+- **A slow search returns results instead of timing out.** The desktop app cuts every tool call at 60 s, and a multi-language search under machine load ran past that, so the caller got "Request timed out" and no results. `search` (CLI and broker) now has a 50 s deadline (`$BRAIN_SEARCH_DEADLINE_S`, `0` turns it off). Past it, the search skips the re-order passes it has not started, waits for a running pass only until the deadline, and stops waiting for a model slot. It then returns the order it has, with a `deadline` block in the JSON output. Maintenance and eval searches keep the old behaviour. For the CLI the deadline starts after start-up, so process start and model load do not count.
+- **Upgrading over an older COS-bearing install no longer leaves a stale `brain.cos` namespace package (`pip#11835`).** `refresh_engine_channel` now prunes orphan `site-packages/brain/cos/__pycache__/` directories on upgrade, and `brain doctor` flags any leftover orphan directory as stale with `/brainiac-update` remediation.
+
 ## [0.21.0] — 2026-11-27
 ### Added
 - **Public host-extension APIs and allowlisted `brainiac.host_hooks` seam (`0.21.0`).** Exposed `brain.lock.{open_lock_fd,try_lock,unlock,advisory_file_lock}`, `brain.atomic_temp.write_bytes_durable`, `brain.config.app_data_base`, `BrainCore.{read_inbox,write_inbox,require_host,append_hot_entry}`, generic non-core overlay validation, and the host-only allowlisted `brain.host_hooks` (`HostHookProvider` + `load_host_hooks`) extension seam.

@@ -68,7 +68,7 @@ NOTE_CREATION_POLICIES: dict[str, dict[str, str]] = {
     "draft_drain._sign_wal_index_candidate": {
         "path": "draft_drain.DraftDrainMixin._sign_wal_index_candidate "
                 "(drain-on-invoke promotion of capture-inbox/ drafts — VM "
-                "draft_capture, cos-propose, auto-capture holds all land here)",
+                "draft_capture and approved-queue proposals land here)",
         "kind": "autolinked",
         "reason": "sweep-promotion runs autolink.apply_autolinks on the "
                   "draft body before signing (LNK-01)",
@@ -148,17 +148,6 @@ NOTE_CREATION_POLICIES: dict[str, dict[str, str]] = {
         "kind": "exempt",
         "reason": "crash-recovery rewrite restoring a note's pre-transaction "
                   "content — not note creation",
-    },
-    "cos._hold_undo._retire_signed_note": {
-        "path": "cos/_hold_undo.py _retire_signed_note (undo of an "
-                "ALREADY-SIGNED auto-captured note, HARDENED:codex-9)",
-        "kind": "exempt",
-        "reason": "stamps retired/retired_date/retired_reason on an EXISTING "
-                  "note through the audited write path — a retirement, not a "
-                  "new note body. Deliberately NOT the supersession keys: an "
-                  "undo has no successor, and is_latest_version/"
-                  "superseded_date without superseded_by is a shape "
-                  "tools/validate.py rejects (AGENTS.md §2)",
     },
     "interview_apply.append_section": {
         "path": "interview_apply.append_section (the owner-interview lane, "

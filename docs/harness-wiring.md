@@ -74,7 +74,7 @@ reaches that same paragraph; none re-states it.
 | **Claude Code (CLI)** | `CLAUDE.md` → `@AGENTS.md` import | Host shell CLI | Bash tool: `brain …` |
 | **Claude Desktop — Code tab** | `CLAUDE.md` → `@AGENTS.md` (same repo file) | Host shell CLI | its shell: `brain …` |
 | **Gemini CLI** | `.gemini/settings.json` sets `contextFileName=AGENTS.md` | Host shell CLI | shell: `brain …` |
-| **Cowork (Desktop VM)** | workspace-root `CLAUDE.md` auto-loaded at session start; contract INLINED in the marked BRAIN-CONTRACT block (@imports don't expand in Cowork). Probe: send `contract?` → `[brain contract loaded] [contract inlined]` = healthy; session-prompt paste = fallback | **Desk MCP (`brain-mcp`)** | Host-run 17-tool `brain-mcp` stdio broker (see below); local CLI only for `cos-propose` and optional staging probes |
+| **Cowork (Desktop VM)** | workspace-root `CLAUDE.md` auto-loaded at session start; contract INLINED in the marked BRAIN-CONTRACT block (@imports don't expand in Cowork). Probe: send `contract?` → `[brain contract loaded] [contract inlined]` = healthy; session-prompt paste = fallback | **Desk MCP (`brain-mcp`)** | Host-run 17-tool `brain-mcp` stdio broker (see below); local CLI only for optional staging probes |
 | **Headless weekly synthesis (`scripts/brain-synthesis.sh`)** | Host-generated strict settings + MCP config | **Desk MCP (`brain-mcp`)** | Fail-closed OS sandbox (no Bash, no network); 5 read-only, `Internal`-capped MCP tools (`search`, `get`, `recent`, `bases_query`, `dossier`) over `brain-mcp` (`BRAIN_ROLE=vm`, `BRAIN_MAX_EGRESS_TIER=Internal`). (Opt-in Codex synthesis uses host-prepared packets with no MCP — see `docs/operations/codex-synthesis.md`.) |
 | **Claude Desktop — Chat tab** | (cannot run a command) | **Desk MCP (`brain-mcp`)** | Host-run 17-tool `brain-mcp` stdio broker via `.mcpb` extension (`docs/install/README.md` Path G) or `brain connect --client claude-desktop` |
 
@@ -124,9 +124,9 @@ the same `core.search_multi`, and `vault_languages` publishes the derived
 language census so desk callers can tell whether AGENTS.md §5 rule 3 applies.
 Full entry-point matrix: `docs/query-variant-entry-points.md`.
 
-### CLI `VM_ALLOWED` (23 verbs) vs `brain-mcp` desk (`17` tools) parity table
+### CLI `VM_ALLOWED` (22 verbs) vs `brain-mcp` desk (`17` tools) parity table
 
-Authority in code: `brain.cli.VM_ALLOWED` (23 CLI verbs) and
+Authority in code: `brain.cli.VM_ALLOWED` (22 CLI verbs) and
 `brain.mcp_adapter.TOOLS` (`14 READ_TOOLS` + `3 WRITE_TOOLS` = 17 MCP tools).
 Every host-only commit/rebuild verb (`write`, `sync`, `maintain`, `rebuild`,
 `ingest`, `curate`, `health`, `integrity`, `verify-audit`, `graph-report`,
@@ -153,7 +153,6 @@ etc.) is absent from both.
 | *(not in `VM_ALLOWED`)* | `unsupersede` | `WRITE` | `supersession` | Restore retired note version (SUP-01) |
 | `brief` | *(no desk tool)* | CLI-only | — | Local CLI only |
 | `check-egress` | *(no desk tool)* | CLI-only | — | Local egress check |
-| `cos-propose` | *(no desk tool)* | CLI-only | — | COS ingress; invoked locally by COS Cowork bundle |
 | `digest` | *(no desk tool)* | CLI-only | — | Local CLI only |
 | `doctor` | *(no desk tool)* | CLI-only | — | Local staging probe only (see `/vm-doctor`) |
 | `draft-capture` | *(use `capture`)* | CLI-only | — | Legacy CLI spelling; desk serves `capture` |
@@ -163,9 +162,9 @@ etc.) is absent from both.
 | `status` | *(no desk tool)* | CLI-only | — | Local staging probe only (see `/vm-doctor`) |
 
 Summary counts: **13** verbs are on both CLI `VM_ALLOWED` and the desk,
-**10** CLI `VM_ALLOWED` verbs have no desk tool, and **4** desk tools (`inbox`,
+**9** CLI `VM_ALLOWED` verbs have no desk tool, and **4** desk tools (`inbox`,
 `vault_languages`, `supersede`, `unsupersede`) are not in CLI `VM_ALLOWED`
-(13 + 10 = 23 CLI; 13 + 4 = 17 MCP).
+(13 + 9 = 22 CLI; 13 + 4 = 17 MCP).
 
 ## Alert surfacing — `brain alerts`, and why it is not a hook
 

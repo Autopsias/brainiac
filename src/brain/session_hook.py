@@ -417,7 +417,7 @@ def check(claude_home: Path, spec: HookSpec = HOOKS[0]) -> tuple[str, str, str |
     is_win_guard = spec.script == GUARD_SCRIPT and _is_windows()
     present, found = _registration(
         _event_groups(_read_settings(claude_home / "settings.json") or {}, spec.event),
-        spec, managed_programs(claude_home, spec.script), windows=_is_windows())
+        spec, managed_programs(claude_home, spec.script), windows=_is_windows(), allow_wrapper=True)
     script_ready = True if is_win_guard else script.is_file()
     if script_ready and present and _matcher_ok(found, spec):
         broken = _pin_faults(script, spec)

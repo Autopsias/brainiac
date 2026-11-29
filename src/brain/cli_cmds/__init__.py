@@ -17,20 +17,11 @@ from . import index_storage, index_storage_parser
 from . import ingest_storage, ingest_storage_parser
 from . import presentation, presentation_parser
 from . import maintenance, maintenance_parser
-from .. import _optional, host_hooks
+from .. import host_hooks
 
-# The COS verbs register only when the private COS code is installed (ADR 0013).
 # HostHookProvider CLI groups are NEVER loaded at module import time because
 # `--role vm` is parsed only after `cli_cmds` is imported; callers that need
 # hook-provided CLI groups invoke `load_cli_hook_groups(role=..., vault=...)`.
-_COS_PARSERS: tuple[Any, ...] = ()
-_COS_RUNTIME: tuple[Any, ...] = ()
-if _optional.cos_available():
-    from . import cos_capture, cos_capture_parser
-    from . import cos_operations, cos_operations_parser
-
-    _COS_PARSERS = (cos_capture_parser, cos_operations_parser)
-    _COS_RUNTIME = (cos_capture, cos_operations)
 
 
 def load_cli_hook_groups(
@@ -64,7 +55,6 @@ PARSER_GROUPS = (
     versioning_parser,
     navigation_parser,
     owner_workflow_parser,
-    *_COS_PARSERS,
     index_storage_parser,
     ingest_storage_parser,
     presentation_parser,
@@ -80,7 +70,6 @@ RUNTIME_GROUPS = (
     versioning,
     navigation,
     owner_workflow,
-    *_COS_RUNTIME,
     index_storage,
     ingest_storage,
     presentation,

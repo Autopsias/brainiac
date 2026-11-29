@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextvars
 import sys
-from typing import Any
+from typing import Any, cast
 
 from .. import rerank as rerank_mod
+from .. import search_deadline
 
 
 def _requested_window(rerank_top: int) -> int:
@@ -56,10 +58,22 @@ def _run_reranker(
             index._rerank_executor = concurrent.futures.ThreadPoolExecutor(
                 max_workers=1, thread_name_prefix="brain-rerank"
             )
-        future = index._rerank_executor.submit(reranker.rerank, query, passages)
-        return future.result(timeout=rerank_mod.rerank_timeout_seconds()), True
-    except concurrent.futures.TimeoutError:
         timeout = rerank_mod.rerank_timeout_seconds()
+        left = search_deadline.remaining()
+        if left is not None and left <= 0:
+            search_deadline.mark_hit()
+            _warn_failure(index, reranker, "skipped: the search deadline passed")
+            return rerank_mod.NoopReranker().rerank(query, passages), False
+        if left is not None and left < timeout:
+            timeout = left
+        # copy_context: the worker's model-slot wait must see the deadline too.
+        future = index._rerank_executor.submit(
+            contextvars.copy_context().run, reranker.rerank, query, passages
+        )
+        return cast("list[float]", future.result(timeout=timeout)), True
+    except concurrent.futures.TimeoutError:
+        if search_deadline.expired():
+            search_deadline.mark_hit()
         _warn_failure(
             index,
             reranker,

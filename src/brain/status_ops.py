@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, config
-from . import _optional
 from .embed import ONNX_MODEL_SIZE_HINT, model_cache_ready
 from .index import SCHEMA_VERSION
 from .snapshot import snapshot_status
@@ -76,31 +75,22 @@ def _query_capture_status(core: Any) -> dict[str, Any]:
 def _cos_status(core: Any) -> dict[str, Any] | None:
     """Read extension/COS queue observability without crashing the status surface.
 
-    ``None`` when neither an approved HostHookProvider nor legacy COS code is present."""
+    ``None`` when no approved HostHookProvider supplies status data."""
     from . import host_hooks as _host_hooks
 
     hooks = _host_hooks.providers_with(
         _host_hooks.load_core_hooks(core), "status_extension",
     )
-    if hooks:
-        for provider in hooks:
-            try:
-                ext = _host_hooks.call_hook_method(
-                    provider, "status_extension", core, default=None,
-                )
-                if isinstance(ext, dict) and "data" in ext:
-                    return ext["data"]
-            except Exception as exc:
-                return {"error": f"{type(exc).__name__}: {exc}"}
-        return None
-    if not _optional.cos_available():
-        return None
-    try:
-        from . import cos
-
-        return cos.status_block(core.vault, core.role)
-    except Exception as exc:
-        return {"error": f"{type(exc).__name__}: {exc}"}
+    for provider in hooks:
+        try:
+            ext = _host_hooks.call_hook_method(
+                provider, "status_extension", core, default=None,
+            )
+            if isinstance(ext, dict) and "data" in ext:
+                return ext["data"]
+        except Exception as exc:
+            return {"error": f"{type(exc).__name__}: {exc}"}
+    return None
 
 
 def _deliverables_status(core: Any) -> dict[str, Any]:

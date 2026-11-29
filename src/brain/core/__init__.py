@@ -40,21 +40,12 @@ from ._briefing import _CoreBriefingMixin
 from ._health import _CoreHealthMixin
 from ._maintenance_state import _MaintenanceStateMixin
 from ._maintenance import _MaintenanceMixin
-from .. import _optional, host_hooks
+from .. import host_hooks
 
-# The COS mixins join BrainCore only in a COS build (ADR 0013).
 # HostHookProvider extensions are NEVER imported at module import time so an
 # explicit `BrainCore(role="vm")` or `--role vm` never loads external plugins;
 # callers inspect `load_core_hook_mixins(role=..., vault=...)` after role
 # resolution.
-_COS_FACADE: tuple[Any, ...] = ()
-_COS_FOLDS: tuple[Any, ...] = ()
-if _optional.cos_available():
-    from ._cos_facade import _CosFacadeMixin
-    from ..folds.cos import CosFoldsMixin
-
-    _COS_FACADE = (_CosFacadeMixin,)
-    _COS_FOLDS = (CosFoldsMixin,)
 
 
 _HOOKED_CORE_CLASSES: dict[tuple[type, tuple[type, ...]], type] = {}
@@ -71,7 +62,7 @@ def load_core_hook_mixins(
     return tuple(mixins)
 
 
-def _core_class_with_mixins(base_cls: type, mixins: tuple[type, ...]) -> type:
+def _core_class_with_mixins(base_cls: type, mixins: tuple[type, ...]) -> Any:
     key = (base_cls, mixins)
     cls = _HOOKED_CORE_CLASSES.get(key)
     if cls is None:
@@ -88,10 +79,8 @@ class BrainCore(
     _CoreBriefingMixin,
     _CoreHealthMixin,
     _MaintenanceStateMixin,
-    *_COS_FACADE,
     _MaintenanceMixin,
     DraftDrainMixin,
-    *_COS_FOLDS,
     DailyFoldsMixin,
     DeliverablesFoldsMixin,
     GoldenOpsMixin,

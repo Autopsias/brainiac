@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 
 from . import concealment
-from .base import (ExtractResult, Handler, density_gate, encrypted_office_gate,
+from .base import (IMAGE_FORMATS, ExtractResult, Handler, density_gate, encrypted_office_gate,
                    ocr_available, ocr_image, ooxml_expansion_gate, too_many_pixels)
 from .tables import rows_to_markdown
 
@@ -39,7 +39,7 @@ def _ocr_pictures(slide: object) -> str:
                 continue
             from PIL import Image
 
-            with Image.open(io.BytesIO(blob)) as img:
+            with Image.open(io.BytesIO(blob), formats=IMAGE_FORMATS) as img:
                 if too_many_pixels(img):
                     logger.warning("PPTX picture %sx%s exceeds the pixel cap; not OCRed", *img.size)
                     continue

@@ -9,6 +9,7 @@ from typing import Any
 from . import classification as cls
 from . import egress
 from . import querylog
+from . import search_deadline
 from .rerank import RERANK_TOP_DEFAULT, rerank_enabled
 
 
@@ -145,42 +146,45 @@ def dispatch_search(
     rerank_top = RERANK_TOP_DEFAULT
     variants = _variant_queries(args)
     include_retired = bool(args.get("include_retired", False))
-    if len(variants) > 1:
-        hits = [
-            hit.to_dict()
-            for hit in core.search_multi(
-                variants,
-                k=int(args.get("k", 10)),
-                rerank=use_rerank,
-                rerank_top=rerank_top,
-                include_retired=include_retired,
-            )
-        ]
-    elif capture_enabled:
-        trace_hits, trace = core.hybrid_search_with_trace(
-            str(args["query"]),
-            k=int(args.get("k", 10)),
-            rerank=use_rerank,
-            rerank_top=rerank_top,
-            include_retired=include_retired,
-        )
-        hits = [hit.to_dict() for hit in trace_hits]
-    else:
-        hits = [
-            hit.to_dict()
-            for hit in core.hybrid_search(
+    with search_deadline.started() as deadline:
+        if len(variants) > 1:
+            hits = [
+                hit.to_dict()
+                for hit in core.search_multi(
+                    variants,
+                    k=int(args.get("k", 10)),
+                    rerank=use_rerank,
+                    rerank_top=rerank_top,
+                    include_retired=include_retired,
+                )
+            ]
+        elif capture_enabled:
+            trace_hits, trace = core.hybrid_search_with_trace(
                 str(args["query"]),
                 k=int(args.get("k", 10)),
                 rerank=use_rerank,
                 rerank_top=rerank_top,
                 include_retired=include_retired,
             )
-        ]
+            hits = [hit.to_dict() for hit in trace_hits]
+        else:
+            hits = [
+                hit.to_dict()
+                for hit in core.hybrid_search(
+                    str(args["query"]),
+                    k=int(args.get("k", 10)),
+                    rerank=use_rerank,
+                    rerank_top=rerank_top,
+                    include_retired=include_retired,
+                )
+            ]
     surfaced, report = _filtered(hits, max_tier)
     redacted_ids = core.annotate_create_safety(
         str(args["query"]), surfaced, max_tier,
     )
     output: dict[str, Any] = {"results": surfaced, "egress": report}
+    if (hit := search_deadline.hit_report(deadline)) is not None:
+        output["deadline"] = hit
     if len(variants) > 1:
         output["variants"] = {"issued": variants, "fanout": True}
     dates = [hit.get("date", "") for hit in surfaced if hit.get("date")]

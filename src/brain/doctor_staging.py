@@ -8,75 +8,23 @@ import subprocess
 from pathlib import Path
 from typing import Any as Any, Callable, Optional
 
-from . import _optional
-
-# knowing which of two surfaces to look at. Getting that wrong produced two
-# false freeze alarms (runs 37 and 55): a pin ahead of the deployment silently
-# freezes every gated phase, and a readback pointed at the non-executing
-# surface manufactures the opposite remediation with confidence. This makes the
-# answer one command, from the SAME lane-resolution the run manifest stamps
-# with (`brain.cos_deploy`) — never a second copy of the rules.
-# --------------------------------------------------------------------------
 
 def check_cos_deployed_skill() -> dict | None:
-    """Lane-aware: what the next COS nightly will load, or why we can't tell.
+    """Lane-aware: what registered host hooks report for deployed COS skills.
 
-    NEVER gates the exit code. Most installs have no chief-of-staff deployment
-    at all, and an unresolved lane there is the correct, healthy answer — a
-    gating status would turn every such host falsely DEGRADED (the 2026-07-20
-    field failure this project has already paid for once). ``None`` (no row)
-    when the engine carries no COS code at all (ADR 0013).
+    NEVER gates the exit code. Returns ``None`` when no registered host hook
+    reports deployed COS skill rows.
     """
     from . import host_hooks as _host_hooks
 
     hooks = _host_hooks.providers_with(_host_hooks.load_host_hooks(), "doctor_rows")
-    if hooks:
-        for provider in hooks:
-            rows = _host_hooks.call_hook_method(
-                provider, "doctor_rows", {}, default=[],
-            ) or []
-            if rows:
-                return rows[0]
-        return None
-    if not _optional.cos_available():
-        return None
-    surface = "COS deployed skill (executing lane)"
-    try:
-        from . import cos_deploy
-    except Exception as exc:  # pragma: no cover - import guard only
-        return _row(surface, NOT_DETECTABLE, f"cos_deploy unavailable ({exc})")
-    try:
-        info = cos_deploy.deployed_skill()
-    except cos_deploy.LaneUnresolved as exc:
-        return _row(surface, NOT_DETECTABLE, str(exc))
-    except Exception as exc:
-        return _row(surface, NOT_DETECTABLE, f"readback failed ({exc})")
-
-    version = info.get("bundle_version") or "(unversioned)"
-    ext = info.get("extraction_rules_version") or "-"
-    detail = (f"{info['lane']} → {version} (extraction rules {ext}), "
-              f"sha {info['sha256'][:12]} — {info['path']}")
-    # The other surface is REPORTED, never counted. Naming it here is the whole
-    # point: it is what someone reads by mistake.
-    try:
-        store = cos_deploy.from_skill_store()
-        codex = cos_deploy.from_codex_automations()
-        support = cos_deploy.cowork_support(store, codex)
-    except Exception:  # fail-open: advisory probe; defaults to supported
-        support = {"supported": True, "store_versions": []}
-    remediation = None
-    if not support["supported"]:
-        held = ", ".join(support.get("store_versions") or []) or "(no bundle)"
-        detail += (f"; the Claude Desktop skill store holds {held} and is "
-                   "RETIRED as a version source — it does not execute")
-        remediation = ("if you want that surface usable again, upload the "
-                       "current bundle in Claude Desktop (owner-only click); "
-                       "until then readbacks of it return UNSUPPORTED")
-    return _row(surface, CURRENT, detail, remediation=remediation,
-                raw={"lane": info["lane"], "version": info.get("bundle_version"),
-                     "extraction_rules_version": info.get("extraction_rules_version"),
-                     "sha256": info["sha256"], "path": info["path"],
-                     "cowork_surface_supported": support["supported"]})
+    for provider in hooks:
+        rows = _host_hooks.call_hook_method(
+            provider, "doctor_rows", {}, default=[],
+        ) or []
+        if rows:
+            return rows[0]
+    return None
 
 
 # --------------------------------------------------------------------------

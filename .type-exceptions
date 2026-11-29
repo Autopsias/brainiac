@@ -68,7 +68,7 @@
     {
       "file": "src/brain/alerts.py",
       "rule": "unresolved-attribute",
-      "count": 2
+      "count": 1
     },
     {
       "file": "src/brain/audit.py",
@@ -86,29 +86,9 @@
       "count": 1
     },
     {
-      "file": "src/brain/cli_cmds/__init__.py",
-      "rule": "unresolved-import",
-      "count": 4
-    },
-    {
       "file": "src/brain/cli_cmds/eval.py",
       "rule": "invalid-return-type",
       "count": 1
-    },
-    {
-      "file": "src/brain/config_hostpaths.py",
-      "rule": "unresolved-attribute",
-      "count": 1
-    },
-    {
-      "file": "src/brain/core/__init__.py",
-      "rule": "unresolved-import",
-      "count": 2
-    },
-    {
-      "file": "src/brain/core/__init__.py",
-      "rule": "unsupported-base",
-      "count": 2
     },
     {
       "file": "src/brain/core/_audit.py",
@@ -118,17 +98,17 @@
     {
       "file": "src/brain/core/_briefing.py",
       "rule": "unresolved-attribute",
-      "count": 33
+      "count": 31
     },
     {
       "file": "src/brain/core/_capture.py",
       "rule": "unresolved-attribute",
-      "count": 50
+      "count": 34
     },
     {
       "file": "src/brain/core/_health.py",
       "rule": "unresolved-attribute",
-      "count": 34
+      "count": 32
     },
     {
       "file": "src/brain/core/_maintenance.py",
@@ -176,16 +156,6 @@
       "count": 1
     },
     {
-      "file": "src/brain/doctor_staging.py",
-      "rule": "no-matching-overload",
-      "count": 1
-    },
-    {
-      "file": "src/brain/doctor_staging.py",
-      "rule": "unresolved-attribute",
-      "count": 5
-    },
-    {
       "file": "src/brain/doctor_wiring.py",
       "rule": "invalid-argument-type",
       "count": 1
@@ -193,16 +163,11 @@
     {
       "file": "src/brain/draft_drain.py",
       "rule": "unresolved-attribute",
-      "count": 10
+      "count": 2
     },
     {
       "file": "src/brain/embed.py",
       "rule": "invalid-return-type",
-      "count": 1
-    },
-    {
-      "file": "src/brain/embed_onnx.py",
-      "rule": "invalid-argument-type",
       "count": 1
     },
     {
@@ -212,13 +177,8 @@
     },
     {
       "file": "src/brain/embed_onnx.py",
-      "rule": "not-subscriptable",
-      "count": 1
-    },
-    {
-      "file": "src/brain/embed_onnx.py",
       "rule": "unresolved-attribute",
-      "count": 4
+      "count": 2
     },
     {
       "file": "src/brain/exceptions_cli.py",
@@ -253,7 +213,7 @@
     {
       "file": "src/brain/folds/daily.py",
       "rule": "unresolved-attribute",
-      "count": 22
+      "count": 20
     },
     {
       "file": "src/brain/folds/deliverables.py",
@@ -273,12 +233,7 @@
     {
       "file": "src/brain/folds/intake.py",
       "rule": "unresolved-attribute",
-      "count": 22
-    },
-    {
-      "file": "src/brain/folds/intake.py",
-      "rule": "unresolved-import",
-      "count": 6
+      "count": 3
     },
     {
       "file": "src/brain/folds/invariants.py",
@@ -328,7 +283,7 @@
     {
       "file": "src/brain/folds/retention.py",
       "rule": "unresolved-attribute",
-      "count": 11
+      "count": 7
     },
     {
       "file": "src/brain/folds/watchdogs.py",
@@ -521,16 +476,6 @@
       "count": 2
     },
     {
-      "file": "src/brain/ingest/pipeline_anchor.py",
-      "rule": "unresolved-attribute",
-      "count": 8
-    },
-    {
-      "file": "src/brain/ingest/pipeline_run.py",
-      "rule": "unresolved-attribute",
-      "count": 5
-    },
-    {
       "file": "src/brain/ingest/tierguard.py",
       "rule": "invalid-argument-type",
       "count": 1
@@ -556,18 +501,8 @@
       "count": 1
     },
     {
-      "file": "src/brain/interview_apply.py",
-      "rule": "unresolved-import",
-      "count": 1
-    },
-    {
       "file": "src/brain/interview_detect.py",
       "rule": "redundant-condition",
-      "count": 1
-    },
-    {
-      "file": "src/brain/interview_detect.py",
-      "rule": "unresolved-attribute",
       "count": 1
     },
     {
@@ -648,7 +583,7 @@
     {
       "file": "src/brain/rerank_onnx.py",
       "rule": "not-iterable",
-      "count": 2
+      "count": 1
     },
     {
       "file": "src/brain/rerank_onnx.py",
@@ -663,12 +598,7 @@
     {
       "file": "src/brain/status_ops.py",
       "rule": "unresolved-attribute",
-      "count": 7
-    },
-    {
-      "file": "src/brain/supersede_declared.py",
-      "rule": "unresolved-attribute",
-      "count": 2
+      "count": 6
     },
     {
       "file": "src/brain/update_flow.py",
@@ -696,11 +626,6 @@
       "count": 1
     },
     {
-      "file": "tools/check_backfill_batch_reports.py",
-      "rule": "invalid-parameter-default",
-      "count": 1
-    },
-    {
       "file": "tools/check_client_names.py",
       "rule": "unused-type-ignore-comment",
       "count": 2
@@ -708,31 +633,6 @@
     {
       "file": "tools/check_function_lengths.py",
       "rule": "unsupported-operator",
-      "count": 1
-    },
-    {
-      "file": "tools/export_check_no_cos.py",
-      "rule": "invalid-argument-type",
-      "count": 1
-    },
-    {
-      "file": "tools/export_check_no_cos.py",
-      "rule": "unresolved-attribute",
-      "count": 1
-    },
-    {
-      "file": "tools/export_check_no_cos.py",
-      "rule": "unsupported-operator",
-      "count": 2
-    },
-    {
-      "file": "tools/export_check_no_cos_scan.py",
-      "rule": "invalid-argument-type",
-      "count": 1
-    },
-    {
-      "file": "tools/export_check_no_cos_scan.py",
-      "rule": "unresolved-attribute",
       "count": 1
     },
     {

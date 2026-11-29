@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from typing import Sequence
 
-from .model_slot import model_slot
+from .model_slot import model_slot, shared_model
 
 # --- Fully-open reranker of record (replaces the CC-BY-NC jina-reranker-v2) ---
 # gte-multilingual-reranker-base is Apache-2.0, an XLM-R ENCODER cross-encoder
@@ -175,37 +175,11 @@ class OnnxReranker:
                         revision=self._revision,
                     )
                     onnx_path = os.path.join(base, self._onnx_file)
-                so = ort.SessionOptions()
-                so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-                t = _ort_threads()
-                if t:
-                    so.intra_op_num_threads = t
-                with model_slot():  # this load alone peaks at 3.0 GB
-                    self._sess = ort.InferenceSession(
-                        onnx_path, sess_options=so, providers=_ort_providers()
-                    )
+                self._sess, self._tok = shared_model(
+                    ("rerank", onnx_path, base, _ort_threads(), tuple(_ort_providers())),
+                    lambda: self._load_session(ort, Tokenizer, onnx_path, base),
+                )
                 self._in_names = [i.name for i in self._sess.get_inputs()]
-                self._tok = Tokenizer.from_file(os.path.join(base, "tokenizer.json"))
-                # Clamp (query, passage) pairs to the cross-encoder's context
-                # window before run(): an over-long pair makes the position-
-                # embedding broadcast fail (same crash class as the embedder's
-                # "512 by 620"). Passages are already char-capped upstream
-                # (_apply_rerank -> [:2000]), so at the default 1024 this
-                # truncation effectively never fires for gte/jina and does NOT
-                # change the S11-frozen rerank numbers — it is pure crash
-                # insurance.
-                self._tok.enable_truncation(max_length=1024)
-                # Truncation alone leaves each passage's encoded length free to
-                # differ (the normal case for real, variously-sized note
-                # bodies), and encode_batch then returns a RAGGED list of ids
-                # per passage -- np.array(..., dtype=np.int64) below cannot
-                # build a rectangular array from that and raises ValueError,
-                # which the skippable contract downstream silently swallows as
-                # "model unavailable". Padding to the batch's longest sequence
-                # makes every row equal length; attention_mask still zeroes the
-                # pad positions out of self-attention, so the exact pad_id/
-                # pad_token (irrelevant to a multilingual vocab) doesn't matter.
-                self._tok.enable_padding()
             except RerankerUnavailable:
                 raise
             except Exception as exc:  # pragma: no cover - model unavailable offline
@@ -213,6 +187,40 @@ class OnnxReranker:
                     f"ONNX reranker {self.model_id!r} unavailable: {exc}"
                 ) from exc
         return self._sess
+
+    @staticmethod
+    def _load_session(ort, Tokenizer, onnx_path, base):
+        so = ort.SessionOptions()
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        t = _ort_threads()
+        if t:
+            so.intra_op_num_threads = t
+        with model_slot():  # this load alone peaks at 3.0 GB
+            sess = ort.InferenceSession(
+                onnx_path, sess_options=so, providers=_ort_providers()
+            )
+        tok = Tokenizer.from_file(os.path.join(base, "tokenizer.json"))
+        # Clamp (query, passage) pairs to the cross-encoder's context
+        # window before run(): an over-long pair makes the position-
+        # embedding broadcast fail (same crash class as the embedder's
+        # "512 by 620"). Passages are already char-capped upstream
+        # (_apply_rerank -> [:2000]), so at the default 1024 this
+        # truncation effectively never fires for gte/jina and does NOT
+        # change the S11-frozen rerank numbers — it is pure crash
+        # insurance.
+        tok.enable_truncation(max_length=1024)
+        # Truncation alone leaves each passage's encoded length free to
+        # differ (the normal case for real, variously-sized note
+        # bodies), and encode_batch then returns a RAGGED list of ids
+        # per passage -- np.array(..., dtype=np.int64) below cannot
+        # build a rectangular array from that and raises ValueError,
+        # which the skippable contract downstream silently swallows as
+        # "model unavailable". Padding to the batch's longest sequence
+        # makes every row equal length; attention_mask still zeroes the
+        # pad positions out of self-attention, so the exact pad_id/
+        # pad_token (irrelevant to a multilingual vocab) doesn't matter.
+        tok.enable_padding()
+        return sess, tok
 
     def rerank(self, query: str, passages: Sequence[str]) -> list[float]:
         if not passages:

@@ -9,14 +9,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import _optional, autolink, draft_update, frontmatter, provenance
+from . import autolink, draft_update, frontmatter, provenance
 from .audit import KeyUnavailable
 from .notes import note_from_text, safe_slug
-
-# ADR 0013: COS owns the approved queue and the proposal gate. Without it the
-# approved queue is never a drain source and no proposal awaits the owner.
-if _optional.cos_available():
-    from . import cos
 
 
 
@@ -150,10 +145,10 @@ def _read_text_nofollow(path: Path, max_bytes: int | None = None) -> str:
     return b"".join(chunks).decode("utf-8")
 
 
-def _refuse_approved_via_hooks_or_cos(
+def _refuse_approved_via_hooks(
     run: DraftDrainRun, draft: Path, reason: str,
 ) -> None:
-    """Record an approved-queue refusal via hook provider or legacy COS, never crashing."""
+    """Record an approved-queue refusal via registered host hooks, never crashing."""
     from . import host_hooks as _host_hooks
 
     vault = getattr(getattr(run, "core", None), "vault", None)
@@ -161,25 +156,15 @@ def _refuse_approved_via_hooks_or_cos(
         return
     hooks = _host_hooks.load_core_hooks(getattr(run, "core", None))
     refusers = _host_hooks.providers_with(hooks, "refuse_approved_draft")
-    if refusers:
-        for provider in refusers:
-            try:
-                _host_hooks.call_hook_method(
-                    provider, "refuse_approved_draft", vault, draft, reason,
-                )
-            except Exception as exc:  # noqa: BLE001 — reporting error must not drop skip
-                logging.getLogger(__name__).warning(
-                    "draft_drain: refuse_approved_draft failed on %s: %s: %s",
-                    getattr(provider, "name", "hook"), type(exc).__name__, exc,
-                )
-        return
-    if _optional.cos_available():
+    for provider in refusers:
         try:
-            cos.refuse_approved(vault, draft, reason)
+            _host_hooks.call_hook_method(
+                provider, "refuse_approved_draft", vault, draft, reason,
+            )
         except Exception as exc:  # noqa: BLE001 — reporting error must not drop skip
             logging.getLogger(__name__).warning(
-                "draft_drain: cos.refuse_approved failed: %s: %s",
-                type(exc).__name__, exc,
+                "draft_drain: refuse_approved_draft failed on %s: %s: %s",
+                getattr(provider, "name", "hook"), type(exc).__name__, exc,
             )
 
 
@@ -212,18 +197,8 @@ def _read_and_hash_candidate(
                     return None
             run.skip(draft, "approved-queue refusal (NOT signed): no hook validated item", source_name)
             return None
-        if not _optional.cos_available():
-            run.skip(draft, "approved-queue refusal (NOT signed): no approved-queue handler", source_name)
-            return None
-        try:
-            return cos.read_approved(run.core.vault, draft, pubkey=pubkey)
-        except cos.ApprovedRefused as exc:
-            run.skip(draft, f"approved-queue refusal (NOT signed): {exc}", source_name)
-            _refuse_approved_via_hooks_or_cos(run, draft, str(exc))
-            return None
-        except cos.ApprovedKeyUnavailable as exc:
-            run.skip(draft, f"no-signing-key (fail-closed): {exc}", source_name)
-            return None
+        run.skip(draft, "approved-queue refusal (NOT signed): no approved-queue handler", source_name)
+        return None
     try:
         return _read_text_nofollow(draft), None
     except (OSError, UnicodeDecodeError) as exc:
@@ -261,7 +236,7 @@ def _validate_candidate(
             f"approved-queue refusal (NOT signed): id mismatch {note_id!r} != {draft.stem!r}",
             source_name,
         )
-        _refuse_approved_via_hooks_or_cos(
+        _refuse_approved_via_hooks(
             run,
             draft,
             f"frontmatter id {note_id!r} != approved id {draft.stem!r}",
@@ -356,27 +331,6 @@ def _owner_gate_allows(
                 source_name,
             )
             return False
-        return True
-    if not _optional.cos_available():
-        return True  # ADR 0013: no COS, no proposal queue, nothing awaits the owner.
-    try:
-        if not approved and note_id in cos.undecided_proposal_ids(run.core.vault):
-            destination = cos.quarantine_gate_bypass(run.core.vault, draft)
-            run.skip(
-                draft,
-                f"gate-bypass: {note_id!r} is awaiting the owner's accept/reject — "
-                f"quarantined to {destination.parent.name}/{destination.name}",
-                source_name,
-            )
-            return False
-    except Exception as exc:
-        run.skip(
-            draft,
-            "gate-check-failed (fail-closed, left in place): "
-            f"{type(exc).__name__}: {exc}",
-            source_name,
-        )
-        return False
     return True
 
 
@@ -515,35 +469,16 @@ def _approval_anchor_still_binds(run: DraftDrainRun, candidate: DraftCandidate) 
             "approved-queue refusal (NOT signed): anchor changed during the drain",
             candidate.source_name,
         )
-        _refuse_approved_via_hooks_or_cos(
+        _refuse_approved_via_hooks(
             run,
             candidate.draft,
             "the signed approval anchor no longer binds these bytes (changed during the drain)",
         )
         return False
-    if not _optional.cos_available():
-        run.skip(
-            candidate.draft,
-            "approved-queue refusal (NOT signed): no anchor verifier available",
-            candidate.source_name,
-        )
-        return False
-    if cos.anchor_still_binds(
-        run.core.vault,
-        candidate.note_id,
-        candidate.approved_sha or "",
-        pubkey=candidate.pubkey,
-    ):
-        return True
     run.skip(
         candidate.draft,
-        "approved-queue refusal (NOT signed): anchor changed during the drain",
+        "approved-queue refusal (NOT signed): no anchor verifier available",
         candidate.source_name,
-    )
-    _refuse_approved_via_hooks_or_cos(
-        run,
-        candidate.draft,
-        "the signed approval anchor no longer binds these bytes (changed during the drain)",
     )
     return False
 
@@ -620,11 +555,11 @@ def _remove_committed_draft(run: DraftDrainRun, candidate: DraftCandidate) -> No
                     "delete it by hand",
                     candidate.source_name,
                 )
-        elif _optional.cos_available() and not cos.clear_approved(run.core.vault, candidate.note_id):
+        else:
             run.skip(
                 candidate.draft,
-                f"signed as {candidate.rel_path}, but the queue copy could NOT be removed — "
-                "delete it by hand",
+                f"signed as {candidate.rel_path}, but no approved-queue handler could remove "
+                "the queue copy — delete it by hand",
                 candidate.source_name,
             )
     else:

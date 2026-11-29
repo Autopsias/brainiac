@@ -466,7 +466,9 @@ def extract_verified_buffer(
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
-        return handler.extract(Path(tmp))
+        from .parse_worker import extract_isolated
+
+        return extract_isolated(handler, Path(tmp))
     finally:
         try:
             os.unlink(tmp)

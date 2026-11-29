@@ -406,11 +406,6 @@ VM_ALLOWED = frozenset(
         "capture",
         "brief",
         "digest",
-        # CUT-01E: the ONE COS ingress a VM holds — an UNSIGNED drop into a dir
-        # `sync` never reads. Every other cos-* verb (broker, correct, evidence,
-        # ingest-sweep (v2.1 host downloads sweeper),
-        # priority-map, hold) is host-broker only and refused here.
-        "cos-propose",
         # PRV-10: the new-vault request marker. A plain-file drop the host drain
         # completes; the VM leg still never signs, registers, or touches the
         # registry (`provision-drain` stays host-broker only).
@@ -443,6 +438,11 @@ def _utf8_stdio() -> None:
 def main(argv: list[str] | None = None) -> int:
     global _SUPPRESS_ELEVATION_HINT
     _utf8_stdio()
+    if argv is None:  # the console script only; programmatic callers stay in-process
+        from . import warm_engine
+
+        if (rc := warm_engine.try_forward(sys.argv[1:])) is not None:
+            return rc
     try:
         return _main(argv)
     except Exception as exc:  # H-4: top-level guard -- never a raw traceback

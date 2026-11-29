@@ -35,6 +35,8 @@ import time
 from pathlib import Path
 from typing import Iterator
 
+from . import search_deadline
+
 try:
     import fcntl
 except ImportError:  # Windows
@@ -92,6 +94,13 @@ def _acquire() -> int | None:
         print(f"brain: waiting for a model slot ({len(paths)} in use on this "
               "machine; $BRAIN_MODEL_SLOTS sets the cap)", file=sys.stderr, flush=True)
         while fd is None:
+            if search_deadline.expired():
+                # The search would lose its whole answer at the host's 60 s cut;
+                # run this one unguarded (its rerank passes are skipped anyway).
+                search_deadline.mark_hit()
+                print("brain: search deadline passed while waiting for a model "
+                      "slot; running unguarded", file=sys.stderr, flush=True)
+                return None
             time.sleep(_POLL_SECONDS)
             fd = _try_take(paths)
         return fd
@@ -120,3 +129,27 @@ def model_slot() -> Iterator[None]:
             if _depth == 0 and _fd is not None:
                 os.close(_fd)  # closing the only fd on the file drops the flock
                 _fd = None
+
+
+# One loaded ONNX session + tokenizer per model per process. A fresh BrainCore
+# per CLI call used to reload both (~3.8 s measured 2026-11-28); the warm engine
+# (brain.warm_engine) builds a fresh core per request and reuses these.
+_loaded: dict = {}
+_loaded_lock = threading.Lock()
+_key_locks: dict = {}
+
+
+def shared_model(key: tuple, load):
+    """Return `load()`'s result, built once per process for `key`."""
+    with _loaded_lock:  # per-key lock: the embedder and reranker load in parallel
+        lock = _key_locks.setdefault(key, threading.Lock())
+    with lock:
+        if key not in _loaded:
+            _loaded[key] = load()
+        return _loaded[key]
+
+
+def clear_shared_models() -> None:
+    with _loaded_lock:
+        _loaded.clear()
+        _key_locks.clear()

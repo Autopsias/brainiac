@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .base import NO_TEXT_MARKER, ExtractResult, Handler, density_gate
 from .base import ocr_image as _ocr
-from .base import too_many_pixels
+from .base import IMAGE_FORMATS, too_many_pixels
 
 try:
     from PIL import Image
@@ -45,7 +45,7 @@ class ImageHandler(Handler):
                 "file_too_large", warnings=[f"{size} bytes exceeds cap {MAX_IMAGE_BYTES}"]
             )
         try:
-            with Image.open(path) as img:
+            with Image.open(path, formats=IMAGE_FORMATS) as img:
                 if too_many_pixels(img):
                     width, height = img.size
                     return ExtractResult.quarantine(

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import tempfile
 
-from .. import _optional
 from ._capture_staging import stage_draft_unique as _stage_draft_unique
 from ._shared import (
     Any,
@@ -89,7 +88,6 @@ class _CoreCaptureMixin:
             _host_hooks.load_core_hooks(self), "rebuild_warnings",
         )
         hook_warnings: list[str] = []
-        waiting = anchors = 0
         if hooks:
             for provider in hooks:
                 try:
@@ -100,42 +98,8 @@ class _CoreCaptureMixin:
                     )
                 except Exception:  # noqa: BLE001 — never fail a rebuild on the check
                     continue
-        elif _optional.cos_available():  # ADR 0013: both live only in COS
-            try:
-                from .. import cos as _cos_q
-
-                waiting = len(_cos_q.approved_pending(self.vault))
-                # INT-04: the SECOND non-disposable item in this dir. An armed
-                # acceptance anchor is the only thing holding its inbox file at the
-                # email-derived MNPI floor; lose it and the file ingests at
-                # `Internal`, silently. Same warning surface, same reason.
-                anchors = _cos_q.attachment_anchors_awaiting_drain(self.vault)
-            except Exception:  # noqa: BLE001 — never fail a rebuild on the check
-                waiting = anchors = 0
         if hook_warnings:
             res["warning"] = "; ".join(hook_warnings)
-            from ..progress import progress_note
-
-            progress_note("WARNING: " + res["warning"], json_mode=json_mode,
-                          verb="rebuild")
-        elif waiting or anchors:
-            # A `progress_note` here was a TTY-gated whisper: a headless
-            # launchd rebuild — the exact context that would then delete the
-            # dir — saw nothing at all. Put it in the RESULT, where every
-            # caller (JSON, human, scheduled) actually reads it.
-            parts = []
-            if waiting:
-                res["approved_awaiting_signature"] = waiting
-                parts.append(f"{waiting} owner-approved item(s) wait in "
-                             f"{_cos_q.approved_queue_dir(self.vault)}")
-            if anchors:
-                res["attachment_anchors_awaiting_drain"] = anchors
-                parts.append(f"{anchors} accepted-attachment anchor(s) wait in "
-                             f"{_cos_q.attachment_anchor_dir(self.vault)}")
-            res["warning"] = (
-                " and ".join(parts) + " — NOT rebuildable from vault/. Run "
-                "`brain sync` to drain them before deleting or repointing the "
-                "index dir.")
             from ..progress import progress_note
 
             progress_note("WARNING: " + res["warning"], json_mode=json_mode,
@@ -263,19 +227,6 @@ class _CoreCaptureMixin:
                         "source": "approved-queue",
                         "reason": f"not drained (fail-closed): {exc}",
                     })
-        elif _optional.cos_available():  # ADR 0013: the approved queue is COS's
-            from .. import cos as _cos_mod
-
-            try:
-                queue = _cos_mod.approved_queue_root(self.vault)
-                out.append((queue, True, _cos_mod.approved_verify_key(self.vault)))
-            except _cos_mod.ApprovedQueueUnsafe as exc:
-                refusals.append({"draft": "(approved queue)", "source": "approved-queue",
-                                 "reason": f"not drained (fail-closed): {exc}"})
-            except _cos_mod.ApprovedKeyUnavailable as exc:
-                refusals.append({"draft": "(approved queue)", "source": "approved-queue",
-                                 "reason": f"no-signing-key (fail-closed): the approved "
-                                           f"queue was left untouched ({exc})"})
         out += [(d, False, None) for d in self._draft_sources()]
         return out, refusals
     def ingest_dropzone(self, *, dry_run: bool = False) -> dict[str, Any]:
@@ -493,10 +444,6 @@ class _CoreCaptureMixin:
                         ) or 0)
                     except Exception:  # noqa: BLE001
                         continue
-            elif _optional.cos_available():  # ADR 0013: the approved queue is COS's
-                from .. import cos as _cos_q
-
-                n += len(_cos_q.approved_pending(self.vault))
         return n
     def write_note(
         self, rel_path: str, content: str, reason: str = "", *,

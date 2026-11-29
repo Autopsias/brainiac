@@ -19,11 +19,17 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .session_hook_spec import GUARD_SCRIPT, HOOK_EVENT, HOOKS, HookSpec
+from .session_hook_spec import GUARD_SCRIPT, HOOK_EVENT, HOOKS, HookSpec, _WRAPPER, _WRAPPER_TEXT  # noqa: F401
 from .atomic_temp import write_json_atomic
 
 _PY_BASENAMES = frozenset({"python", "python3", "python.exe", "python3.exe", "pythonw.exe"})
 _PY_NOARG_FLAGS = frozenset({"-I", "-s", "-S", "-E", "-u", "-B", "-O", "-OO", "-P"})
+
+
+def _wrapped_program(command: Any) -> Path | None:
+    """The program a timing-wrapper command runs, or None for any other shape."""
+    m = _WRAPPER.fullmatch(str(command or "").strip())
+    return _program_path(m.group(1)) if m else None
 
 
 def _write_json_atomic(path: Path, payload: Any) -> None:
@@ -277,7 +283,8 @@ def _group_commands_ok(
 
 def _registration(groups: list[Any], spec: HookSpec,
                   dests: set[Path] | None = None,
-                  *, windows: bool | None = None) -> tuple[bool, Any]:
+                  *, windows: bool | None = None,
+                  allow_wrapper: bool = False) -> tuple[bool, Any]:
     """``(present, matcher)`` for this spec's entry. ``matcher`` is ``None``
     for a matcher-less group and meaningless when ``present`` is False.
 
@@ -286,9 +293,13 @@ def _registration(groups: list[Any], spec: HookSpec,
     reported, so the row names a real stale matcher rather than an invented one.
     """
     found = _owning_groups(groups, spec.script, dests)
-    if not found:
-        return (False, None)
     valid = [g for g in found if _group_commands_ok(g, spec, dests, windows=windows)]
+    is_win = os.name == "nt" if windows is None else windows
+    if allow_wrapper and not is_win:
+        resolved = dests if dests is not None else managed_programs(None, spec.script)
+        valid = valid + [g for g in groups if isinstance(g, dict) and g not in valid
+                         and any(_wrapped_program(e.get("command")) in resolved
+                                 for e in (g.get("hooks") or []) if isinstance(e, dict))]
     if not valid:
         return (False, None)
     for group in valid:

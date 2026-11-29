@@ -60,7 +60,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from package_shared import (  # noqa: E402,F401
     DIST_DIR, FRONTMATTER_RE, PLUGINS_DIR, PYPROJECT_PATH, REPO_ROOT,
     ValidationError, _log, _mini_yaml_parse, parse_skill_frontmatter,
-    validate_json_file, validate_skill_md, without_cos)
+    validate_json_file, validate_skill_md)
 from package_clients_config import (  # noqa: E402,F401
     validate_claude_settings, validate_codex_config, validate_marketplace)
 from package_versions import (  # noqa: E402,F401
@@ -83,9 +83,6 @@ BRAINIAC_SKILLS = [
     "brainiac-install", "brainiac-update", "brainiac-uninstall",
     "brainiac-cowork-setup", "brainiac-health",
 ]
-
-# Doctrine-only directories (no SKILL.md, mirrored to .agents + brainiac-extras).
-DOCTRINE_DIRS = without_cos(["chief-of-staff"], ".claude/skills/{}/DOCTRINE.md")
 
 CLAUDE_SKILLS_DIR = REPO_ROOT / ".claude" / "skills"
 AGENTS_SKILLS_DIR = REPO_ROOT / ".agents" / "skills"
@@ -115,7 +112,7 @@ def _mirror_skill_tree(dst_root: Path, skill_names: list[str], extra_dirs: list[
 
 
 def sync_agents_skills() -> list[Path]:
-    return _mirror_skill_tree(AGENTS_SKILLS_DIR, ALL_SKILLS + BRAINIAC_SKILLS, DOCTRINE_DIRS)
+    return _mirror_skill_tree(AGENTS_SKILLS_DIR, ALL_SKILLS + BRAINIAC_SKILLS)
 
 
 # ---------------------------------------------------------------------------
@@ -138,77 +135,16 @@ ENGINE_ASSET_FILES = [
     # session-start alert hook + BOTH Cowork VM probes (retrieval self-test + negative boundary probe):
     "scripts/brainiac-alerts.sh", "scripts/brainiac-egress-guard.sh",
     "scripts/vm-selftest.sh", "scripts/vm-boundary-probe.sh",
-    # FL-03 COS retro miner. brain-synthesis.sh resolves it SCRIPT-RELATIVE
-    # (`../tools/cos_retro.py`), so it must ride the wheel beside the wrapper:
-    # launchd runs the INSTALLED `_assets/scripts/brain-synthesis.sh`, and a
-    # registered workspace has no `tools/` dir of its own.
-    "tools/cos_retro.py", "tools/cos_retro_scanners.py",
-    "tools/cos_browser_scan.mjs",
-    # INS-01 host run validator. `brain.cos_runverify` RE-EXECUTES these two
-    # rather than reading the run's report of them (the outcome-contract verdict
-    # and the ledger-derived counters), so an installed engine with no `tools/`
-    # dir of its own has to carry them or every nightly scores INCONCLUSIVE.
-    "tools/cos_contract.py", "tools/cos_contract_criteria.py", "tools/cos_contract_evaluate.py",
-    "tools/cos_contract_snapshot_shape.py", "tools/cos_contract_verdict_clauses.py", "tools/cos_reconcile_metrics.py",
-    # batch-2 drain: the shipped checkers import these siblings at load time
-    # (the sync prunes unlisted mirrors, and an installed engine has no tools/).
-    "tools/cos_contract_ledger_scan.py", "tools/cos_contract_provenance.py",
-    "tools/cos_reconcile_rows.py", "tools/cos_reconcile_guard.py", "tools/cos_reconcile_append.py",
-    "tools/cos_reconcile_steps.py",  # closure: cos_reconcile_metrics imports it at module load
-    # The MUTATION toolchain, for the same reason and one measured bug.
-    # `cos_runverify_io.tools_dir()` picks a directory by testing for TWO files
-    # (cos_contract + cos_reconcile_metrics) and then loads a THIRD, cos_mutate,
-    # which no release mirrored — so every mutating night on an installed engine
-    # scored INCONCLUSIVE and quarantined its own proposals (101 on this host,
-    # measured 2026-08-23 on 0.20.26). The driver family cannot be pruned:
-    # `cos_mutate_gates` declares `class MutationStop(drv.DriverStop)`, and a
-    # base class cannot be imported lazily, nor a `cos_mutate_plan_*` belt.
-    "tools/cos_mutate.py", "tools/cos_mutate_apply.py", "tools/cos_mutate_bridge.py",
-    "tools/cos_mutate_canary.py", "tools/cos_mutate_cli.py", "tools/cos_mutate_evidence.py",
-    "tools/cos_mutate_discard.py", "tools/cos_mutate_discard_closure.py",
-    "tools/cos_mutate_discard_manifest.py",
-    "tools/cos_page_script.py", "tools/cos_capture_hook.js",
-    "tools/cos_mutate_gates.py", "tools/cos_mutate_ledger.py", "tools/cos_mutate_passes.py",
-    "tools/cos_mutate_plan.py", "tools/cos_mutate_plan_aged.py", "tools/cos_mutate_plan_budget.py", "tools/cos_mutate_plan_marks.py", "tools/cos_mutate_plan_rulings.py", "tools/cos_mutate_plan_stale.py", "tools/cos_mutate_plan_today.py", "tools/cos_mutate_policy.py", "tools/cos_mutate_rehearsal.py",
-    "tools/cos_mutate_shapestore.py", "tools/cos_mutate_retry.py",
-    "tools/cos_cdp_capture.py", "tools/cos_driver.py", "tools/cos_driver_accounting.py",
-    "tools/cos_driver_ledger_row.py", "tools/cos_driver_calendar.py",
-    "tools/cos_driver_capture.py", "tools/cos_driver_categories.py", "tools/cos_driver_cli.py",
-    "tools/cos_driver_completeness.py", "tools/cos_driver_draw.py",
-    "tools/cos_driver_enumeration.py", "tools/cos_driver_gate.py",
-    "tools/cos_driver_night_records.py", "tools/cos_driver_selfcheck.py",
-    "tools/cos_driver_transport.py",
-    # Pen 3's sent-reply join. `cos_driver` imports `sent_body_convs` /
-    # `sent_draft_feedback` at MODULE LOAD (and `cos_driver_capture` imports
-    # `SENT_BODY_CAP`), so it is closure of the driver family exactly like the
-    # `cos_mutate_*` siblings above — an installed engine has no `tools/` dir
-    # of its own and would score every mutating night INCONCLUSIVE without it.
-    "tools/cos_signals_sent.py",
-    # today-v2 CX-01/02: the night asks Memento, and the judgment reads the
-    # stakeholder list; an installed engine has no tools/ dir of its own.
-    "tools/cos_memento_ask.py", "tools/cos_today_stakeholders.py",
-    # today-v2 JD-01: the Today judge and its prompt file, read beside it.
-    "tools/cos_today_judge.py", "tools/cos_today_judge_prompt.md",
-    "tools/cos_today_payoff.py",
     # `brain graph-report` HTML shell — the payload <script type="application/
     # json"> block is spliced in at render time by src/brain/graphreport.py;
     # everything else here is static (CSS/JS/WebGL viewer).
     "assets/graph-explorer-template.html",
 ]
-ENGINE_ASSET_FILES = without_cos(ENGINE_ASSET_FILES)
-ENGINE_ASSET_DIRS = without_cos([
+ENGINE_ASSET_DIRS = [
     "templates",
     "overlay/template",
-    "tools/cos_mutate_page",  # the page script's ordered parts, loaded by tools/cos_page_script.py
-])
-
-# Package-native assets have no repo-root counterpart: they are consumed via
-# ``importlib.resources`` by an installed engine.  The mirror sync must still
-# know about them or its stale-file pruning silently deletes them (S11 found
-# this with the S07 morning-sheet template).
-ENGINE_NATIVE_ASSET_FILES = without_cos([
-    "cos/sheet-template.html",
-], "src/brain/_assets/{}")
+]
+ENGINE_NATIVE_ASSET_FILES: list[str] = []
 
 
 def _require_native_assets() -> set[Path]:
@@ -276,7 +212,7 @@ def validate_engine_assets() -> None:
 def _plugin_skill_map() -> dict[str, tuple[list[str], list[str] | tuple[str, ...]]]:
     return {
         "brainiac-kernel": (KERNEL_SKILLS, ()),
-        "brainiac-extras": (EXTRAS_SKILLS, DOCTRINE_DIRS),
+        "brainiac-extras": (EXTRAS_SKILLS, ()),
         "brainiac-manager": (BRAINIAC_SKILLS, ()),
     }
 
@@ -383,10 +319,7 @@ def validate_all_skill_sources() -> None:
     for name in ALL_SKILLS + BRAINIAC_SKILLS:
         validate_skill_md(CLAUDE_SKILLS_DIR / name / "SKILL.md")
         validate_skill_md(AGENTS_SKILLS_DIR / name / "SKILL.md")
-    for name in DOCTRINE_DIRS:
-        if (CLAUDE_SKILLS_DIR / name / "SKILL.md").exists():
-            raise ValidationError(f"retired SKILL.md present in doctrine dir: {CLAUDE_SKILLS_DIR / name / 'SKILL.md'}")
-    _validate_mirror_tree(AGENTS_SKILLS_DIR, ALL_SKILLS + BRAINIAC_SKILLS, DOCTRINE_DIRS)
+    _validate_mirror_tree(AGENTS_SKILLS_DIR, ALL_SKILLS + BRAINIAC_SKILLS)
     for plugin_name, (skills, extra_dirs) in _plugin_skill_map().items():
         for name in skills:
             validate_skill_md(PLUGINS_DIR / plugin_name / "skills" / name / "SKILL.md")

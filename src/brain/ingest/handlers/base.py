@@ -400,6 +400,11 @@ def ocr_timeout() -> int:
 # this, so a small hostile PNG between the two decodes to ~700 MB of pixels.
 MAX_IMAGE_PIXELS = 89_478_485
 
+# The only decoders Pillow may run on a hostile file. Pillow picks the decoder
+# from the BYTES, not the extension, so without this a ".png" could reach any
+# of its ~40 decoders (PSD, FLI, PCX, ...). Pass as `Image.open(..., formats=)`.
+IMAGE_FORMATS = ("PNG", "JPEG", "WEBP", "GIF", "BMP", "TIFF")
+
 
 def too_many_pixels(img: Any) -> bool:
     """True when the header declares more pixels than we decode.

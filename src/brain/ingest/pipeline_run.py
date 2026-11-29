@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import datetime as _dt
-import json
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +9,6 @@ from . import deliverables as DLV
 from . import handlers as H
 from . import pipeline_stages as stages
 from . import tierguard as TG
-from .. import _optional
 
 
 def run_ingest(core: Any, *, dry_run: bool = False) -> dict[str, Any]:
@@ -202,26 +200,6 @@ def _load_release_guard(drain: stages.DrainRecord, candidates: list[Path]) -> bo
                 return False
         drain.released_shas = shas
         return True
-    if not _optional.cos_available():
-        return True  # ADR 0013: no COS, no attachment release records to honour.
-    from .. import cos as COS
-
-    try:
-        drain.released_shas = released_without_anchor(drain.vault, drain.manifest)
-    except COS.ReleaseRecordsUnreadable as exc:
-        COS.log_defect(
-            drain.vault,
-            "attachment-release-records-unreadable",
-            f"{exc} — no file ingested this run",
-        )
-        drain.report["skipped"].extend(
-            {
-                "file": path.name,
-                "reason": f"systemic_error:{type(exc).__name__}: {exc}",
-            }
-            for path in candidates
-        )
-        return False
     return True
 
 
@@ -325,19 +303,7 @@ def _retire_spent_anchor(record: stages.ClaimRecord) -> None:
                 except Exception:  # noqa: BLE001 — anchor retirement must not abort post-commit
                     pass
         return
-    if not _optional.cos_available():
-        return  # ADR 0013: anchors exist only where COS does.
-    if record.anchor is not None and record.original_sha in record.drain.manifest:
-        from .. import cos as COS
-
-        COS.clear_attachment_anchor(
-            record.drain.vault,
-            record.anchor.get("dest") or record.path,
-            record.original_sha,
-        )
-
-
-_LEGACY_CLAIM_STORE = "ingest-provenance.json"
+    return
 
 
 def released_without_anchor(vault: Path, manifest: dict[str, str]) -> set[str]:
@@ -347,34 +313,11 @@ def released_without_anchor(vault: Path, manifest: dict[str, str]) -> set[str]:
     hooks = _host_hooks.providers_with(
         _host_hooks.load_host_hooks(vault=vault), "ingest_released_shas",
     )
-    if hooks:
-        shas: set[str] = set()
-        for provider in hooks:
-            got = _host_hooks.call_hook_method(
-                provider, "ingest_released_shas", vault, manifest, default=set(),
-            )
-            if got:
-                shas.update(got)
-        return shas
-    if not _optional.cos_available():
-        return set()
-    from .. import config
-    from .. import cos as COS
-
-    shas = {
-        record["sha256"]
-        for record in COS.attachment_release_records(vault)
-        if record["sha256"] and record["sha256"] not in manifest
-    }
-    legacy = config.brain_runtime_dir(vault) / _LEGACY_CLAIM_STORE
-    if legacy.is_file():
-        try:
-            data = json.loads(legacy.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise COS.ReleaseRecordsUnreadable(
-                f"{_LEGACY_CLAIM_STORE}: {type(exc).__name__}: {exc}"
-            ) from None
-        if isinstance(data, dict):
-            shas.update(key for key in data if key not in manifest)
-        legacy.unlink(missing_ok=True)
+    shas: set[str] = set()
+    for provider in hooks:
+        got = _host_hooks.call_hook_method(
+            provider, "ingest_released_shas", vault, manifest, default=set(),
+        )
+        if got:
+            shas.update(got)
     return shas

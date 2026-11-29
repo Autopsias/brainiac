@@ -18,8 +18,8 @@ in scope (see §7 + `corpus-migration.md`).
    `vault/` at any time. No database is ever the truth. *(One deliberate
    exception shares that directory and is NOT disposable: the COS approved
    queue, `<index dir>/cos-approved/` — owner-accepted content awaiting the
-   signature, and the only copy until the drain runs. See `docs/cos-ops.md`
-   §2c and AGENTS.md §1.)*
+   signature, and the only copy until the drain runs. See `brainiac-cos`
+   docs/cos-ops.md §2c and AGENTS.md §1.)*
 2. **Two zones.** `raw/` is an **immutable** inbox of captured sources;
    `brain/` is **agent-owned** atomic, densely-linked notes plus `index.md` and
    a generated `backlinks.md`.

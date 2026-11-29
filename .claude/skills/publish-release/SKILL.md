@@ -40,7 +40,7 @@ resistance.
        public commit since the last tag, WIP identified
 [ ] 2. Cut: release.py bump → scoped commit → local tag
 [ ] 3. Verify: pipeline --dry-run (full suite, export, canary, build, CI signal)
-[ ] 4. Decision card: owner approves acts (AskUserQuestion, one card, FOUR acts)
+[ ] 4. Decision card: owner approves acts (AskUserQuestion, one card, THREE acts)
 [ ] 5. Execute: pipeline with --confirm per approved act + --consent-note
 [ ] 6. Report: evidence transcript + what is now live where
 [ ] 7. Propagate: host, staged workspace, Cowork plugin store, VM leg —
@@ -139,16 +139,18 @@ Present ONE card carrying: the dry-run's verified summary (verbatim from the
 gate output), anything excluded from the release commit (step 1), any
 Windows-CI acceptance reason, and the acts as a multi-select.
 
-**There are FOUR gated acts:** `testpypi`, `pypi`, `public-git`,
-`release-asset`. Include `release-asset` explicitly — omitting it
+**There are THREE gated acts:** `testpypi`, `public-git`, `release-asset`
+(there is no separate `pypi` upload phase — pushing the tag fires OIDC
+publishing for both PyPI and npm). Include `release-asset` explicitly — omitting it
 stops the run near the end needing a second, separate approval (measured
 2026-08-16) — and say what it carries: it attaches assets to the GitHub
 release that CI already created on the tag push, and it has failed since
 v0.20.5 on the mcpb handshake gate, so the owner is approving something with
 a known failure history, not a formality.
 
-**Say what `public-git` now also does.** Pushing the tag publishes
-`brainiac-install` to npm, and an npm version is permanent. The pipeline's
+**Say what `public-git` now also does.** Pushing the tag fires both
+`pypi-publish.yml` (`brainiac-cli` on PyPI) and `npm-publish.yml`
+(`brainiac-install` on npm) over OIDC — both versions are permanent. The pipeline's
 gate text says this; the card must too, or the owner is approving a
 consequence they were not shown.
 
@@ -168,14 +170,19 @@ public-git gate ("public clone shows no changes") after re-running TestPyPI.
 ```
 $PY tools/publish_public.py v<X.Y.Z> \
   --denylist ~/brainiac-release-groundtruth.txt \
-  --skip-tests \
+  --from testpypi \
   --confirm <act> [--confirm <act> ...] \
   --consent-note "owner via AskUserQuestion, <date>: <selection summary>" \
-  [--accept-windows-ci "<reason from step 3>"]
+  [--accept-windows-ci "<reason from step 3>"] \
+  [--skip-local-deploy]
 ```
 
-`--skip-tests` is legitimate here and only here: step 3 just ran the suite
-on this exact tag. Pass `--confirm` ONLY for the acts selected in step 4.
+Never pass `--skip-tests` on a production `public-git` run: `publish_steps.py`
+hard-refuses it. Use `--from testpypi` after a passing step-3 `--dry-run` so
+`phase_tests` automatically reuses the recorded suite pass for the exact same
+commit SHA. Add `--skip-local-deploy` when publishing a prerequisite release
+whose host upgrade happens in a separate cutover step. Pass `--confirm` ONLY
+for the acts selected in step 4.
 If a phase fails midway: report the tool's own error, let the owner fix it
 outside the session, then resume with `--from <phase>` plus the still-pending
 `--confirm` flags — consent from step 4 carries over within the same session;
@@ -186,9 +193,9 @@ reuses a suite pass recorded for the SAME commit sha, so the prefix is cheap.
 **Auth surfaces the pipeline cannot solve for the owner** — each is the
 owner's to hold, and the tool's own error is the report:
 
-- **twine (PyPI/TestPyPI)** needs a credential it can find non-interactively
+- **twine (TestPyPI only)** needs a credential it can find non-interactively
   (`~/.pypirc` section, or keyring). No terminal ⇒ no password prompt; it
-  raises `EOFError`. TestPyPI tokens are separate from PyPI's.
+  raises `EOFError`. Production PyPI publishes over OIDC on `public-git`.
 - **npm needs no auth at all any more** — CI holds it, via OIDC. There is no
   URL to relay and no code to type. `post-verify` waits up to 10 minutes for
   the workflow plus registry lag; if it times out, read and re-fire the

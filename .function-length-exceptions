@@ -1,11 +1,5 @@
 {
   "exceptions": {
-    "tests/_cos_grounding_canary_helpers.py:pipeline": {
-      "file": "tests/_cos_grounding_canary_helpers.py",
-      "lineno": 218,
-      "name": "pipeline",
-      "lines": 196
-    },
     "tests/fixtures/generate_sample_corpus.py:build": {
       "file": "tests/fixtures/generate_sample_corpus.py",
       "lineno": 56,
@@ -17,18 +11,6 @@
       "lineno": 117,
       "name": "test_old_schema_index_upgrades_and_republishes_on_current_code",
       "lines": 118
-    },
-    "tests/test_cos_s02b_verify.py:_build": {
-      "file": "tests/test_cos_s02b_verify.py",
-      "lineno": 53,
-      "name": "_build",
-      "lines": 106
-    },
-    "tests/test_cos_mutate_rehearsal.py:test_only_a_validated_category_answer_arms_the_gate": {
-      "file": "tests/test_cos_mutate_rehearsal.py",
-      "lineno": 239,
-      "name": "test_only_a_validated_category_answer_arms_the_gate",
-      "lines": 104
     }
   }
 }

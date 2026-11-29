@@ -8,6 +8,7 @@ import time
 from .. import classification as cls
 from .. import cli as shared
 from .. import egress
+from .. import search_deadline
 
 _emit = shared._emit
 _filter_dicts = shared._filter_dicts
@@ -201,7 +202,8 @@ def _run_search(args, ctx) -> int:
     embedder_pending = core.embedder_pending()
     capture_enabled = querylog.capture_requested(ctx.role)
     capture_started = time.perf_counter() if capture_enabled else None
-    hits, trace, fanout = _search_hits(args, core, capture_enabled)
+    with search_deadline.started() as deadline:
+        hits, trace, fanout = _search_hits(args, core, capture_enabled)
     surfaced, report = _filter_dicts(hits, args.max_tier)
     # ADR-0008: identity ownership is computed before egress, but its
     # create/no-create conclusion must be finalized after the gate so a
@@ -221,6 +223,8 @@ def _run_search(args, ctx) -> int:
     )
     _annotate_explain(args, trace, surfaced, identity_redacted_ids)
     payload = _search_payload(args, trace, fanout, surfaced, report)
+    if (hit := search_deadline.hit_report(deadline)) is not None:
+        payload["deadline"] = hit
     _capture_search(
         args,
         ctx,

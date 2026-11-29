@@ -25,9 +25,9 @@ profile-a-brain/
 - **Two zones:** `vault/raw/` capture-only & **immutable** (never edit/delete); `vault/brain/` agent-owned, mutable, atomic, densely wikilinked.
 - **Single source of truth:** Markdown + YAML. In host app-data (`config.index_dir()`, `$BRAIN_INDEX_DIR`, `$BRAIN_APP_DATA_DIR`), `index.sqlite` is rebuildable cache; signed audit chain (`audit_chain.jsonl`) is **NOT disposable**. OKF is optional lint (`docs/okf-lint-profile.md`).
 - **Indexing scope (INT-03):** `vault/` `.md` is validated (`brain/`, `raw/`) or top-level excluded (`.brain/`, `inbox/`, `overlay/`, `raw/originals/`, `backlinks.md`, `cos-ops/`, `brain.notes.MACHINE_OUTPUT_DIRS`); `sync`/`rebuild` report `excluded_machine_output`. Promote machine output via audited write.
-- **Off-vault index-dir exceptions** (`docs/cos-ops.md`):
+- **Off-vault index-dir exceptions** (for `brainiac-cos` host extension):
   - `cos-approved/` & `cos-attachment-anchors/` (drain-first): NOT disposable; `brain sync` before delete/repoint `$BRAIN_INDEX_DIR`/uninstall (`brain status` counts; `brain rebuild` warns); missing anchor fails drain closed until re-accepted.
-  - `cos-corpus/`: append-only MNPI mail bodies, unindexed; whole-run pruned by `cos_corpus.prune` (`$BRAIN_COS_CORPUS_DAYS` 30d; unclosed held). Check `cos.capture_corpus` (`brain status`) before delete/uninstall.
+  - `cos-corpus/`: append-only MNPI mail bodies, unindexed; whole-run pruned on retention window (`$BRAIN_COS_CORPUS_DAYS` 30d; unclosed held). Check capture corpus status (`brain status`) before delete/uninstall.
   - `cos-runs/`: host-private manifests/verdicts/plan bindings; byte conflict vs legacy mount file fails run `INCONCLUSIVE`.
 
 ## 2 · Note shape (frontmatter schema)
@@ -36,7 +36,7 @@ Required — `brain/`: `id, title, type, classification, created, updated`; `raw
 
 - **Type vocabulary (`tools/validate.py` warns unknown):** `brain/` core (`note|index|moc|source-derived`) + entities (`person|company|project|meeting|decision|concept|daily`); `raw/` (`source` only). Warn-only lint: `concept` missing `Counter-Arguments` heading; `decision` missing `source:`/`[[raw/...]]` anchor. `vault/overlay/templates/<type>.md` overrides `templates/<type>.md`.
 - **Bitemporal (optional):** `document_date`, `effective_date`, `superseded_date`, `is_latest_version` (bool; `false` requires `superseded_by`), `superseded_by`, `previous_version`, `replaces` (capture alias). Validator checks ISO dates, resolvable ids, no self-supersession/cycles/forks, <=1 `is_latest_version: true` per chain, explicit `classification` on both sides (`docs/substrate-spec.md` §8.1).
-- **Provenance (optional, flat dotted keys, never nested):** `provenance.trust` (`untrusted`), `.sender`, `.sent` (ISO date/datetime), `.conversation_id`, `.subject`, `provenance.verified` (bool — **HOST assertion only**, parsed from archived original; VM/manifest claims never carry it). Unknown `provenance.*` warn. Email defaults `MNPI`; only explicit `overlay/keywords/` lowers it (`docs/cos-ingest-taxonomy.md` `min_tier`).
+- **Provenance (optional, flat dotted keys, never nested):** `provenance.trust` (`untrusted`), `.sender`, `.sent` (ISO date/datetime), `.conversation_id`, `.subject`, `provenance.verified` (bool — **HOST assertion only**, parsed from archived original; VM/manifest claims never carry it). Unknown `provenance.*` warn. Email defaults `MNPI`; only explicit `overlay/keywords/` lowers it (`min_tier` when COS ingest rules apply).
 - **Aliases (optional, `brain/` only):** 0-128 non-empty strings (<=256 scalars), unique per note (NFC+casefold+ws collapse); cross-note collisions warn. Pre-egress index computes ownership so hidden owners cannot fake uniqueness.
 - **Edit vs supersede:** wording fix -> **edit** (same `id`, bump `updated`); world changed & history matters -> **supersede** (new `previous_version`/`replaces`; retire old `superseded_by`, `superseded_date`, `is_latest_version: false`; both retrievable).
 
@@ -84,7 +84,7 @@ Agent verbs: **`search`**, **`get`**, **`recent`** (read), **`draft_capture`** (
 
 | Context | May do | May NOT do |
 |---|---|---|
-| **Cowork VM** (`--role vm`, EDR-blind) | `VM_ALLOWED` (`src/brain/cli.py`: reads, `draft-capture`/`capture`, `cos-propose`, `provision-request`) | sign, WAL, snapshot, `write_note`, `ingest*`, `supersede*`, `graphify`, host `cos-*` |
+| **Cowork VM** (`--role vm`, EDR-blind) | `VM_ALLOWED` (`src/brain/cli.py`: reads, `draft-capture`/`capture`, `provision-request`) | sign, WAL, snapshot, `write_note`, `ingest*`, `supersede*`, `graphify` |
 | **HOST broker** (holds audit key) | all (signs, WAL, snapshot, index, `write_note`, `ingest*`, `supersede*`, `graphify`) | — |
 
 - **VM-draft -> host-commit:** (1) `brain draft-capture` writes `.brain/capture-inbox/` (`status: draft`, `provenance.trust: untrusted`); (2) unindexed on mount; (3) `brain sync` drains via `write_note` (validates, `sha256`, promotes `raw/` or `brain/resources/`, Ed25519-signs, WAL + index, fail-closed); (4) `sync --publish`/`snapshot` updates `.brain/snapshot/`.
@@ -100,8 +100,8 @@ Ready != cutover (`docs/substrate-readiness.md`); migration/cutover hooks: `docs
 ## 8 · Before you commit
 
 - **Validate:** `python3 tools/validate.py vault` (`--backlinks`, `--catalogs`, `--okf`).
-- **Pre-hand-in + symbol-grep tests:** `.venv/bin/python -B -m pytest -q tests/test_client_name_gate_splits_identifiers.py tests/test_export_cleanroom.py tests/test_cos_pathguard_census.py tests/test_cowork_skill_verbs.py` + changed tests + `git grep -l '<changed symbol/flag>' tests`.
-- **Full suite (once at gate):** `.venv/bin/python -B -m pytest -n auto --dist loadfile --timeout 300 -q --deselect tests/test_cos_runverify_body_corpus.py::test_corpus_join_zero_false_positives_across_every_real_historical_run tests`
+- **Pre-hand-in + symbol-grep tests:** `.venv/bin/python -B -m pytest -q tests/test_client_name_gate_splits_identifiers.py tests/test_export_cleanroom.py tests/test_cowork_skill_verbs.py` + changed tests + `git grep -l '<changed symbol/flag>' tests`.
+- **Full suite (once at gate):** `.venv/bin/python -B -m pytest -n auto --dist loadfile --timeout 300 -q tests`
   Keep flags, no `-x`; wait out `actions-runners.*pytest`; check RAM via `memory_pressure` (not `vm_stat`); document extra deselects (`tests/conftest.py`); after one fix, re-run only that file.
 - **Quality ratchets (`--staged` size/length/complexity):** never `--no-verify` (`SKIP=...` only with commit-body reason; CI checks full repo). Re-record baselines (`tools/check_file_sizes.py --generate-baseline` + siblings) only for inherited debt on merge; `tools/check_*.py` are vendored — never hand-edit.
 

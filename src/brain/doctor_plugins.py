@@ -120,6 +120,17 @@ def check_host_venv(brainiac_home: Path, ssot: str, resolved_brain: Optional[Pat
         return _row("Host engine venv", NOT_DETECTABLE,
                     f"no `brain` found (legacy venv {legacy_bin}, or on PATH)",
                     remediation="/brainiac-install")
+    from .update_pycache_cleanup import find_orphan_cos_pycache_dirs
+
+    orphan_cos = find_orphan_cos_pycache_dirs(Path(brain_bin))
+    if orphan_cos:
+        return _row(
+            "Host engine venv", STALE,
+            "orphan brain/cos/__pycache__ directory left after COS removal (pip#11835): "
+            + ", ".join(str(p) for p in orphan_cos),
+            remediation="/brainiac-update",
+            raw={"orphan_cos_pycache": [str(p) for p in orphan_cos]},
+        )
     channel = detect_install_channel(Path(brain_bin))
     try:
         out = subprocess.run(
@@ -178,8 +189,7 @@ def check_host_venv(brainiac_home: Path, ssot: str, resolved_brain: Optional[Pat
             f"{installed} (channel: {channel}). The venv is fine; whatever pinned this "
             f"engine (e.g. a scheduled job's $BRAIN_BIN) is stale.",
             remediation="repoint the pin at the current engine — check $BRAIN_BIN in "
-                        "~/Library/LaunchAgents/com.brainiac.*.plist, and stage a fresh "
-                        "one with tools/cos_canary_install.sh <version> if needed. Do NOT "
+                        "~/Library/LaunchAgents/com.brainiac.*.plist. Do NOT "
                         "run /brainiac-update: the installed venv is already newer.",
             raw={"installed": installed, "running": running, "channel": channel,
                  "direction": "running-engine-behind"})

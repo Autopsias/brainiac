@@ -28,11 +28,11 @@ repos:
                '--timeout-threshold', '1']
 
   # Correctness lint. The repo had NO linter of any kind until 2026-08-19, and
-  # the first scan found code that cannot run: `tools/cos_mutate_evidence.py`
-  # called `evidence_stages.e17_block()`, `subprocess.run()` and `json.loads()`
-  # with none of the three names in scope (the s18 split dropped the imports and
-  # left a module qualifier behind), `tools/cos_model_answer.py` shadowed an
-  # imported SHINGLE_W with an equal literal, and `src/brain/invariants.py`
+  # the first scan found code that cannot run: a private tool
+  # called helper functions, `subprocess.run()` and `json.loads()`
+  # with none of the three names in scope (an earlier split dropped the imports and
+  # left a module qualifier behind), another private tool shadowed an
+  # imported constant with an equal literal, and `src/brain/invariants.py`
   # re-exported two names twice. Nothing in the repo could see any of it — the
   # three quality ratchets measure SIZE, not whether a name resolves.
   #
@@ -80,21 +80,18 @@ repos:
         # package_clients.ENGINE_ASSET_FILES copies them into
         # src/brain/_assets/). Without them this hook could not fire on the
         # one change that breaks the mirror -- a commit touching only
-        # tools/cos_*.py matched nothing here, so the whole-repo check that
+        # tools/*.py matched nothing here, so the whole-repo check that
         # WOULD have caught it was never invoked, and master carried a mirror
         # lagging its own source (measured 2026-09-08, dfb34916).
         # tests/test_packaging_mirror_hook.py keeps this list and
         # ENGINE_ASSET_FILES from drifting apart again.
         files: '^(pyproject\.toml|AGENTS\.md|CLAUDE\.md|README\.md|src/brain/_version\.py|src/brain/_assets/.*|packaging/npm/.*|\.claude/skills/.*|\.agents/skills/.*|plugins/.*|tools/.*|scripts/.*|routines/.*|assets/.*)$'
 
-      # ADR 0013 drift guard: shared engine code must not grow an UNGUARDED
-      # import of the COS (the private email assistant) or a `cos_` call on
-      # the core, or the public package breaks. A pure AST scan, no export.
-      # Measured 1.1 s with python3 under a load average of 12.7 (2026-09-23),
-      # so it stays here; above 2 s it belongs in quality-ratchet.yml instead.
+      # Clean-room drift guard: ensure core engine code stays free of private
+      # COS imports (`brain.cos`, `brain._optional`, `brain.spine`, `brainiac_cos`).
       - id: export-no-cos-static
-        name: shared engine code keeps the COS optional
-        entry: python3 tools/export_check_no_cos.py --static
+        name: shared engine code stays COS-free
+        entry: python3 tools/check_cleanroom_dist.py --static
         language: system
         pass_filenames: false
         files: '^src/brain/.*\.py$'
@@ -145,13 +142,6 @@ repos:
         language: system
         pass_filenames: false
         files: '^(\.claude/skills/|docs/operations/cowork-skill-verb-survey\.json$|tools/package_clients\.py$)'
-
-      - id: cos-pathguard-census
-        name: every cos path-reading function is classified in the pathguard census
-        entry: bash -c 'PYTHONPATH=src "$(git rev-parse --git-common-dir)/../.venv/bin/python" -m pytest -q -p no:cacheprovider tests/test_cos_pathguard_census.py'
-        language: system
-        pass_filenames: false
-        files: '^src/brain/cos/'
 
       - id: file-size-ratchet
         name: no staged file grows past the size limit (baseline only shrinks)

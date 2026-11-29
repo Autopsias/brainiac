@@ -17,11 +17,7 @@ from .doctor import (
     CHANNEL_PYPI_UV,
     CHANNEL_VENV_WHEEL,
 )
-from .update_cos_guard import (
-    cos_guard_refusal as _cos_guard_refusal,
-    new_source_carries_cos as _new_source_carries_cos,
-    target_carries_cos as _target_carries_cos,
-)
+from .update_pycache_cleanup import prune_orphan_cos_pycache
 
 
 #: A workspace re-stage runs a REAL vault sync, and the shared runner's
@@ -144,16 +140,6 @@ def refresh_engine_channel(
     old_version = _read_installed_version(brain_bin, run)
     has_checkout = engine_src is not None and (engine_src / "pyproject.toml").exists()
 
-    # OW-01: decide BEFORE any channel dispatches an install command — the
-    # editable channel's own "no checkout resolved" refusal a few lines down
-    # already changes nothing and reports a config problem unrelated to COS,
-    # so it keeps priority over this guard.
-    if not (channel == CHANNEL_EDITABLE and not has_checkout):
-        target_had_cos = _target_carries_cos(brain_bin)
-        new_has_cos = _new_source_carries_cos(channel, engine_src, has_checkout)
-        if target_had_cos and not new_has_cos:
-            return _cos_guard_refusal(old_version, channel, brainiac_home)
-
     if channel == CHANNEL_PYPI_UV:
         install_out = upgrade_uv_tool(run, pin_version, pin_artifact)
     elif channel == CHANNEL_PIPX:
@@ -186,14 +172,18 @@ def refresh_engine_channel(
         brain_bin = legacy_bin
 
     ok = install_out.returncode == 0
+    pruned_orphan_cos = prune_orphan_cos_pycache(brain_bin) if ok else []
     new_version = _read_installed_version(brain_bin, run) if ok else old_version
-    return {
+    result = {
         "ok": ok,
         "old_version": old_version,
         "new_version": new_version,
         "detail": (install_out.stdout or install_out.stderr or "").strip(),
         "channel": channel,
     }
+    if pruned_orphan_cos:
+        result["pruned_orphan_cos"] = pruned_orphan_cos
+    return result
 
 
 def stage_engine_and_skills(

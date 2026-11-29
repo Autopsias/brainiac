@@ -14,7 +14,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import _optional
 from .frontmatter import normalize_identity, parse_text
 from .interview import (EXPIRE_DAYS, OPTIONS, SKIP, OPEN, blocked, is_loop_id,
                         question_key)
@@ -226,15 +225,6 @@ def _late_candidates(core: Any, state: dict[str, Any], today: _dt.date):
                 if not cid or blocked(state, question_key("late", [cid]), cid, today):
                     continue
                 yield _late_commitment_row(core, row, today)
-        return
-    if not _optional.cos_available():
-        return
-    from . import spine  # noqa: PLC0415
-    for c in spine.radar(core.vault).get("late") or []:
-        cid = str(c.get("id") or "")
-        if not cid or blocked(state, question_key("late", [cid]), cid, today):
-            continue
-        yield _late_commitment_row(core, c, today)
 
 
 def _words(text: str) -> list[str]:

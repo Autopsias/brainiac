@@ -61,68 +61,8 @@ if [ -z "$BRAIN_BIN" ]; then
   exit 1
 fi
 
-# YIELD TO THE NIGHTLY MAIL RUN (2026-10-19). Both do model work, and the
-# machine runs at most $BRAIN_MODEL_SLOTS (2) model processes at once. On
-# run374 an hourly maintain ran 02:06-03:04 across the run's grounding window
-# and 58 of 72 sender lookups timed out (0 of 122 the night before). The night
-# runs its own broker after its child exits, so skipping an hour loses
-# nothing: the next hourly run catches up. A hung night also stops this job;
-# the WAT-01 stale-feed alert names it after 2 days.
-# ponytail: process-name match, a pid lock if the night ever runs under
-# another name.
-# The bracket stops this check matching another copy of itself: BSD pgrep
-# excludes only itself and its ancestors, and a restart loads the vault jobs
-# together. Each saw the other's pgrep and skipped, and a skip exits at once,
-# so they stayed in step and did no work (2026-11-06).
-YIELD_TO="${BRAIN_BRIEF_YIELD_TO:-tools/cos_nightly.sh}"
-if pgrep -f "[${YIELD_TO:0:1}]${YIELD_TO:1}" >/dev/null 2>&1; then
-  echo "=== brain-daily-brief / brain-nightly $(date -u +%Y-%m-%dT%H:%M:%SZ) === SKIP: the nightly mail run is running ($YIELD_TO); next hour catches up" >> "$LOG"
-  exit 0
-fi
-
-# The RUN VALIDATOR needs the mutation toolchain, and the wheel does not carry
-# it (2026-08-22). `brain.cos_runverify.check_plan_binding` imports
-# `cos_mutate.load_frozen_plan` to re-hash a run's frozen plan — one definition
-# of that hash, never restated — but `tools_dir()` falls through to the wheel's
-# bundled `brain/_assets/tools/`, which mirrors the CONTRACT checkers and no
-# `cos_mutate*`. So a host scoring through the installed engine cannot verify
-# `plan_binding` and every mutating run reads INCONCLUSIVE, which holds its
-# candidates in claim quarantine. Measured on this host: run 2026-08-22-run157
-# and run 2026-08-21-run154 both score VALID 17/17 with this variable set and
-# INCONCLUSIVE 16/17 without it.
-#
-# This script lives at `src/brain/_assets/scripts/` inside the checkout, so the
-# checkout's real `tools/` is four levels up. Set the variable ONLY when that
-# directory actually exists and carries the module: a genuinely installed copy
-# has no checkout above it, and there the correct outcome is the INCONCLUSIVE
-# it already returns — an unverifiable binding must never read as a pass. An
-# operator override always wins.
-if [ -z "${BRAIN_COS_TOOLS_DIR:-}" ]; then
-  _cos_tools="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../tools" 2>/dev/null && pwd || true)"
-  if [ -n "$_cos_tools" ] && [ -f "$_cos_tools/cos_mutate.py" ]; then
-    export BRAIN_COS_TOOLS_DIR="$_cos_tools"
-  fi
-  unset _cos_tools
-fi
-
 {
   echo "=== brain-daily-brief / brain-nightly $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
-  # cos-broker first — CORRECTION (2026-07-17): `brain maintain` ALSO runs the
-  # fold + the ingest sweep (core.py maintain, the CUT-01E block); the original
-  # claim here that "nothing else schedules it" was WRONG. The 2026-07-16 field
-  # failure (spine DB empty, candidates unclaimed ~29h) was actually the plist
-  # pinning a 0.17.0 engine whose fold predates the spine stage — maintain was
-  # calling the fold hourly all along, at a version that couldn't render it.
-  # This explicit call stays as defense-in-depth: idempotent, cheap, and it
-  # keeps the drain floor if maintain's internal block ever regresses.
-  # NON-FATAL: a broker failure must never cost the vault its capture-drain floor.
-  # The public engine carries no COS (ADR 0013): its parser rejects the verb,
-  # so the probe fails and the step is skipped with one line, never an error.
-  if "$BRAIN_BIN" cos-broker --help >/dev/null 2>&1; then
-    "$BRAIN_BIN" cos-broker --json || echo "brain-brief: cos-broker fold failed (non-fatal), continuing to maintain"
-  else
-    echo "brain-brief: cos-broker SKIP — this engine carries no COS"
-  fi
   # maintain: sync --publish (drain pending captures + reconcile index +
   # republish snapshot) + brief, THEN whichever of health/integrity/digest is
   # due today (date-gated). graphify is documented-only (no build invoked --

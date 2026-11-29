@@ -6,7 +6,6 @@ from typing import Any
 
 from .context import MaintenanceRun
 from .. import maintenance
-from .. import _optional
 from ..lock import WriterLockBusy
 
 
@@ -38,9 +37,6 @@ class DailyFoldsMixin:
                             "inspect hook plugin and re-run maintain",
                         )
                     )
-        elif _optional.cos_available():
-            self.cos_ingest_sweep_fold(run)
-            self.cos_broker_summary_fold(run)
         try:
             self.sync_reconcile_fold(run)
             # AFTER the sync and BEFORE the publish, and both halves matter.

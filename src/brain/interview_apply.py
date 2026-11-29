@@ -19,7 +19,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import _optional
 from . import interview as _iv
 from .frontmatter import yaml_scalar as _yaml_scalar
 from .interview_detect import indexed_source as _indexed_source
@@ -34,37 +33,23 @@ _UPDATED_RE = re.compile(r"^updated:.*$", re.M)
 # --------------------------------------------------------------------------
 def pending_answers(vault: Any, state: dict[str, Any]) -> list[dict[str, Any]]:
     """The answers on consumed sheets whose question is still open. The
-    newest consumed row wins when a key was answered twice. The sheets are
-    COS's; without it there are none to read (ADR 0013)."""
+    newest consumed row wins when a key was answered twice. Without a
+    registered host hook there are no sheets to read."""
     from . import host_hooks as _host_hooks  # noqa: PLC0415
 
     hooks = _host_hooks.providers_with(
         _host_hooks.load_host_hooks(vault=Path(vault)), "interview_pending_answers",
     )
-    if hooks:
-        out: list[dict[str, Any]] = []
-        for provider in hooks:
-            got = _host_hooks.call_hook_method(
-                provider, "interview_pending_answers", Path(vault), state, default=[],
-            )
-            if isinstance(got, list):
-                out.extend(got)
-            elif isinstance(got, dict) and isinstance(got.get("answers"), list):
-                out.extend(got["answers"])
-        return out
-    if not _optional.cos_available():
-        return []
-    from .cos.sheet_select import read_consumed  # noqa: PLC0415
-    open_keys = {r["key"]: r for r in _iv.open_rows(state)}
-    latest: dict[str, dict[str, Any]] = {}
-    for row in read_consumed(vault):
-        for a in row.get("answers") or []:
-            key = str(a.get("key") or "")
-            if key in open_keys and str(a.get("action") or ""):
-                latest[key] = {"key": key, "action": str(a["action"]),
-                               "note": str(a.get("note") or "")[:2000],
-                               "sheet_date": str(row.get("sheet_date") or "")}
-    return list(latest.values())
+    out: list[dict[str, Any]] = []
+    for provider in hooks:
+        got = _host_hooks.call_hook_method(
+            provider, "interview_pending_answers", Path(vault), state, default=[],
+        )
+        if isinstance(got, list):
+            out.extend(got)
+        elif isinstance(got, dict) and isinstance(got.get("answers"), list):
+            out.extend(got["answers"])
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -241,24 +226,6 @@ def _apply_late(core, row, action, note, today, reason):
     )
     if hooks:
         return _apply_late_via_hooks(core, row, action, note, today, reason, hooks)
-    # ADR 0013: the commitment spine is COS's. Without it the row stays open
-    # (a raise), rather than closing as answered with nothing recorded.
-    if _optional.cos_available():
-        cid = row["target"]["id"]
-        if action == "done":
-            core.cos_spine_record(event="completed", commitment_id=cid, note=reason)
-            return "commitment completed"
-        if action == "dropped":
-            core.cos_spine_record(event="cancelled", commitment_id=cid, note=reason)
-            return "commitment cancelled"
-        if action == "reschedule":
-            m = _DATE_RE.search(note)
-            if not m:
-                raise ValueError("no YYYY-MM-DD date in the note; left open")
-            core.cos_spine_record(event="rescheduled", commitment_id=cid,
-                                  due=m.group(1), note=reason)
-            return f"commitment moved to {m.group(1)}"
-        return None
     raise ValueError("the commitment spine is not installed in this build; left open")
 
 

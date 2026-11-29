@@ -7,6 +7,7 @@ every caller and test.
 """
 from __future__ import annotations
 
+import re
 from typing import Any, NamedTuple
 
 
@@ -87,3 +88,10 @@ HOOKS: tuple[HookSpec, ...] = (
 # `harness_managed()` also guards against empty tuples so `all([]) == True`
 # can never mark every standalone host as harness-managed.
 HARNESS_MARKERS: tuple[str, ...] = (".brainiac-external-harness",)
+
+# Exact deploy-repo timing wrapper (read-only match for doctor; installer keeps strict first-word rule).
+_WRAPPER_TEXT = ('p="{P}"; { printf \'%s %s %s start\\n\' "$(date +%s)" "${p##*/}" $$'
+                 ' >> "$HOME/.dyno/hook-timing.log"; } 2>/dev/null; "$p"; s=$?;'
+                 ' { printf \'%s %s %s end %s\\n\' "$(date +%s)" "${p##*/}" $$ $s'
+                 ' >> "$HOME/.dyno/hook-timing.log"; } 2>/dev/null; exit $s')
+_WRAPPER = re.compile(re.escape(_WRAPPER_TEXT).replace(re.escape("{P}"), '([^"]+)'))

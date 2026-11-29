@@ -8,7 +8,7 @@ import sys as sys
 from dataclasses import dataclass
 from typing import Sequence
 
-from .model_slot import model_slot
+from .model_slot import model_slot, shared_model
 
 # --- Direct-ONNX models (DIST-01: eliminates fastembed) ---------------------
 # Each model owns its pooling, prefixes, dimension and exact file. Keeping the
@@ -269,29 +269,11 @@ class OnnxEmbedder:
                 ) from exc
             try:
                 onnx_path, base = self._resolve_model_files()
-                so = ort.SessionOptions()
-                so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-                t = _ort_threads()
-                if t:
-                    so.intra_op_num_threads = t
-                with model_slot():  # loading peaks well above the weights' size
-                    self._sess = ort.InferenceSession(
-                        onnx_path, sess_options=so, providers=_ort_providers()
-                    )
+                self._sess, self._tok = shared_model(
+                    ("embed", onnx_path, base, _ort_threads(), tuple(_ort_providers())),
+                    lambda: self._load_session(ort, Tokenizer, onnx_path, base),
+                )
                 self._in_names = [i.name for i in self._sess.get_inputs()]
-                self._tok = Tokenizer.from_file(os.path.join(base, "tokenizer.json"))
-                # Truncate to the engine's calibrated chunk window BEFORE padding.
-                # The e5 rollback has max_position_embeddings=512; feeding a
-                # longer sequence makes the position-embedding Add node fail to
-                # broadcast ("512 by 620") and crashes the whole rebuild. The
-                # char-based chunk ceiling (chunk.MAX_CHARS) does NOT guarantee
-                # <=512 tokens (dense PT/ES or code text tokenises >2x), so the
-                # embedder MUST clamp — the same default fastembed/sentence-
-                # transformers apply.
-                self._tok.enable_truncation(max_length=512)
-                # Pad to the longest in a batch so encode_batch returns a
-                # rectangular [batch, seq] int matrix (not ragged lists).
-                self._tok.enable_padding(pad_id=0, pad_token="<pad>")
             except EmbedderUnavailable:
                 raise
             except Exception as exc:  # pragma: no cover - model unavailable offline
@@ -299,6 +281,32 @@ class OnnxEmbedder:
                     f"ONNX embedder {self.model_id!r} unavailable: {exc}"
                 ) from exc
         return self._sess
+
+    @staticmethod
+    def _load_session(ort, Tokenizer, onnx_path, base):
+        so = ort.SessionOptions()
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        t = _ort_threads()
+        if t:
+            so.intra_op_num_threads = t
+        with model_slot():  # loading peaks well above the weights' size
+            sess = ort.InferenceSession(
+                onnx_path, sess_options=so, providers=_ort_providers()
+            )
+        tok = Tokenizer.from_file(os.path.join(base, "tokenizer.json"))
+        # Truncate to the engine's calibrated chunk window BEFORE padding.
+        # The e5 rollback has max_position_embeddings=512; feeding a
+        # longer sequence makes the position-embedding Add node fail to
+        # broadcast ("512 by 620") and crashes the whole rebuild. The
+        # char-based chunk ceiling (chunk.MAX_CHARS) does NOT guarantee
+        # <=512 tokens (dense PT/ES or code text tokenises >2x), so the
+        # embedder MUST clamp — the same default fastembed/sentence-
+        # transformers apply.
+        tok.enable_truncation(max_length=512)
+        # Pad to the longest in a batch so encode_batch returns a
+        # rectangular [batch, seq] int matrix (not ragged lists).
+        tok.enable_padding(pad_id=0, pad_token="<pad>")
+        return sess, tok
 
     def _staged_model_dir(self) -> str | None:
         """Zero-config model location for the staged VM runtime — NO env var.

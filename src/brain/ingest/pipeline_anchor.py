@@ -8,8 +8,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from .. import _optional
-
 if TYPE_CHECKING:
     from .pipeline_stages import ClaimRecord
 
@@ -147,97 +145,19 @@ def acceptance_anchor_stage(record: ClaimRecord) -> ClaimRecord:
     hooks = _host_hooks.providers_with(all_hooks, "ingest_verify_bytes")
     if hooks:
         return _acceptance_anchor_via_hooks(record, hooks, defect_hooks=all_hooks)
-    if not _optional.cos_available():
-        if record.original_sha in record.drain.released_shas:
-            return _quarantine_missing_anchor(
-                record,
-                all_hooks,
-                defect_detail=(
-                    f"{record.path.name}: released attachment has no registered "
-                    "anchor verifier — NOT ingested"
-                ),
-                messages=[
-                    "a release record names these exact bytes as an owner-accepted "
-                    "attachment, and no anchor verifier is registered to verify them.",
-                ],
-            )
-        return record  # ADR 0013: no COS, no attachment anchors; a drop is a drop.
-    return _acceptance_anchor_via_cos(record)
-
-
-def _acceptance_anchor_via_cos(record: ClaimRecord) -> ClaimRecord:
-    """Legacy COS attachment-anchor verification path (removed in cos-06)."""
-    if not _optional.cos_available():
-        return record  # ADR 0013: no COS, no attachment anchors; a drop is a drop.
-    from .. import cos as COS
-    from . import pipeline as facade
-
-    assert record.claimed is not None
-    assert record.original_bytes is not None
-    try:
-        if record.drain.anchor_pubkey is None and COS.attachment_anchor_exists(
-            record.drain.vault,
-            record.path,
-            record.original_sha,
-        ):
-            record.drain.anchor_pubkey = COS.approved_verify_key(record.drain.vault)
-        # INT-04: verify the exact buffer that later stages may sign.
-        anchor = COS.verify_attachment_bytes(
-            record.drain.vault,
-            record.path,
-            record.original_bytes,
-            pubkey=record.drain.anchor_pubkey,
+    if record.original_sha in record.drain.released_shas:
+        return _quarantine_missing_anchor(
+            record,
+            all_hooks,
+            defect_detail=(
+                f"{record.path.name}: released attachment has no registered "
+                "anchor verifier — NOT ingested"
+            ),
+            messages=[
+                "a release record names these exact bytes as an owner-accepted "
+                "attachment, and no anchor verifier is registered to verify them.",
+            ],
         )
-    except COS.ApprovedKeyUnavailable as exc:
-        if record.claimed.exists():
-            facade._move(
-                record.claimed,
-                facade._unique_dest(record.drain.inbox, record.claimed.name),
-            )
-        record.append("skipped", {
-            "file": record.path.name,
-            "reason": f"systemic_error:{type(exc).__name__}: {exc}",
-        })
-        record.terminal = True
-        record.stop_drain = True
-        return record
-    except COS.ApprovedRefused as exc:
-        facade._quarantine(
-            record.claimed,
-            record.drain.quarantine_dir,
-            "approved_anchor_mismatch",
-            [str(exc)],
-        )
-        COS.log_defect(
-            record.drain.vault,
-            "attachment-anchor-mismatch",
-            f"{record.path.name}: {exc}",
-        )
-        record.append("quarantined", {
-            "file": record.path.name,
-            "reason": "approved_anchor_mismatch",
-        })
-        record.terminal = True
-        return record
-    if anchor is None and record.original_sha in record.drain.released_shas:
-        reason = "approved_anchor_missing"
-        facade._quarantine(record.claimed, record.drain.quarantine_dir, reason, [
-            "a release record names these exact bytes as an owner-accepted "
-            "attachment, but no acceptance anchor covers them any more — "
-            "ingesting them now would drop them to `Internal`. Re-accept "
-            "the attachment (the payload is intact in the quarantine dir).",
-        ])
-        COS.log_defect(
-            record.drain.vault,
-            "attachment-anchor-missing",
-            f"{record.path.name}: a release record names these bytes and no "
-            "anchor covers them (anchor store lost or GC'd) — NOT ingested",
-        )
-        record.append("quarantined", {"file": record.path.name, "reason": reason})
-        record.terminal = True
-        return record
-    record.anchor = anchor
-    record.provenance = (anchor or {}).get("claim") or None
     return record
 
 
@@ -245,9 +165,8 @@ def record_attachment_receipt(record: ClaimRecord) -> None:
     """F46: receipt, off the mount, which note the host signed for owner-accepted bytes.
 
     Only a claim that crossed :func:`acceptance_anchor_stage` with a host-signed
-    anchor is a COS attachment; an owner's own drop leaves no receipt. The owner
-    undo reads this, never ``.brain/ingest-manifest.json`` (VM-writable), to name
-    the note it retires. A failed write is logged there and never stops the ingest."""
+    anchor records a receipt; an owner's own drop leaves none. A failed write is
+    logged and never stops the ingest."""
     if record.anchor is None:
         return
     from .. import host_hooks as _host_hooks
@@ -255,22 +174,14 @@ def record_attachment_receipt(record: ClaimRecord) -> None:
     hooks = _host_hooks.providers_with(
         _host_hooks.load_host_hooks(vault=record.drain.vault), "record_ingest_receipt",
     )
-    if hooks:
-        for provider in hooks:
-            try:
-                _host_hooks.call_hook_method(
-                    provider, "record_ingest_receipt",
-                    record.drain.vault, record.original_sha, record.slug,
-                )
-            except Exception as exc:  # noqa: BLE001 — receipt logging never stops ingest
-                logging.getLogger(__name__).warning(
-                    "ingest: record_ingest_receipt failed on %s: %s: %s",
-                    getattr(provider, "name", "hook"), type(exc).__name__, exc,
-                )
-        return
-    if not _optional.cos_available():
-        return  # ADR 0013: no COS, no attachment receipts.
-    from .. import cos as COS
-
-    COS.record_attachment_ingest(
-        record.drain.vault, sha=record.original_sha, note_id=record.slug)
+    for provider in hooks:
+        try:
+            _host_hooks.call_hook_method(
+                provider, "record_ingest_receipt",
+                record.drain.vault, record.original_sha, record.slug,
+            )
+        except Exception as exc:  # noqa: BLE001 — receipt logging never stops ingest
+            logging.getLogger(__name__).warning(
+                "ingest: record_ingest_receipt failed on %s: %s: %s",
+                getattr(provider, "name", "hook"), type(exc).__name__, exc,
+            )

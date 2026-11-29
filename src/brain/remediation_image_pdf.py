@@ -66,7 +66,7 @@ def _fit(img: Any) -> Any:
 def _docx_images(fh: BinaryIO, path: Path) -> list[Any]:
     from PIL import Image
 
-    from .ingest.handlers.base import ooxml_expansion_gate
+    from .ingest.handlers.base import IMAGE_FORMATS, ooxml_expansion_gate
 
     if ooxml_expansion_gate(path) is not None:  # a zip bomb stays quarantined
         return []
@@ -75,7 +75,7 @@ def _docx_images(fh: BinaryIO, path: Path) -> list[Any]:
                         and n.lower().endswith(_IMAGE_SUFFIXES)), key=_natural)
         images = []
         for name in names[:MAX_PAGES]:
-            with Image.open(io.BytesIO(z.read(name))) as img:
+            with Image.open(io.BytesIO(z.read(name)), formats=IMAGE_FORMATS) as img:
                 fitted = _fit(img)
             if fitted is not None:
                 images.append(fitted)
@@ -94,7 +94,7 @@ def _pdf_pages(path: Path, workdir: Path) -> list[Any]:
         check=True, capture_output=True, timeout=180)
     images = []
     for page in sorted(workdir.glob("page-*.png"), key=lambda p: _natural(p.name)):
-        with Image.open(page) as img:
+        with Image.open(page, formats=("PNG",)) as img:  # our own pdftoppm output
             fitted = _fit(img)
         if fitted is not None:
             images.append(fitted)

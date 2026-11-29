@@ -43,8 +43,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import _optional
-
 SIDECAR_SUFFIX = ".supersedes"
 FAILED = "supersede_declared_failed"
 PENDING = "supersede_declared"
@@ -247,19 +245,7 @@ def _stage(core: Any, decl: dict[str, Any], old_id: str, new_id: str) -> str | N
                 decl["staged"].append({"old_id": old_id, "new_id": new_id,
                                        "proposal": staged.get("proposal")})
                 return None
-        return "this build has no proposal queue to stage the declaration in"
-    if not _optional.cos_available():
-        return "this build has no proposal queue to stage the declaration in"
-    from . import cos
-
-    staged = cos.stage_declared_version_link(
-        core, old_id, new_id, declared_by="drop lane",
-        reason=f"declared in the drop lane: {decl['declared_in']}")
-    if staged["already_decided"]:
-        return "already ruled on or waiting for the owner - not re-asked"
-    decl["staged"].append({"old_id": old_id, "new_id": new_id,
-                           "proposal": staged["proposal"]})
-    return None
+    return "this build has no proposal queue to stage the declaration in"
 
 
 def apply_pending(core: Any, ingest_report: dict[str, Any]) -> None:
@@ -474,15 +460,7 @@ def guarded(core: Any, old_id: str, new_id: str, *, reason: str, max_tier: str,
                         return {"applied": False,
                                 "proposed": not staged.get("already_decided"),
                                 **staged, **sides(core, old_id, new_id)}
-            elif _optional.cos_available():
-                from . import cos
-
-                staged = cos.stage_declared_version_link(
-                    core, old_id, new_id, reason=reason, declared_by=declared_by)
-                return {"applied": False, "proposed": not staged["already_decided"],
-                        **staged, **sides(core, old_id, new_id)}
-            # ADR 0013: no COS, no proposal queue to stage an unrelated pair
-            # into. Refuse, and name the declaration that makes them related.
+            # No proposal queue hook registered to stage an unrelated pair into.
             return _refused("unrelated: this build has no proposal queue to stage "
                             "the pair; relate the notes first (a trusted new note "
                             f"declaring `replaces: {old_id}`)",

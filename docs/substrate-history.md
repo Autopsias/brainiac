@@ -41,12 +41,12 @@
   before `brain.notes.MACHINE_OUTPUT_DIRS` was excluded by an anchored top-level
   rule (`sync`/`rebuild` report `excluded_machine_output`).
 - **INT-01 & INT-04 (`<index dir>/cos-approved/` and `cos-attachment-anchors/`):**
-  See `docs/cos-ops.md` §2c for the approved queue (only copy between owner
+  Historical approved-queue doc (moved to `brainiac-cos`, cos-ops §2c) for the approved queue (only copy between owner
   accept and `brain sync` drain) and host-signed attachment anchors (email-derived
   MNPI floor + byte provenance; missing anchor fails closed until re-accepted).
 - **CAP-01 / CAP-02 (`<index dir>/cos-corpus/`):** Added so re-judging message
   text no longer requires a 90-minute live run against discarded ingestion
-  ledgers (`docs/cos-ops.md` §2d). Whole-file pruning preserves replay
+  ledgers (`brainiac-cos` cos-ops §2d). Whole-file pruning preserves replay
   denominators; unclosed live files are held rather than guessed.
 - **gap-05 (`<index dir>/cos-runs/`):** Run manifests, recorded verdicts, and plan
   bindings lived at `<vault>/.brain/cos/host/runs` until 2026-08-16. Because
@@ -258,7 +258,7 @@
   6 of 31 `agentic_build` sessions failed `gate:pytest-brain-here` on first
   attempt (4–10 min rework each) by skipping repo-wide rule tests
   (`test_client_name_gate_splits_identifiers.py`, `test_export_cleanroom.py`,
-  `test_cos_pathguard_census.py`, `test_cowork_skill_verbs.py`). On 2026-11-19,
+  `test_cowork_skill_verbs.py`; historical COS census tests moved to `brainiac-cos`). On 2026-11-19,
   three tests failed only at the final gate because changed private signatures
   and shell flags were not checked via `git grep -l '<symbol>' tests` before
   closing; a same-day hand-run release also skipped fast-forwarding the main

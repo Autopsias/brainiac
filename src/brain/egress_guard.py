@@ -18,8 +18,9 @@ Security invariants preserved:
   ``sys.platform``; malformed quoting, ``$'...'``, ``$(...)``, backticks,
   ``<(...)``, ``eval``, and PowerShell obfuscation FAIL CLOSED.
 - ``@file`` / ``< file`` payload attachments are inspected under a strict byte
-  cap (256 KiB) and <2 s wall-clock deadline that fails closed before Claude
-  Code's 5 s fail-open hook timeout.
+  cap (256 KiB) and <2 s wall-clock deadline; the whole guard fails closed
+  inside ``HOOK_BUDGET_S``, before the 15 s hook timeout the installer
+  registers (Claude Code lets the call through once a hook passes it).
 """
 
 from __future__ import annotations
@@ -63,9 +64,12 @@ SCRUBBED_ENV_VARS = frozenset(
 #: Wall-clock budget for attachment inspection (<2s, failing closed before 5s).
 ATTACHMENT_DEADLINE_S = 1.8
 
-#: Overall hook wall-clock budget (<5s Claude Code hook timeout) and policy cap.
-HOOK_BUDGET_S = 4.0
-POLICY_CHECK_TIMEOUT_S = 3.0
+#: Overall hook wall-clock budget and policy cap. Both stay below the 15 s
+#: timeout in ``session_hook_spec.GUARD_ENTRY``, which ``brain update`` raises
+#: older registrations to. Raised from 4/3 s on 2026-11-29: at load 25-40 a
+#: healthy check passed 3 s and refused real tool calls (21 in 8 days).
+HOOK_BUDGET_S = 12.0
+POLICY_CHECK_TIMEOUT_S = 10.0
 
 _RECOVERY_HINT = (
     "  If this is the engine broken rather than a real refusal, the recovery "

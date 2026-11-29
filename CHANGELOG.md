@@ -7,6 +7,10 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.22.1] — 2026-11-29
+### Fixed
+- **The outbound guard no longer refuses tool calls because the machine is busy.** Under load a healthy `brain check-egress` passed the guard's 3 s limit, and the guard refused the call as a timeout. The check now has 10 s and the whole guard 12 s. New installs register the hook with a 15 s timeout, and `brain update` / `brain install-hook` raise an existing lower (or non-numeric) timeout on the guard's own entry to 15 s, because Claude Code lets a call through once a hook passes its timeout. `brain doctor` reports a guard entry whose timeout is still below 15 s (`manual-required` on a harness-managed `~/.claude`).
+
 ## [0.22.0] — 2026-11-28
 ### Added
 - **Repeated searches answer in about half a second.** The first read command (`search`, `get`, `recent`, `grep`, `dossier` and the other read verbs) starts a resident engine that keeps the models loaded; the next commands use it. Measured on a real vault: a search without rerank went from 2.45 s to 0.56 s, with rerank from 9.76 s to 5.04 s. The output is byte-identical and the classification filter still applies. The engine holds about 2.8 GB once the reranker loads and stops after 120 idle seconds (`$BRAIN_WARM_ENGINE_IDLE_S`); `BRAIN_WARM_ENGINE=0` turns it off. Changed code on disk, a different `BRAIN_` environment, `--role vm` or Windows run the command in-process as before.

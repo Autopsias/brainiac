@@ -337,7 +337,7 @@ def add_check_egress_arguments(sp: Any) -> None:
         help="merge another vault's decoder ring into this check (repeatable). "
         "The outbound guard passes every vault the SESSION has entered, "
         "because leaving a vault does not empty the conversation. One "
-        "call for any number of rings: the hook budget is 5 seconds and "
+        "call for any number of rings: the hook has a fixed time budget and "
         "exceeding it FAILS OPEN, so a call per vault does not scale.",
     )
 

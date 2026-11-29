@@ -64,6 +64,7 @@ from .session_hook_spec import (  # noqa: E402,F401  (facade re-export)
 )
 from .session_hook_settings import (  # noqa: E402,F401  (facade re-export)
     _already_registered as _already_registered,
+    _low_timeout_entries as _low_timeout_entries,
     _dedupe as _dedupe,
     _event_groups as _event_groups,
     _group_for as _group_for,
@@ -369,6 +370,10 @@ def render_human(result: dict[str, Any]) -> str:
                      "narrower matcher — the tool calls added since never reached it. "
                      "The matcher was corrected; nothing else in settings.json was "
                      "touched")
+    if result["settings"] == "timeout-raised":
+        lines.append("  this host's entry had a timeout below the guard's own time budget, "
+                     "so a slow check would have let the call through — the timeout "
+                     "was raised; nothing else in settings.json was touched")
     if result["settings"] == "harness-managed":
         lines.append("  the harness repo that deploys this ~/.claude owns the "
                      "settings.json entry — placed the script, wrote nothing else")
@@ -421,6 +426,12 @@ def check(claude_home: Path, spec: HookSpec = HOOKS[0]) -> tuple[str, str, str |
     script_ready = True if is_win_guard else script.is_file()
     if script_ready and present and _matcher_ok(found, spec):
         broken = _pin_faults(script, spec)
+        slow = _timeout_faults(claude_home, spec)
+        if slow and not broken:
+            if harness_managed(claude_home):
+                return ("manual-required", "; ".join(slow),
+                        "raise the timeout in the harness repo that deploys this ~/.claude")
+            return ("stale", "; ".join(slow), "brain install-hook")
         if broken:
             # A PIN FAULT IS A TOTAL OUTBOUND LOCKOUT UNDER A GREEN ROW (s06
             # round 5). The guard REFUSES every watched tool when the engine it
@@ -457,6 +468,15 @@ def check(claude_home: Path, spec: HookSpec = HOOKS[0]) -> tuple[str, str, str |
            if harness else "brain install-hook")
     status = "manual-required" if harness and script.is_file() else "stale"
     return (status, "; ".join(missing) + " — " + spec.silent_symptom, fix)
+
+
+def _timeout_faults(claude_home: Path, spec: HookSpec) -> list[str]:
+    """Name an owned entry whose timeout would let a slow check through (fail OPEN)."""
+    groups = _event_groups(_read_settings(claude_home / "settings.json") or {}, spec.event)
+    low = _low_timeout_entries(groups, spec, managed_programs(claude_home, spec.script))
+    return [f"the {spec.event} entry has timeout {e.get('timeout')!r}, below "
+            f"{spec.entry['timeout']} s — Claude Code lets a slow check through "
+            "before the guard refuses it" for e in low]
 
 
 def _pin_faults(script: Path, spec: HookSpec) -> list[str]:

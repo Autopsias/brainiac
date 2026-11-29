@@ -394,7 +394,7 @@ def _dedupe(groups: list[Any], spec: HookSpec, dests: set[Path] | None) -> bool:
     matcher after a hand edit, or a decoy migration that split us across two —
     the result is the guard registered twice, so Claude Code runs it twice on
     every matching tool call. Measured at ~0.2 s each, comfortably inside the
-    5 s budget, so this is cosmetic today; it is deduped rather than documented
+    hook budget, so this is cosmetic today; it is deduped rather than documented
     because a second copy is also a second thing that can drift.
 
     Only groups whose matcher is ALREADY ours are touched, and only OUR entries
@@ -426,11 +426,51 @@ def _dedupe(groups: list[Any], spec: HookSpec, dests: set[Path] | None) -> bool:
     return json.dumps(groups, sort_keys=True) != before
 
 
+def _low_timeout_entries(groups: list[Any], spec: HookSpec,
+                         dests: set[Path] | None) -> list[dict[str, Any]]:
+    """OUR entries, in every group, whose ``timeout`` is below the spec's or not a number.
+
+    Claude Code lets a call through once a hook passes its timeout, so an entry
+    below the guard's own budget fails OPEN on a slow check. An absent timeout
+    means Claude Code's 60 s default and is fine.
+    """
+    floor = spec.entry.get("timeout")
+    if not isinstance(floor, (int, float)):
+        return []
+    low = []
+    for group in _owning_groups(groups, spec.script, dests):
+        for entry in group.get("hooks") or []:
+            if not (isinstance(entry, dict) and _owns(entry.get("command"), spec.script, dests)):
+                continue
+            if "timeout" not in entry:
+                continue
+            current = entry["timeout"]
+            numeric = isinstance(current, (int, float)) and not isinstance(current, bool)
+            if not numeric or current < floor:
+                low.append(entry)
+    return low
+
+
+def _raise_timeouts(groups: list[Any], spec: HookSpec,
+                    dests: set[Path] | None) -> bool:
+    """Set OUR low or non-numeric timeouts to the spec's; True if any moved.
+
+    A registration keeps the timeout it was written with, so the 2026-11-29 raise
+    of the guard budget (4 s -> 12 s) would otherwise sit under an old 5 s entry.
+    A higher value the owner set is kept.
+    """
+    low = _low_timeout_entries(groups, spec, dests)
+    for entry in low:
+        entry["timeout"] = spec.entry["timeout"]
+    return bool(low)
+
+
 def _register(settings_path: Path, command: str, spec: HookSpec,
               *, windows: bool | None = None) -> str:
     """Add this spec's entry unless one is already there, under the right matcher.
 
-    Returns ``"added"``, ``"already-registered"``, ``"migrated"``, or
+    Returns ``"added"``, ``"already-registered"``, ``"migrated"``,
+    ``"timeout-raised"``, or
     ``"unparseable"``."""
     settings: Any = {}
     if settings_path.exists():
@@ -465,7 +505,11 @@ def _register(settings_path: Path, command: str, spec: HookSpec,
         # NOTHING IS WRITTEN unless the dedupe actually removed a duplicate.
         # This module's contract is that a no-op run touches no file — a
         # rewrite would also reformat an owner's settings.json every time.
-        if _dedupe(groups, spec, dests):
+        deduped = _dedupe(groups, spec, dests)
+        if _raise_timeouts(groups, spec, dests):
+            _write_settings(settings_path, settings)
+            return "timeout-raised"
+        if deduped:
             _write_settings(settings_path, settings)
         return "already-registered"
     outcome = "added"
@@ -479,6 +523,7 @@ def _register(settings_path: Path, command: str, spec: HookSpec,
         group = _group_for(groups, spec.matcher)
         group.setdefault("hooks", []).append({**spec.entry, "command": command})
     _dedupe(groups, spec, dests)
+    _raise_timeouts(groups, spec, dests)
 
     _write_settings(settings_path, settings)
     return outcome

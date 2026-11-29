@@ -43,7 +43,10 @@ GUARD_MATCHER = "WebSearch|WebFetch|Bash|PowerShell|Write|Edit|NotebookEdit|Read
 GUARD_ENTRY = {
     "type": "command",
     "command": "",
-    "timeout": 5,
+    #: Must stay above ``egress_guard.HOOK_BUDGET_S`` (12 s): past this timeout
+    #: Claude Code lets the tool call through, so the guard must refuse first.
+    #: ``_register`` raises any lower value on our own entries to this one.
+    "timeout": 15,
 }
 
 

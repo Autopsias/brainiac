@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .. import connect as _connect
-from .. import cli as shared
+from ..setup import connect as _connect
+from . import _common as shared
 
 _emit = shared._emit
 
@@ -78,15 +78,18 @@ def _prepare_init_import(
                 human = brain_init.render_import_dry_run(dry_run) + "\n\n" + human
             _emit(None, False, human)
         return None, 2
+    from ..core import BrainCore
+
     report = brain_init.stage_and_ingest_import(
-        args.import_from, args.vault, role, force=args.import_force
+        args.import_from, args.vault, role, force=args.import_force,
+        ingest=lambda: BrainCore(vault=args.vault, role=role).ingest_dropzone(),
     )
     return report, None
 
 
 def _run_full_init(args, ctx) -> int:
     """Run the full first-install orchestration."""
-    from .. import init as brain_init
+    from ..setup import init as brain_init
 
     import_report, exit_code = _prepare_init_import(args, ctx, brain_init)
     if exit_code is not None:
@@ -187,7 +190,7 @@ def _run_exceptions(args, ctx) -> int:
     host role sweeps the registry and needs none. Resolving leniently keeps
     the command usable from any directory, which is where a session actually
     runs it."""
-    from .. import exceptions_cli as _exc
+    from ..exceptions import cli as _exc
 
     try:
         exc_vault = ctx.config.vault_root(args.vault)
@@ -219,7 +222,7 @@ def _run_check_egress(args, ctx) -> int:
     unresolvable vault means an empty decoder ring, which `explain` reports in
     its own words rather than as a cheerful pass.
     """
-    from .. import egress_terms
+    from .._egress import terms as egress_terms
 
     return egress_terms.run_cli_args(args, ctx.config, _emit)
 
@@ -264,7 +267,7 @@ def _run_install_hook(args, ctx) -> int:
     but the author's got the soft AGENTS.md line instead."""
     from pathlib import Path
 
-    from .. import session_hook
+    from ..hooks import session_hook
     from ..update import _packaged_script
 
     if ctx.role == "vm":
@@ -316,7 +319,7 @@ def _run_provision_request(args, ctx) -> int:
     registers, or touches the registry (`provision-drain` stays host-broker
     only).
     """
-    from .. import provision
+    from ..setup import provision
 
     res = provision.write_request(ctx.config.vault_root(args.vault), role=ctx.role)
     _emit(res if args.json else
@@ -331,7 +334,7 @@ def _run_provision_drain(args, ctx) -> int:
     Also runs as a fold on the hourly maintain daily branch; refused on
     role=vm by the VM_ALLOWED gate in the facade.
     """
-    from .. import provision
+    from ..setup import provision
 
     res = provision.drain()
     if args.json:
@@ -355,7 +358,7 @@ _WIRE_MARK = {"already": "already wired", "done": "done", "failed": "FAILED",
 
 
 def _render_provision_local(res: dict[str, Any]) -> str:
-    from ..provision_wire import WIRE_NAMES
+    from ..setup.provision_wire import WIRE_NAMES
 
     lines = [f"provision-local {res['vault']} --workspace {res['workspace']}"]
     for key in sorted(res["wires"]):
@@ -381,7 +384,7 @@ def _run_provision_local(args, ctx) -> int:
     exactly what made a half-completed provisioning unrepairable. Runs every
     wire, prints one line each, exits 1 naming any that failed.
     """
-    from ..provision_wire import provision_local
+    from ..setup.provision_wire import provision_local
 
     vault = ctx.config.vault_root(args.vault_path or args.vault, allow_missing=True)
     res = provision_local(vault, args.workspace, model_dir=args.model_dir,

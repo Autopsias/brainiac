@@ -9,7 +9,7 @@ those same answers over the broker. These three tools are that something.
 
 **Bodies are unchanged from the CLI's, not reimplemented.** Each is a thin
 call into ``mcp_adapter.dispatch``, which routes to ``dispatch_alerts`` /
-``dispatch_exceptions`` in :mod:`brain.mcp_housekeeping_verbs` — the SAME
+``dispatch_exceptions`` in :mod:`brain.mcp_tools._housekeeping_verbs` — the SAME
 ``alerts.collect`` / ``exceptions_cli.collect`` functions
 ``brain alerts --json`` / `brain exceptions --json`` call. That is what makes
 the VM-side verification contract (signature, pinned workspace identity,
@@ -25,7 +25,7 @@ existence is not evidence") and the ``brain-inbox`` skill that answers it is
 host-only for the same reason. ``inbox`` here is registered anyway, because
 the item asks for it — but its body is byte-identical to ``exceptions``:
 the same signed summary, same verification, never the raw file. See
-``dispatch_exceptions``'s docstring in :mod:`brain.mcp_housekeeping_verbs`.
+``dispatch_exceptions``'s docstring in :mod:`brain.mcp_tools._housekeeping_verbs`.
 
 All three are declared in ``mcp_mediation.BODYLESS_TOOLS``: they read
 ``.brain/`` status files, never a note body, so there is nothing for
@@ -35,7 +35,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..mcp_adapter import dispatch
+from ._dispatch import dispatch
 
 
 def register(server: Any, *, core: Any) -> None:

@@ -57,7 +57,7 @@ def check_fence(rel: str, text: str) -> None:
 SECTION_UPDATED = re.compile(r"^Updated:\s*(\d{4}-\d{2}-\d{2})\s*$")
 # ponytail: no threshold is pinned in ADR-0003 for state-MOC sections
 # specifically; reuses the ADR's one existing staleness precedent
-# (DEFAULT_AUTORESEARCH_STALE_DAYS in src/brain/maintenance.py, also 90) so
+# (DEFAULT_AUTORESEARCH_STALE_DAYS in src/brain/maintenance/__init__.py, also 90) so
 # the vault has one staleness convention instead of two. Bump here if a
 # tighter cadence turns out to matter more for live "state of play" notes.
 STATE_MOC_STALE_DAYS = 90

@@ -16,9 +16,11 @@ Usage (called by build_macos.sh / build_windows.ps1):
 from __future__ import annotations
 
 import argparse
+import importlib
 import os
 import shutil
 import sys
+from typing import Any, cast
 
 
 def main() -> int:
@@ -41,15 +43,14 @@ def main() -> int:
     revision = args.revision
     if revision is None:
         try:
-            from brain.embed import (
-                BGE_M3_ONNX_REPO,
-                BGE_M3_ONNX_REVISION,
-                E5_SMALL_ONNX_REPO,
-                E5_SMALL_ONNX_REVISION,
-            )
+            try:
+                embed = importlib.import_module("brain.retrieval.embed")
+            except ImportError:  # an installed engine with the flat layout (0.22.1 and older)
+                # cast: the flat path is an alias shim in this tree; ty cannot see through it
+                embed = cast(Any, importlib.import_module("brain.embed"))
             revisions = {
-                BGE_M3_ONNX_REPO: BGE_M3_ONNX_REVISION,
-                E5_SMALL_ONNX_REPO: E5_SMALL_ONNX_REVISION,
+                embed.BGE_M3_ONNX_REPO: embed.BGE_M3_ONNX_REVISION,
+                embed.E5_SMALL_ONNX_REPO: embed.E5_SMALL_ONNX_REVISION,
             }
             revision = revisions.get(args.repo)
         except Exception:  # noqa: BLE001 — staging must not hard-depend on the engine import

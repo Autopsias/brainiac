@@ -6,7 +6,7 @@ import os
 import sys
 
 from .. import classification as cls
-from .. import cli as shared
+from . import _common as shared
 
 _emit = shared._emit
 _excluded_note = shared._excluded_note
@@ -308,7 +308,7 @@ def _run_status(args, ctx) -> int:
 
 def _run_project(args, ctx) -> int:
     core = ctx.core
-    from ..projection import project_workspace
+    from ..runtime.projection import project_workspace
 
     res = project_workspace(core.vault, args.dest, max_tier=args.max_tier).to_dict()
     _emit(
@@ -325,7 +325,7 @@ def _run_project(args, ctx) -> int:
 def _run_authorize_original(args, ctx) -> int:
     """Decide whether ONE archived original may be disclosed, and record it.
 
-    Prints nothing about the file until :func:`brain.originals_resolve.authorize`
+    Prints nothing about the file until :func:`brain.cli_cmds.originals_resolve.authorize`
     has confirmed its authorisation record reached disk — the path and the
     resolved tier ARE the released decision here, so they are what the record
     gates. A refusal (unresolvable, orphaned, unlabelled owner, owners
@@ -333,7 +333,7 @@ def _run_authorize_original(args, ctx) -> int:
     machine-readable reason — and names the caller's OWN reference in its
     detail, never the resolved path, because a refusal precedes any record.
     """
-    from ..originals_resolve import AUTHORIZE_CMD, DisclosureRefused, authorize
+    from .originals_resolve import AUTHORIZE_CMD, DisclosureRefused, authorize
 
     try:
         auth = authorize(ctx.core.vault, args.path, role=ctx.role)

@@ -225,7 +225,7 @@ prose, so it is not covered by `brain init --validate-overlay`.
   from `cos/ingest.md` (dispositions, lanes, tier floors, absent-semantics)
 - `src/brain/overlay.py` — the validator implementation + `resolve_brand()`
   (AUT-01/AUT-03 HTML brief/digest branding)
-- `src/brain/brief.py` — the pure HTML brief/digest renderers
+- `src/brain/reports/brief.py` — the pure HTML brief/digest renderers
 - `src/brain/cli.py` — `brain init --validate-overlay`, `brain brief --html`,
   `brain digest --html`
 - `AGENTS.md` §1 — the substrate tree (overlay is documented there too)

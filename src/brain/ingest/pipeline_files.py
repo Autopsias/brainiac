@@ -9,11 +9,14 @@ import json
 import os
 import re
 import shutil
-import stat
 import tempfile
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
+from . import pipeline_common as common
+from .pipeline_move_rescue import _DIR_FLAGS as _DIR_FLAGS
+from .pipeline_move_rescue import UnsafeVaultDir as UnsafeVaultDir
+from .pipeline_move_rescue import _open_dir_nofollow as _open_dir_nofollow
 from ..atomic_temp import write_text_atomic
 from ..notes import _SLUG_RE
 
@@ -27,9 +30,8 @@ MANIFEST_ID_MAX = 252
 
 def manifest_path(vault: Path) -> Path:
     from .. import config
-    from . import pipeline as facade
 
-    return config.brain_runtime_dir(vault) / facade.MANIFEST_RELPATH[0]
+    return config.brain_runtime_dir(vault) / common.MANIFEST_RELPATH[0]
 
 
 def load_manifest(vault: Path) -> dict[str, str]:
@@ -59,9 +61,8 @@ def save_manifest(vault: Path, manifest: dict[str, str]) -> None:
 
 def failures_path(vault: Path) -> Path:
     from .. import config
-    from . import pipeline as facade
 
-    return config.brain_runtime_dir(vault) / facade.FAILURES_RELPATH[0]
+    return config.brain_runtime_dir(vault) / common.FAILURES_RELPATH[0]
 
 
 def load_failures(vault: Path) -> dict[str, int]:
@@ -140,9 +141,7 @@ def content_key(path: Path) -> str:
     mount-writable directory, so a link or FIFO there must never be opened.
     Raises ``ReadRefused`` for one (and for a file over the ingest cap).
     """
-    from . import pipeline as facade
-
-    return sha256_bytes(read_nofollow(path, max_bytes=facade.MAX_INGEST_BYTES))
+    return sha256_bytes(read_nofollow(path, max_bytes=common.MAX_INGEST_BYTES))
 
 
 _SLUG_SANITIZE = re.compile(r"[^A-Za-z0-9]+")
@@ -170,8 +169,7 @@ def sanitize_archive_name(name: str) -> str:
     return cleaned or "file"
 
 
-class UnsafeVaultDir(OSError):
-    """A vault-internal directory is a symlink; ingest refuses to write through it."""
+_HAS_DIR_FD = os.open in os.supports_dir_fd
 
 
 def refuse_symlinked_dirs(directory: Path, levels: int = 3) -> None:
@@ -192,34 +190,6 @@ def refuse_symlinked_dirs(directory: Path, levels: int = 3) -> None:
         if current.parent == current:
             break
         current = current.parent
-
-
-# Search-only (O_SEARCH, macOS; O_PATH, Linux), as the by-path calls needed. Elsewhere
-# O_RDONLY also needs the read bit, so a write+search-only directory is refused there.
-_DIR_FLAGS = (getattr(os, "O_SEARCH", None) or getattr(os, "O_PATH", os.O_RDONLY)) | getattr(
-    os, "O_DIRECTORY", 0)
-_HAS_DIR_FD = os.open in os.supports_dir_fd
-
-
-def _open_dir_nofollow(parent_fd: int, name: str, create: bool = True) -> int:
-    """Open the real directory ``name`` inside ``parent_fd``, creating it if ``create``."""
-    flags = _DIR_FLAGS | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        try:
-            return os.open(name, flags, dir_fd=parent_fd)
-        except FileNotFoundError:
-            if not create:
-                raise
-            with contextlib.suppress(FileExistsError):
-                os.mkdir(name, dir_fd=parent_fd)
-            return os.open(name, flags, dir_fd=parent_fd)
-    except OSError as exc:
-        # A symlink fails ELOOP or ENOTDIR, by platform and open flags.
-        if exc.errno in (errno.ELOOP, errno.ENOTDIR) and stat.S_ISLNK(
-            os.stat(name, dir_fd=parent_fd, follow_symlinks=False).st_mode
-        ):
-            raise UnsafeVaultDir(f"{name} is a symlink — refused") from None
-        raise
 
 
 @contextlib.contextmanager
@@ -354,8 +324,6 @@ def sweep_stale_processing(
     """Return abandoned claims to the inbox or quarantine repeated crashes."""
     import stat as _stat
 
-    from . import pipeline as facade
-
     if not processing_dir.is_dir():
         return
     # A planted link for ``_processing`` (or the inbox) would point this sweep's
@@ -370,7 +338,7 @@ def sweep_stale_processing(
             st = stuck.lstat()  # the entry itself, never a link's target
         except OSError:
             continue
-        if now - st.st_mtime < facade.STALE_PROCESSING_SECONDS:
+        if now - st.st_mtime < common.STALE_PROCESSING_SECONDS:
             continue
         if _stat.S_ISLNK(st.st_mode):
             # Never a legitimate claim (the inbox scan skips links). Hand the link
@@ -386,13 +354,13 @@ def sweep_stale_processing(
         count = failures.get(key, 0) + 1
         failures[key] = count
         touched = True
-        if count >= facade.MAX_INGEST_FAILURES:
+        if count >= common.MAX_INGEST_FAILURES:
             quarantine_claim(
                 stuck,
                 quarantine_dir,
                 "repeated_ingest_failure",
                 [
-                    f"swept from stale {facade.PROCESSING_DIRNAME}/ {count} time(s) — "
+                    f"swept from stale {common.PROCESSING_DIRNAME}/ {count} time(s) — "
                     "process likely died mid-extraction (crash-death is "
                     "indistinguishable from poison after N attempts); giving up"
                 ],
@@ -493,9 +461,7 @@ def existing_note_classification(vault: Path, existing_id: str) -> str | None:
 
 def set_aside_operational(claimed: Path, inbox: Path, declared: str) -> None:
     """Consume an operational artifact without admitting it as knowledge."""
-    from . import pipeline as facade
-
-    dest_dir = inbox / facade.OPERATIONAL_DIRNAME / declared
+    dest_dir = inbox / common.OPERATIONAL_DIRNAME / declared
     dest = unique_destination(dest_dir, claimed.name)
     move_path(claimed, dest, 3)
     write_sidecar(

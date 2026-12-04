@@ -6,10 +6,7 @@ this is a self-contained gate — the same reason ``pipeline_duplicates`` and
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:  # pragma: no cover
-    from .pipeline_stages import ClaimRecord
+from .pipeline_records import ClaimRecord, _quarantine_handler_failure
 
 
 def injection_scan_stage(record: ClaimRecord) -> ClaimRecord:
@@ -24,14 +21,11 @@ def injection_scan_stage(record: ClaimRecord) -> ClaimRecord:
     Only the ``conceal`` verdict is terminal. ``instruction_only`` — a document
     that merely QUOTES an attack, like a pentest report — is recorded and
     ingested, because a scanner that eats the security report is worse than no
-    scanner. See brain.injection_scan for the measurement behind that split.
+    scanner. See brain.security.injection_scan for the measurement behind that split.
     """
     if record.terminal:
         return record
-    from .. import injection_scan
-    # Imported INSIDE the call: pipeline_stages imports this module at load, so
-    # a module-level import back would be circular.
-    from .pipeline_stages import _quarantine_handler_failure
+    from ..security import injection_scan
 
     assert record.result is not None
     verdict = injection_scan.scan(record.result.markdown or "")
@@ -69,7 +63,7 @@ def injection_scan_stage(record: ClaimRecord) -> ClaimRecord:
     # keys — see `apply_injection_assessment`, which is called from
     # `tierguard_stage` and NOT from here. This stage cannot stamp them
     # itself: `tierguard_stage` runs next and REPLACES `record.meta` wholesale
-    # (`record.meta = facade._meta(...)`), so anything written here is
+    # (`record.meta = common._meta(...)`), so anything written here is
     # discarded before the note is built. Measured, not assumed.
     return record
 
@@ -86,6 +80,6 @@ def apply_injection_assessment(record: ClaimRecord) -> None:
     """
     if record.injection is None:
         return
-    from .. import injection_scan
+    from ..security import injection_scan
 
     record.meta.update(injection_scan.assessment_meta(record.injection))

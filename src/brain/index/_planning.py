@@ -1,10 +1,16 @@
 """Index note planning methods."""
 from __future__ import annotations
 
-from ._shared import *  # noqa: F401,F403
+import hashlib
+
+from ..frontmatter import normalize_identity
+from ..notes import Note
+from ..retrieval.chunk import chunk_text
+from ._shared import _NotePlan, stored_verdict
+from .protocols import HostBound
 
 
-class _PlanningMixin:
+class PlanningService(HostBound):
     """Index note planning methods."""
 
     def _next_rowid(self, table: str) -> int:
@@ -12,7 +18,7 @@ class _PlanningMixin:
         # `table` is never user input -- it is a hardcoded literal ("chunks" /
         # "notes") at both call sites below, never derived from a request
         # argument. See docs/SECURITY_NOTES.md.
-        r = self.conn.execute(f"SELECT COALESCE(MAX(rowid), 0) FROM {table}").fetchone()  # nosec B608
+        r = self._host.conn.execute(f"SELECT COALESCE(MAX(rowid), 0) FROM {table}").fetchone()  # nosec B608
         return int(r[0]) + 1
 
     def _plan_note(self, note: Note, note_rowid: int) -> _NotePlan:
@@ -42,7 +48,7 @@ class _PlanningMixin:
         # withdrawn (owner ruling, 2026-09-04). Derived
         # here rather than in `Note.to_row` so the note shape stays the
         # substrate's and this stays the index's projection of it.
-        from ..injection_fold import retrieval_verdict
+        from ..security.injection_fold import retrieval_verdict
 
         row["concealment"] = retrieval_verdict(note.meta or {})
         # Real-corpus robustness: a foreign vault has many frontmatter-bearing
@@ -51,7 +57,7 @@ class _PlanningMixin:
         # id with a short path hash. Brain-native notes carry unique explicit
         # ids, so this never fires for them (in-process tests are unaffected).
         # Retrieval keys on path (Hit.path), so the synthetic id is internal only.
-        seen = getattr(self, "_seen_ids", None)
+        seen = getattr(self._host, "_seen_ids", None)
         if seen is not None:
             if row["id"] in seen:
                 # FALSE POSITIVE (scanner: weak-hash / hashlib-insecure-functions):
@@ -65,13 +71,13 @@ class _PlanningMixin:
         if not chunks:
             # A note with an empty body still gets one chunk (the title) so it is
             # retrievable semantically.
-            from ..chunk import Chunk, detect_language
+            from ..retrieval.chunk import Chunk, detect_language
 
             chunks = [Chunk(0, "", note.title or note.id, detect_language(note.title))]
         # UPG-04 Contextual Retrieval: generate a per-note doc-context once and
         # prepend it to every chunk. Inert (returns "") when no LLM is configured
         # ($BRAIN_CONTEXTUAL_LLM unset) — degrades cleanly to the S10 path.
-        from ..context import doc_context as _doc_context
+        from ..retrieval.context import doc_context as _doc_context
 
         dctx = _doc_context(note.title or note.id, note.zone, note.body)
         inputs = [ch.embed_input(note.title, note.zone, dctx) for ch in chunks]
@@ -85,7 +91,7 @@ class _PlanningMixin:
         ``vecs`` must be aligned 1:1 with ``plan.inputs``/``plan.chunks``. Pure
         DB writes — no embedding (the bulk ``rebuild`` path embeds everything up
         front). Returns the next free chunk rowid."""
-        c = self.conn
+        c = self._host.conn
         # Migrates a pre-column index before the INSERT names the column, and
         # says whether that worked. The WRITE degrades exactly as the READS do
         # (`_concealment_sql`): when the ALTER loses a lock race or the file is
@@ -93,7 +99,7 @@ class _PlanningMixin:
         # unconditionally aborted the very next write with `no such column`,
         # which moved the defect rather than closing it (adversarial review C5,
         # 2026-09-04). Cached after the first call, so this is an attribute read.
-        has_verdict_column = self._concealment_sql() == self.CONCEALMENT_COL
+        has_verdict_column = self._host._concealment_sql() == self._host.CONCEALMENT_COL
         row = plan.row
         values = (
             plan.note_rowid, row["id"], row["title"], row["type"], row["classification"],
@@ -105,7 +111,7 @@ class _PlanningMixin:
             row.get("title_norm", ""),
         ) + ((stored_verdict(row.get("concealment")),) if has_verdict_column else ())
         # PV-01: same degradation as the verdict — named only when present.
-        has_frontmatter_column = self._frontmatter_sql() == self.FRONTMATTER_COL
+        has_frontmatter_column = self._host._frontmatter_sql() == self._host.FRONTMATTER_COL
         if has_frontmatter_column:
             values += (row.get("frontmatter") or "{}",)
         c.execute(
@@ -115,8 +121,8 @@ class _PlanningMixin:
             " previous_version, title_norm"
             # Module literals only, chosen by the flags above — no caller
             # value reaches the SQL text. See `_schema._concealment_sql`.
-            + (f", {self.CONCEALMENT_COL}" if has_verdict_column else "")
-            + (f", {self.FRONTMATTER_COL}" if has_frontmatter_column else "")
+            + (f", {self._host.CONCEALMENT_COL}" if has_verdict_column else "")
+            + (f", {self._host.FRONTMATTER_COL}" if has_frontmatter_column else "")
             + f") VALUES ({','.join('?' * len(values))})",  # nosec B608
             values,
         )
@@ -139,7 +145,7 @@ class _PlanningMixin:
                 " VALUES (?,?,?,?,?,?)",
                 (chunk_rowid, plan.note_rowid, ch.ordinal, ch.heading, ch.lang, ch.text),
             )
-            self.backend.upsert(c, chunk_rowid, vec)
+            self._host.backend.upsert(c, chunk_rowid, vec)
             chunk_rowid += 1
         return chunk_rowid
 
@@ -149,16 +155,16 @@ class _PlanningMixin:
         ``rebuild`` does NOT use this — it plans every note first, then embeds
         all inputs in one bulk batched call (see ``rebuild``), which is the S11
         indexing speed fix. Returns the next free chunk rowid."""
-        plan = self._plan_note(note, note_rowid)
-        vecs = self.embedder.embed_batch(plan.inputs, is_query=False)
-        return self._write_planned(plan, vecs, chunk_rowid)
+        plan = self._host._plan_note(note, note_rowid)
+        vecs = self._host.embedder.embed_batch(plan.inputs, is_query=False)
+        return self._host._write_planned(plan, vecs, chunk_rowid)
 
     def _delete_note(self, note_rowid: int) -> None:
-        c = self.conn
+        c = self._host.conn
         for (crid,) in c.execute(
             "SELECT rowid FROM chunks WHERE note_rowid=?", (note_rowid,)
         ).fetchall():
-            self.backend.delete(c, int(crid))
+            self._host.backend.delete(c, int(crid))
         c.execute("DELETE FROM chunks WHERE note_rowid=?", (note_rowid,))
         c.execute("DELETE FROM notes_fts WHERE rowid=?", (note_rowid,))
         # Explicit lifecycle deletion is intentional: FK cascades may be off on

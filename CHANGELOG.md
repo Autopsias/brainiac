@@ -7,6 +7,18 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.22.3] — 2026-12-03
+### Fixed
+- **A `brain-mcp` server no longer grows to about 4 GB.** Its first search loaded the embedder and the reranker into the server, which lives as long as the Claude desktop app, and macOS never gave that memory back (398 MB to 4,205 MB in one call). The models now run in a child process that exits after `BRAIN_WARM_ENGINE_IDLE_S` (default 120) idle seconds; the server stays at 100-180 MB. The first search after an idle period loads the models again. The CLI and the warm engine are unchanged.
+
+## [0.22.2] — 2026-12-01
+### Changed
+- **The engine's code is split into subpackages (ADR-0016).** `src/brain/` held 215 flat modules; the moved ones now live in subpackages, and the 12 old import paths that callers use keep working through the frozen shims in ADR-0016 §4. Command behaviour is unchanged. A test that patches an engine name must patch it in the module that now reads it.
+
+### Fixed
+- **The monthly graph build takes minutes, not hours.** `brain graphify` asked the vector store for neighbours once per note and rebuilt the whole link graph for every candidate pair. It now ranks neighbours in memory from each note's mean vector. On an 8,059-note vault a build went from 2.6 h to 95-109 s and 0.8 GB of memory (3 runs). Candidates are now the exact nearest notes, so some inferred links differ from the previous build.
+- **A running `brain maintain` keeps its lock.** The 2-hour stale-lock timer no longer breaks a lock whose holder is still alive on this host (cap 24 h), so a second run no longer starts beside a live one.
+
 ## [0.22.1] — 2026-11-29
 ### Fixed
 - **The outbound guard no longer refuses tool calls because the machine is busy.** Under load a healthy `brain check-egress` passed the guard's 3 s limit, and the guard refused the call as a timeout. The check now has 10 s and the whole guard 12 s. New installs register the hook with a 15 s timeout, and `brain update` / `brain install-hook` raise an existing lower (or non-numeric) timeout on the guard's own entry to 15 s, because Claude Code lets a call through once a hook passes its timeout. `brain doctor` reports a guard entry whose timeout is still below 15 s (`manual-required` on a harness-managed `~/.claude`).

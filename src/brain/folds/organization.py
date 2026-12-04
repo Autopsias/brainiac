@@ -7,9 +7,10 @@ from pathlib import Path
 from .context import MaintenanceRun
 from .. import maintenance
 from ..lock import vault_writer_lock
+from .._support.core_protocols import CoreBound
 
 
-class OrganizationFoldsMixin:
+class OrganizationFoldsService(CoreBound):
     """Provide post-sync metadata organization folds."""
 
     def sync_reconcile_fold(self, run: MaintenanceRun) -> None:
@@ -27,10 +28,10 @@ class OrganizationFoldsMixin:
         branch skips cleanly. A note superseded later in this run (drain,
         version_chain, auto_dedup) is filed on the next run.
         """
-        plan = self._auto_para_plan(run)
-        with vault_writer_lock(self.vault, verb="sync"):
-            self.auto_para_fold(run, plan)
-            result = self.sync(drain=True, publish=False)
+        plan = self._host._auto_para_plan(run)
+        with vault_writer_lock(self._host.vault, verb="sync"):
+            self._host.auto_para_fold(run, plan)
+            result = self._host.sync(drain=True, publish=False)
         run.results["sync"] = result
         added = result.get("added", 0)
         updated = result.get("updated", 0)
@@ -43,7 +44,7 @@ class OrganizationFoldsMixin:
             run.auto_fixed.append(
                 maintenance.auto_fixed_item(
                     "sync",
-                    str(self.vault),
+                    str(self._host.vault),
                     f"index reconciled +{added} ~{updated} -{deleted}{rebased_text}",
                 )
             )
@@ -52,7 +53,7 @@ class OrganizationFoldsMixin:
             run.auto_fixed.append(
                 maintenance.auto_fixed_item(
                     "drain",
-                    str(self.capture_inbox_dir()),
+                    str(self._host.capture_inbox_dir()),
                     f"drained {drain['promoted']} pending capture(s)",
                 )
             )
@@ -62,7 +63,7 @@ class OrganizationFoldsMixin:
         # trend metric nor the monthly triage can catch it).
         run.action_required.extend(
             maintenance.ingest_quarantine_findings(
-                result.get("ingest", {}), Path(self.vault)
+                result.get("ingest", {}), Path(self._host.vault)
             )
         )
         # A deliverable admitted BELOW the lane's MNPI default was
@@ -71,25 +72,25 @@ class OrganizationFoldsMixin:
         # it happens (owner ruling 2026-08-26: visibility, not prevention).
         run.action_required.extend(
             maintenance.deliverable_declassification_findings(
-                result.get("ingest", {}), Path(self.vault)
+                result.get("ingest", {}), Path(self._host.vault)
             )
         )
         # SUP-01: an owner-declared supersession that could not be applied
         # leaves the old version LIVE in search — reported the run it happens.
         from .. import supersede_declared
         run.action_required.extend(
-            supersede_declared.findings(result.get("ingest", {}), Path(self.vault)))
+            supersede_declared.findings(result.get("ingest", {}), Path(self._host.vault)))
 
     def version_chain_fold(self, run: MaintenanceRun) -> None:
         """Stamp explicit version families without overriding manual links."""
         try:
-            result = maintenance.auto_version_chains(self)
+            result = maintenance.auto_version_chains(self._host)
             run.results["version_chains"] = result
             if result["chained"]:
                 run.auto_fixed.append(
                     maintenance.auto_fixed_item(
                         "version-chain",
-                        str(self.vault),
+                        str(self._host.vault),
                         f"stamped {len(result['chained'])} supersession link(s) "
                         "across explicit version families",
                     )
@@ -117,11 +118,11 @@ class OrganizationFoldsMixin:
     def auto_dedup_fold(self, run: MaintenanceRun) -> None:
         """Retire only DDP-01's safe sha256-identical duplicate pairs."""
         try:
-            result = maintenance.auto_dedup_tier1(self)
+            result = maintenance.auto_dedup_tier1(self._host)
             run.results["autodedup"] = result
             previous = (
-                run.state.get("daily")
-                if isinstance(run.state.get("daily"), dict)
+                _v
+                if isinstance(_v := run.state.get("daily"), dict)
                 else {}
             )
             run.state["daily"] = {
@@ -137,7 +138,7 @@ class OrganizationFoldsMixin:
                 "autodedup_skipped_trust": len(result["skipped_trust"]),
                 "autodedup_skipped_unverified": len(result["skipped_unverified"]),
             }
-            self._record_auto_dedup_outcomes(run, result)
+            self._host._record_auto_dedup_outcomes(run, result)
         except Exception as exc:
             run.blocked.append(
                 maintenance.blocked_item(
@@ -153,7 +154,7 @@ class OrganizationFoldsMixin:
             run.auto_fixed.append(
                 maintenance.auto_fixed_item(
                     "auto-dedup",
-                    str(self.vault),
+                    str(self._host.vault),
                     f"auto-superseded {len(result['retired'])} sha256-identical "
                     "duplicate pair(s) (DDP-01)",
                 )
@@ -182,12 +183,12 @@ class OrganizationFoldsMixin:
                 )
             )
         if not run.dry_run and (result["retired"] or result["truncated"]):
-            self._record_auto_dedup_hot_entry(run, result)
+            self._host._record_auto_dedup_hot_entry(run, result)
 
     def _record_auto_dedup_hot_entry(self, run: MaintenanceRun, result: dict) -> None:
         """Log a completed dedup pass without turning a hot-write failure into failure."""
         try:
-            self._append_hot_once(
+            self._host._append_hot_once(
                 f"maintain:autodedup:{run.date.isoformat()}:"
                 f"{len(result['retired'])}:{result['truncated']}",
                 maintenance.render_autodedup_hot_entry(result, run.date),
@@ -206,7 +207,7 @@ class OrganizationFoldsMixin:
     def _auto_para_plan(self, run: MaintenanceRun) -> dict:
         """Read-only auto-PARA plan; a failure plans nothing and is reported."""
         try:
-            return maintenance.auto_para_plan(Path(self.vault), self.index.conn)
+            return maintenance.auto_para_plan(Path(self._host.vault), self._host.index.conn)
         except Exception as exc:
             run.blocked.append(
                 maintenance.blocked_item(
@@ -221,13 +222,13 @@ class OrganizationFoldsMixin:
         """Apply the planned PARA moves (caller holds the writer lock)."""
         try:
             result = maintenance.auto_para_apply(
-                Path(self.vault), plan, audit=self.audit)
+                Path(self._host.vault), plan, audit=self._host.audit)
             run.results["auto_para"] = result
             if result["moved"]:
                 run.auto_fixed.append(
                     maintenance.auto_fixed_item(
                         "auto-para",
-                        str(Path(self.vault) / "brain"),
+                        str(Path(self._host.vault) / "brain"),
                         f"filed {len(result['moved'])} note(s) into their PARA zone "
                         "by metadata",
                     )
@@ -248,16 +249,16 @@ class OrganizationFoldsMixin:
         owner already maintains, applied automatically, never asked about. It
         writes ONLY `overlay/keywords-generated/`, which the outbound guard
         reads and ingest classification does not — see
-        `brain.overlay_generated` for the measurement behind that split.
+        `brain.overlays.generated` for the measurement behind that split.
 
         Reports only when the file actually changed: this runs hourly, and a
         fold that logs an identical result every hour trains the reader to
         skip the log.
         """
         try:
-            from .. import overlay_generated as og
+            from ..overlays import generated as og
 
-            result = og.regenerate(Path(self.vault))
+            result = og.regenerate(Path(self._host.vault))
             run.results["egress_ring"] = result
             if result["changed"]:
                 run.auto_fixed.append(
@@ -281,12 +282,12 @@ class OrganizationFoldsMixin:
     def navigation_fold(self, run: MaintenanceRun) -> None:
         """Regenerate backlinks and zone catalogs from canonical notes."""
         try:
-            result = maintenance.refresh_navigation(Path(self.vault))
+            result = maintenance.refresh_navigation(Path(self._host.vault))
             run.results["navigation"] = result
             run.auto_fixed.append(
                 maintenance.auto_fixed_item(
                     "navigation",
-                    str(Path(self.vault) / "brain"),
+                    str(Path(self._host.vault) / "brain"),
                     f"regenerated backlinks ({result['backlink_targets']} targets) + "
                     f"{len(result['catalog_counts'])} zone catalogs",
                 )

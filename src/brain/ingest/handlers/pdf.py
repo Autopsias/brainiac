@@ -58,7 +58,7 @@ def _ocr_max_pages() -> int:
         return DEFAULT_OCR_MAX_PAGES
 
 
-def _ocr_page(page: object, budget: int,
+def _ocr_page(page: Any, budget: int,
               remaining: float | None = None) -> tuple[str, int, int]:
     """OCR up to ``budget`` of one page's embedded images, by reading the
     page's own rasters — no rasterizer and no system binary beyond the
@@ -74,7 +74,7 @@ def _ocr_page(page: object, budget: int,
     spent, the images still to do count as skipped like a spent image budget."""
     deadline = None if remaining is None else time.monotonic() + remaining
     try:
-        images = list(page.images)  # type: ignore[attr-defined]
+        images = list(page.images)
     except Exception:  # coverage-audit: no OCR text is admitted from this page, so none is claimed
         logger.warning("PDF page image list unreadable; OCR text for this page skipped", exc_info=True)
         return "", 0, 0
@@ -97,7 +97,7 @@ def _ocr_page(page: object, budget: int,
     return "\n\n".join(texts).strip(), ocred, skipped
 
 
-def _open_empty_password(reader: object, note: list[str]) -> bool:
+def _open_empty_password(reader: Any, note: list[str]) -> bool:
     """True when the file's USER password is empty — i.e. it is not access
     restricted at all, and every PDF viewer opens it without prompting.
 
@@ -115,7 +115,7 @@ def _open_empty_password(reader: object, note: list[str]) -> bool:
     except ImportError:  # pragma: no cover - pypdf below the pinned floor  # coverage-audit: treated as still encrypted; the document is quarantined
         return False
     try:
-        outcome = reader.decrypt("")  # type: ignore[attr-defined]
+        outcome = reader.decrypt("")
     except Exception as exc:  # coverage-audit: treated as still encrypted; the document is quarantined
         note.append(f"decrypt attempt failed: {type(exc).__name__}: {exc}")
         return False
@@ -148,7 +148,7 @@ def _page_text(page: Any, page_no: int, concealed: list[dict],
     note's ``injection_assessment.concealment_scan`` read ``incomplete``
     rather than passing an unwalked page off as walked-and-clean.
     """
-    from . import concealment
+    from ...security import concealment
 
     concealment.take_degraded()
     try:
@@ -255,7 +255,7 @@ def _open_reader(path: Path) -> Any | ExtractResult:
 
 
 def _render_pdf(reader: Any) -> ExtractResult:
-    from . import concealment as _concealment
+    from ...security import concealment as _concealment
 
     encrypted_note: list[str] = []
     if reader.is_encrypted and not _open_empty_password(reader, encrypted_note):

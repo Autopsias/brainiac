@@ -7,8 +7,10 @@ from pathlib import Path
 from typing import Any
 
 from .context import MaintenanceRun
-from .. import maintenance, maintenance_watchdog
-from .. import remediation_state as rs
+from .. import maintenance
+from ..maintenance import watchdog as maintenance_watchdog
+from ..remediation import state as rs
+from .._support.core_protocols import CoreBound
 
 
 def _synthesis_retry_branch_cost(
@@ -53,7 +55,7 @@ def _merge_remediation_branch_report(
     }
 
 
-class WatchdogFoldsMixin:
+class WatchdogFoldsService(CoreBound):
     """Provide owner-facing maintenance watchdog folds."""
 
     def quarantine_summary_fold(self, run: MaintenanceRun) -> None:
@@ -63,10 +65,10 @@ class WatchdogFoldsMixin:
             marker = marker if isinstance(marker, dict) else None
             if not maintenance.quarantine_summary_due(marker, run.date):
                 return
-            summary = maintenance.quarantine_triage_summary(Path(self.vault), run.date)
+            summary = maintenance.quarantine_triage_summary(Path(self._host.vault), run.date)
             run.results["quarantine_summary"] = summary
             if summary["total"]:
-                self._append_hot_once(
+                self._host._append_hot_once(
                     f"quarantine-summary:{run.date.strftime('%Y-%m')}",
                     maintenance.render_quarantine_summary_hot_entry(summary, run.date),
                 )
@@ -88,10 +90,10 @@ class WatchdogFoldsMixin:
     def decision_capture_fold(self, run: MaintenanceRun) -> None:
         """Nudge possible uncaptured decisions without creating notes."""
         try:
-            candidates = maintenance.decision_capture_scan(self.index.conn, run.date)
+            candidates = maintenance.decision_capture_scan(self._host.index.conn, run.date)
             run.results["decision_capture"] = {"candidates": len(candidates)}
             for candidate in candidates:
-                if self._append_hot_once(
+                if self._host._append_hot_once(
                     f"decision-capture:{candidate['id']}",
                     maintenance.render_decision_capture_hot_entry(candidate, run.date),
                 ):
@@ -123,9 +125,9 @@ class WatchdogFoldsMixin:
         retry window escalates to the banner this fold has always produced."""
         try:
             finding = maintenance.synthesis_heartbeat_finding(
-                Path(self.vault), run.date
+                Path(self._host.vault), run.date
             )
-            vault = Path(self.vault)
+            vault = Path(self._host.vault)
             state = rs.read_state(vault)
             branches = dict(state.get("branches") or {})
             row = dict(branches.get("synthesis_retry") or {})
@@ -157,7 +159,7 @@ class WatchdogFoldsMixin:
             _merge_remediation_branch_report(
                 run, "synthesis_retry", decision, cost_usd, tokens)
             if decision == "retry-marked":
-                self._append_hot_once(
+                self._host._append_hot_once(
                     f"synthesis-watchdog-retry:{run.date.isoformat()}",
                     f"## {run.date.isoformat()} — synthesis watchdog (retry marked)\n"
                     f"- **Finding:** {finding['finding']}\n"
@@ -166,7 +168,7 @@ class WatchdogFoldsMixin:
                 return
             run.action_required.append(finding)
             week = run.date.isocalendar()
-            self._append_hot_once(
+            self._host._append_hot_once(
                 f"synthesis-watchdog:{week[0]}-W{week[1]}",
                 f"## {run.date.isoformat()} — synthesis watchdog\n"
                 f"- **Finding:** {finding['finding']}\n"

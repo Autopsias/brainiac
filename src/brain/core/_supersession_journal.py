@@ -14,14 +14,15 @@ from ._durability import (
     _fsync_dir_strict,
     _write_atomic_durable,
 )
+from .._support.core_protocols import CoreBound
 
 
-class _SupersessionJournalMixin:
+class SupersessionJournalService(CoreBound):
     """Supersession journal persistence for BrainCore."""
 
     def _supersede_journal_path(self) -> Path:
         """Host-private (ENF-01 round 3) — see ``config.supersede_journal_path``."""
-        return config.supersede_journal_path(self.vault)
+        return config.supersede_journal_path(self._host.vault)
     @staticmethod
     def _supersede_journal_checksum(journal: dict[str, Any]) -> str:
         """sha256 over the journal's payload with ``checksum`` itself excluded.
@@ -78,11 +79,11 @@ class _SupersessionJournalMixin:
         writes a durable file into a directory entry that isn't."""
         import json
 
-        self._require_durable_replace(f"journal a {journal.get('op')}")
-        record = {"v": self._SUPERSEDE_JOURNAL_V, **journal}
-        record["checksum"] = self._supersede_journal_checksum(record)
-        path = self._supersede_journal_path()
-        self._mkdir_durable(path.parent)
+        self._host._require_durable_replace(f"journal a {journal.get('op')}")
+        record = {"v": self._host._SUPERSEDE_JOURNAL_V, **journal}
+        record["checksum"] = self._host._supersede_journal_checksum(record)
+        path = self._host._supersede_journal_path()
+        self._host._mkdir_durable(path.parent)
         config.secure_file_permissions(path.parent, 0o700)   # never raises
         _write_atomic_durable(path, json.dumps(record).encode("utf-8"),
                               mode=0o600)
@@ -97,7 +98,7 @@ class _SupersessionJournalMixin:
         STRICTLY fsynced (round 3): ``cos._fsync_dir`` swallows the failure,
         and an unreported one is precisely the case that resurrects the
         journal."""
-        path = self._supersede_journal_path()
+        path = self._host._supersede_journal_path()
         path.unlink(missing_ok=True)
         _fsync_dir_strict(path.parent)
     def _recover_pending_supersede(self) -> dict[str, Any] | None:
@@ -150,7 +151,7 @@ class _SupersessionJournalMixin:
         journal exists only for the seconds a supersession is in flight, and
         none was pending anywhere) and cost a signed MNPI-to-Public downgrade,
         so the fallback is deleted rather than hardened."""
-        path = self._supersede_journal_path()
+        path = self._host._supersede_journal_path()
         if not path.exists():
             return None
         import json
@@ -170,19 +171,19 @@ class _SupersessionJournalMixin:
             raise _unreadable(f"{type(exc).__name__}: {exc}") from exc
         if not isinstance(journal, dict):
             raise _unreadable(f"not an object: {type(journal).__name__}")
-        self._validate_supersede_journal(journal, unreadable=_unreadable)
+        self._host._validate_supersede_journal(journal, unreadable=_unreadable)
         op = str(journal["op"])
         result: dict[str, Any] = {"recovered": True, "op": op, "restored": [],
                                   "journal": str(path)}
         for side in ("old", "new"):
             rel, before = journal[f"{side}_rel"], journal[f"{side}_before"]
             try:
-                current = (self.vault / rel).read_text(encoding="utf-8")
+                current = (self._host.vault / rel).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 current = None
             if current == before:
                 continue  # this side never moved (or was already restored)
-            self.write_note(
+            self._host.write_note(
                 rel, before,
                 reason=f"{op}-rollback: {journal.get('old_id')} -> "
                        f"{journal.get('new_id')} (interrupted mid-transaction, "
@@ -191,7 +192,7 @@ class _SupersessionJournalMixin:
             result["restored"].append(side)
         result["action"] = ("rolled_back_" + "_".join(result["restored"])
                             if result["restored"] else "nothing_to_roll_back")
-        self._clear_supersede_journal()
+        self._host._clear_supersede_journal()
         return result
     def _validate_supersede_journal(
         self, journal: dict[str, Any], *, unreadable: Any,
@@ -209,11 +210,11 @@ class _SupersessionJournalMixin:
 
         There is no waiver and no exempt caller (round 4): the legacy on-mount
         reader that needed one is gone."""
-        if journal.get("v") != self._SUPERSEDE_JOURNAL_V:
+        if journal.get("v") != self._host._SUPERSEDE_JOURNAL_V:
             raise unreadable(
                 f"schema version {journal.get('v')!r}, expected "
-                f"{self._SUPERSEDE_JOURNAL_V}")
-        want = self._supersede_journal_checksum(journal)
+                f"{self._host._SUPERSEDE_JOURNAL_V}")
+        want = self._host._supersede_journal_checksum(journal)
         if journal.get("checksum") != want:
             raise unreadable(
                 f"checksum mismatch (recorded {journal.get('checksum')!r}, "
@@ -229,14 +230,14 @@ class _SupersessionJournalMixin:
         if journal["old_rel"] == journal["new_rel"]:
             raise unreadable("both sides name the same path")
         for side in ("old", "new"):
-            self._validate_supersede_side(journal, side, unreadable)
+            self._host._validate_supersede_side(journal, side, unreadable)
 
     def _validate_supersede_side(
         self, journal: dict[str, Any], side: str, unreadable: Any,
     ) -> None:
         """One side's path stays in the vault and its pre-image carries its id."""
         rel = journal[f"{side}_rel"]
-        if not _contained_in(self.vault / rel, self.vault):
+        if not _contained_in(self._host.vault / rel, self._host.vault):
             raise unreadable(f"{side}_rel {rel!r} escapes the vault")
         meta, _ = frontmatter.parse_text(journal[f"{side}_before"])
         got = str(meta.get("id") or "").strip()
@@ -257,12 +258,12 @@ class _SupersessionJournalMixin:
         ``dry_run`` REPORTS a pending journal without writing anything: a
         rollback is two signed note writes, which is exactly what --dry-run
         promises not to do."""
-        self._require_host("recover a pending supersede journal (writes notes)")
-        path = self._supersede_journal_path()
+        self._host._require_host("recover a pending supersede journal (writes notes)")
+        path = self._host._supersede_journal_path()
         if not path.exists():
             return None
         if dry_run:
             return {"recovered": False, "pending": True, "journal": str(path),
                     "action": "dry-run: not recovered"}
-        with vault_writer_lock(self.vault, verb="supersede-recover"):
-            return self._recover_pending_supersede()
+        with vault_writer_lock(self._host.vault, verb="supersede-recover"):
+            return self._host._recover_pending_supersede()

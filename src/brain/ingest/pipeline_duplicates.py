@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from . import pipeline_files as files
 from .handlers.base import NO_TEXT_MARKER
 from .pipeline_anchor import record_attachment_receipt
 
@@ -107,12 +108,10 @@ def record_existing_note(
     """File the claim as a duplicate of the note ALREADY at ``record.slug``
     (same id, same bytes) and record its tier, so a capped reader learns the
     copy exists at a tier it cannot see rather than nothing at all."""
-    from . import pipeline as facade
-
     assert record.claimed is not None
     record_attachment_receipt(record)
     record.drain.manifest[record.original_sha] = record.slug
-    facade._save_manifest(record.drain.vault, record.drain.manifest)
+    files.save_manifest(record.drain.vault, record.drain.manifest)
     record.claimed.unlink(missing_ok=True)
     tier = existing_meta.get("classification")
     record.append("duplicates", {
@@ -126,12 +125,8 @@ def record_existing_note(
 
 def record_duplicate(record: "ClaimRecord", existing_id: str) -> "ClaimRecord":
     """Move the claimed file aside as a duplicate of an already-ingested note."""
-    from . import pipeline as facade
-
-    from . import pipeline_files as files
-
     assert record.claimed is not None
-    facade._move(record.claimed, record.drain.duplicate_dir / record.claimed.name, 2)
+    files.move_path(record.claimed, record.drain.duplicate_dir / record.claimed.name, 2)
     files.write_sidecar(
         record.drain.duplicate_dir / f"{record.claimed.name}.duplicate-of.txt",
         f"identical content already ingested as raw/{existing_id}.md\n",
@@ -140,7 +135,7 @@ def record_duplicate(record: "ClaimRecord", existing_id: str) -> "ClaimRecord":
     record.append("duplicates", {
         "file": record.claimed.name,
         "existing_id": existing_id,
-        "classification": facade._existing_note_classification(
+        "classification": files.existing_note_classification(
             record.drain.vault,
             existing_id,
         ),

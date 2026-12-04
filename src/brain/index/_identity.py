@@ -1,10 +1,32 @@
 """Index identity retrieval methods."""
 from __future__ import annotations
 
-from ._shared import *  # noqa: F401,F403
+import datetime as _dt
+import os
+import re
+from typing import Any
+
+from .. import classification as cls_mod
+from ..frontmatter import identifier_shaped, normalize_identity, phrase_tokens
+from ..index_stages.search_identity import (
+    identity_owner_rowids,
+    identity_records,
+    title_phrase_candidates,
+)
+from ._settings import (
+    EXACT_FULL_CAP,
+    EXACT_PARTIAL_CAP,
+    EXACT_WEIGHT_COLLIDING_FULL,
+    EXACT_WEIGHT_PARTIAL_TITLE,
+    EXACT_WEIGHT_UNIQUE_FULL,
+    RRF_K_EXACT,
+    _fusion_k_from_env,
+)
+from ._shared import Hit, _ExactLeg
+from .protocols import HostBound
 
 
-class _IdentityMixin:
+class IdentityService(HostBound):
     """Index identity retrieval methods."""
 
     @staticmethod
@@ -44,13 +66,13 @@ class _IdentityMixin:
 
     def _exact_tiebreak(self, record: dict[str, Any]) -> tuple[int, float, int, str]:
         """Stable full-identity collision ordering from ADR-0008."""
-        resolved_zone = self._resolve_zone(record["zone"], record["path"])
-        zone_weight = self._zone_weight(resolved_zone)
+        resolved_zone = self._host._resolve_zone(record["zone"], record["path"])
+        zone_weight = self._host._zone_weight(resolved_zone)
         live_rank = 0 if record.get("is_latest_version") != "false" else 1
         return (
             live_rank,
             -zone_weight,
-            -self._valid_time_sort_value(record.get("date")),
+            -self._host._valid_time_sort_value(record.get("date")),
             record.get("id", ""),
         )
 
@@ -104,21 +126,20 @@ class _IdentityMixin:
         The cache only avoids repeating that pure projection for a note that is
         returned by several searches against an unchanged index.
         """
-        text = self._literal_text_cache.get(rowid)
+        text = self._host._literal_text_cache.get(rowid)
         if text is None:
             text = (normalize_identity(title), normalize_identity(body))
-            self._literal_text_cache[rowid] = text
+            self._host._literal_text_cache[rowid] = text
         needle, pattern = verifier
         return bool(
             (needle in text[0] and pattern.search(text[0]))
             or (needle in text[1] and pattern.search(text[1]))
         )
 
-    @classmethod
-    def _literal_keyword_match(cls, query: str, title: str, body: str) -> bool:
+    def _literal_keyword_match(self, query: str, title: str, body: str) -> bool:
         """Independently verify literal phrase evidence (never infer from FTS)."""
-        pattern = cls._literal_keyword_pattern(query)
-        return bool(pattern and cls._literal_keyword_match_pattern(pattern, title, body))
+        pattern = self._host._literal_keyword_pattern(query)
+        return bool(pattern and self._host._literal_keyword_match_pattern(pattern, title, body))
 
     def _exact_leg(self, query: str, rrf_k: int) -> _ExactLeg:
         """Build the bounded alias/title/phrase third RRF list.
@@ -132,8 +153,8 @@ class _IdentityMixin:
         if not query_norm:
             return empty
 
-        owner_rowids, alias_rowids, title_rowids = identity_owner_rowids(self, query_norm)
-        if not self._exact_leg_enabled(rrf_k):
+        owner_rowids, alias_rowids, title_rowids = identity_owner_rowids(self._host, query_norm)
+        if not self._host._exact_leg_enabled(rrf_k):
             # The emergency switch turns off *ranking* behavior only. Retain
             # full-identity ownership so additive evidence/create-safety fields
             # can still truthfully describe an organically retrieved result;
@@ -143,8 +164,8 @@ class _IdentityMixin:
                 [], {}, set(), set(), alias_rowids, title_rowids, owner_rowids,
                 None, [],
             )
-        owner_records = identity_records(self, owner_rowids)
-        full_sorted = sorted(owner_records, key=lambda rid: self._exact_tiebreak(owner_records[rid]))
+        owner_records = identity_records(self._host, owner_rowids)
+        full_sorted = sorted(owner_records, key=lambda rid: self._host._exact_tiebreak(owner_records[rid]))
         full_ranked = full_sorted[:EXACT_FULL_CAP]
 
         tiers: dict[int, str] = {}
@@ -152,20 +173,20 @@ class _IdentityMixin:
             # Alias evidence wins over a same-note title match by contract.
             tiers[rid] = "full_alias" if rid in alias_rowids else "full_title"
 
-        partial_records = self._title_phrase_match_cache.get(query_norm)
+        partial_records = self._host._title_phrase_match_cache.get(query_norm)
         if partial_records is None:
             partial_records = {}
             qtokens = phrase_tokens(query_norm)
             if len(qtokens) >= 2:
-                for record in title_phrase_candidates(self, qtokens):
+                for record in title_phrase_candidates(self._host, qtokens):
                     rid = int(record["rowid"])
                     if (rid in owner_rowids
-                            or not self._title_phrase_tokens_eligible(qtokens, record["title"])):
+                            or not self._host._title_phrase_tokens_eligible(qtokens, record["title"])):
                         continue
                     partial_records[rid] = record
-            self._title_phrase_match_cache[query_norm] = partial_records
+            self._host._title_phrase_match_cache[query_norm] = partial_records
         partial_ranked = sorted(
-            partial_records, key=lambda rid: self._exact_tiebreak(partial_records[rid])
+            partial_records, key=lambda rid: self._host._exact_tiebreak(partial_records[rid])
         )[:EXACT_PARTIAL_CAP]
         for rid in partial_ranked:
             tiers[rid] = "partial_title"
@@ -228,10 +249,10 @@ class _IdentityMixin:
         query_norm = normalize_identity(query)
         if not query_norm:
             return set()
-        owner_rowids, _alias_rows, _title_rows = identity_owner_rowids(self, query_norm)
+        owner_rowids, _alias_rows, _title_rows = identity_owner_rowids(self._host, query_norm)
         if not owner_rowids:
             return set()
-        records = identity_records(self, owner_rowids)
+        records = identity_records(self._host, owner_rowids)
         allowed = cls_mod.ClassificationFilter(max_tier=max_tier)
         hidden_owner = any(
             not allowed.allows(record.get("classification", ""))
@@ -257,11 +278,11 @@ class _IdentityMixin:
         if not surfaced:
             return set()
         owner_rowids, _alias_rows, _title_rows = identity_owner_rowids(
-            self, normalize_identity(query)
+            self._host, normalize_identity(query)
         )
         if not owner_rowids:
             return set()
-        records = identity_records(self, owner_rowids)
+        records = identity_records(self._host, owner_rowids)
         allowed = cls_mod.ClassificationFilter(max_tier=max_tier)
         owner_by_id = {record["id"]: record for record in records.values()}
         hidden_owner = any(
@@ -302,7 +323,7 @@ class _IdentityMixin:
         """
         if len(collision_order) < 2 or not hits:
             return hits
-        records = identity_records(self, set(collision_order))
+        records = identity_records(self._host, set(collision_order))
         rank_by_id = {
             records[rid]["id"]: rank
             for rank, rid in enumerate(collision_order)

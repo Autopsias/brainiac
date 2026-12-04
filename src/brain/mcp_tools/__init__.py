@@ -52,7 +52,7 @@ because their decorators call ``add_tool``/``add_prompt`` at application time.
 
 **What it does NOT guarantee.** Nothing here inspects what a registered tool
 RETURNS. The egress filter lives in the handler bodies
-(:mod:`brain.mcp_verbs`); the read record is enforced one layer out, in
+(:mod:`brain.mcp_tools._verbs`); the read record is enforced one layer out, in
 ``BrokerServer.call_tool``. A tool whose body never reached
 ``egress.apply_gate`` passes this seam and is caught there instead — an empty
 tally makes ``mediate`` raise ``UngatedToolError``, so that call returns NEITHER

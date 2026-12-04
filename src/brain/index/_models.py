@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
-from ..injection_fold import UNKNOWN_VERDICT
+from ..security.injection_fold import UNKNOWN_VERDICT
 
 @dataclass
 class Hit:
@@ -155,7 +155,7 @@ class _FamilyCollapse:
             for src, dst in ((best_chunk_text, text), (best_chunk_rowid, chunk),
                              (best_dense_score, score)):
                 if rid in src:
-                    dst[canon] = src[rid]
+                    cast("dict[int, Any]", dst)[canon] = src[rid]  # same-typed pairs
         return out, text, chunk, score
 
 @dataclass

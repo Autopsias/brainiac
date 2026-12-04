@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import argparse
 
-from ..retrieval_ops import MULTI_MAX_VARIANTS
-from ..cli import EPILOG
-from ..rerank import RERANK_TOP_DEFAULT
+from ..retrieval.multi_limits import MULTI_MAX_VARIANTS
+from ._help import EPILOG
+from ..retrieval.rerank import RERANK_TOP_DEFAULT
 from .common_parser import add_common
 
 

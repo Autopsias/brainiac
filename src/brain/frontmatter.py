@@ -133,7 +133,7 @@ def _loader() -> Any:
 
     No note or template uses them; a refusal raises, and ``parse`` then falls
     back to the flat line parser, which never expands a reference."""
-    import yaml  # type: ignore
+    import yaml
 
     class _NoAliasLoader(yaml.SafeLoader):
         def compose_node(self, parent: Any, index: Any) -> Any:
@@ -150,7 +150,7 @@ def uses_alias(block: str) -> bool:
 
     Untrusted-path callers refuse such a block outright: the flat fallback in
     :func:`parse` does not expand it, but a refusal is the safe answer."""
-    import yaml  # type: ignore
+    import yaml
 
     if len(block) > MAX_BLOCK_CHARS:
         return True
@@ -169,7 +169,7 @@ def parse(block: str) -> dict[str, Any]:
     no-PyYAML install aligned with the validator and the ADR-0008 schema.
     """
     try:
-        import yaml  # type: ignore
+        import yaml
 
         if len(block) > MAX_BLOCK_CHARS:
             raise ValueError("frontmatter block too long for the YAML parser")

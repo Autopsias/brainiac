@@ -40,7 +40,7 @@ function findOnPath(name) {
 }
 
 // Mirrors the channel list `brain doctor` already knows about
-// (src/brain/doctor.py CHANNEL_*): uv tool install, pipx, pip --user, and
+// (src/brain/doctor/__init__.py CHANNEL_*): uv tool install, pipx, pip --user, and
 // the legacy dev editable checkout. Every channel installs `brain` and
 // `brain-mcp` as sibling console_scripts in the SAME bin dir, so PATH +
 // "sibling of brain" (below) covers the common case; this list is the

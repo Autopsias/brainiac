@@ -2,12 +2,42 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import shutil
 import stat
 from pathlib import Path
 
-from .pipeline_files import UnsafeVaultDir, _open_dir_nofollow
+
+class UnsafeVaultDir(OSError):
+    """A vault-internal directory is a symlink; ingest refuses to write through it."""
+
+
+# Search-only (O_SEARCH, macOS; O_PATH, Linux), as the by-path calls needed. Elsewhere
+# O_RDONLY also needs the read bit, so a write+search-only directory is refused there.
+_DIR_FLAGS = (getattr(os, "O_SEARCH", None) or getattr(os, "O_PATH", os.O_RDONLY)) | getattr(
+    os, "O_DIRECTORY", 0)
+
+
+def _open_dir_nofollow(parent_fd: int, name: str, create: bool = True) -> int:
+    """Open the real directory ``name`` inside ``parent_fd``, creating it if ``create``."""
+    flags = _DIR_FLAGS | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        try:
+            return os.open(name, flags, dir_fd=parent_fd)
+        except FileNotFoundError:
+            if not create:
+                raise
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(name, dir_fd=parent_fd)
+            return os.open(name, flags, dir_fd=parent_fd)
+    except OSError as exc:
+        # A symlink fails ELOOP or ENOTDIR, by platform and open flags.
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR) and stat.S_ISLNK(
+            os.stat(name, dir_fd=parent_fd, follow_symlinks=False).st_mode
+        ):
+            raise UnsafeVaultDir(f"{name} is a symlink — refused") from None
+        raise
 
 
 def _copy_then_unlink(src: Path, name: Path, dir_fd: int, failure: OSError) -> None:

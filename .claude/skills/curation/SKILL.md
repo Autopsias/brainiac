@@ -136,7 +136,7 @@ notes) — some notes are simply overdue for review regardless of inbound
 links.
 
 **Centrality is real and whole-corpus.** `revisit_sample` reuses the
-`src/brain/graph.py` wikilink-BFS+PPR module (built for `graph-expand`): it runs Personalized
+`src/brain/graph/__init__.py` wikilink-BFS+PPR module (built for `graph-expand`): it runs Personalized
 PageRank seeded with EVERY note (uniform restart across the whole corpus —
 i.e. standard PageRank), not a new ranking module. The score is
 `age_days x (centrality + 1)` — the `+1` means an isolated/orphan note

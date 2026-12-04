@@ -5,13 +5,15 @@ when already installed, mirroring the sha256-verified reference-vault reference
 adequate."""
 from __future__ import annotations
 
+from typing import Callable
+
 import html as _html_stdlib
 import html.parser
 import json
 import re
 from pathlib import Path
 
-from . import concealment
+from ...security import concealment
 from .base import ExtractResult, Handler, density_gate
 
 MAX_HTML_BYTES = 50 * 1024 * 1024
@@ -94,7 +96,7 @@ def _extract_title(raw_html: str) -> str | None:
     return title or None
 
 
-def _extract_text(raw_html: str, seen: object = None) -> tuple[str, list[str], list[dict]]:
+def _extract_text(raw_html: str, seen: Callable[[str], None] | None = None) -> tuple[str, list[str], list[dict]]:
     """The readable text, the warnings, and the concealed runs.
 
     ``seen`` is the coverage ledger's sink for ``html:text``. Whichever parser

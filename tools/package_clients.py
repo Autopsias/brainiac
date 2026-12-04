@@ -118,7 +118,7 @@ def sync_agents_skills() -> list[Path]:
 # ---------------------------------------------------------------------------
 # 1b. Engine wheel assets — mirror repo-root scaffold/registration assets
 #     into src/brain/_assets/ (PYP-02). The _assets tree mirrors the repo-root
-#     LAYOUT so every REPO_ROOT-relative resolution in brain.init and
+#     LAYOUT so every REPO_ROOT-relative resolution in brain.setup.init and
 #     scripts/register_tasks.py works unchanged when loaded from the wheel.
 # ---------------------------------------------------------------------------
 
@@ -136,7 +136,7 @@ ENGINE_ASSET_FILES = [
     "scripts/brainiac-alerts.sh", "scripts/brainiac-egress-guard.sh",
     "scripts/vm-selftest.sh", "scripts/vm-boundary-probe.sh",
     # `brain graph-report` HTML shell — the payload <script type="application/
-    # json"> block is spliced in at render time by src/brain/graphreport.py;
+    # json"> block is spliced in at render time by src/brain/reports/graphreport.py;
     # everything else here is static (CSS/JS/WebGL viewer).
     "assets/graph-explorer-template.html",
 ]

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import concealment
+from ...security import concealment
 from .base import (ExtractResult, Handler, density_gate, encrypted_office_gate,
                    ooxml_expansion_gate)
 from .tables import rows_to_markdown

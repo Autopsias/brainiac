@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from . import frontmatter
-from .overlay_rules import parse_ingest_rules as parse_ingest_rules_impl
+from .overlays.rules import parse_ingest_rules as parse_ingest_rules_impl
 
 CATEGORIES: tuple[str, ...] = ("voice", "brand", "keywords", "people")
 
@@ -43,7 +43,7 @@ CATEGORIES: tuple[str, ...] = ("voice", "brand", "keywords", "people")
 # change, and removing it is the complete rollback.
 #
 # ``keywords-generated/`` (SEC-07, owner ruling 2026-09-01) holds the ring
-# DERIVED from this vault's own entity notes by `brain.overlay_generated`. It
+# DERIVED from this vault's own entity notes by `brain.overlays.generated`. It
 # is a sibling of ``keywords/`` and never a child, because ``keywords/`` feeds
 # INGEST classification and this must not: see that module's docstring for the
 # measurement (659 of 670 MNPI documents would have been re-tiered).
@@ -81,13 +81,13 @@ _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 
 # Split out at the 2026-09-04 size ratchet; re-exported so every
 # `brain.overlay.<name>` caller and monkeypatch target is unchanged.
-from .overlay_core import (  # noqa: E402,F401  (facade re-export)
+from .overlays.core import (  # noqa: E402,F401  (facade re-export)
     KEYWORDS_GENERATED_DIR as KEYWORDS_GENERATED_DIR,
     TIERS as TIERS,
     _strip_noise as _strip_noise,
     overlay_dir as overlay_dir,
 )
-from .overlay_keywords import (  # noqa: E402,F401  (facade re-export)
+from .overlays.keywords import (  # noqa: E402,F401  (facade re-export)
     _ring_files as _ring_files,
     _table_cells as _table_cells,
     _tiers_from_dir as _tiers_from_dir,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from .. import cli as shared
+from . import _common as shared
 
 _emit = shared._emit
 
@@ -88,7 +88,7 @@ def _run_brief(args, ctx) -> int:
     if args.json:
         _emit(res, True)
     else:
-        from ..brief import format_brief
+        from ..reports.brief import format_brief
 
         _emit(None, False, format_brief(res))
     return 0
@@ -113,7 +113,7 @@ def _run_digest(args, ctx) -> int:
     if args.json:
         _emit(res, True)
     else:
-        from ..brief import format_digest
+        from ..reports.brief import format_digest
 
         _emit(None, False, format_digest(res))
     return 0

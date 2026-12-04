@@ -30,6 +30,7 @@ import re
 from pathlib import Path
 from typing import Any
 from . import config
+from ._support.containment import contained_in
 from .atomic_temp import atomic_temp_path
 
 SCHEMA = "brain-interview/1"
@@ -254,11 +255,17 @@ def day_budget(state: dict[str, Any], today: _dt.date) -> dict[str, Any]:
             "quiet": quiet, "per_day": per_day}
 
 
-def generate(core: Any, today: _dt.date | None = None) -> dict[str, Any]:
+def generate(core: Any, today: _dt.date | None = None, *,
+             detectors: dict[str, Any]) -> dict[str, Any]:
     """Expire, then ask up to the day's budget, round-robin across shapes so
     one noisy detector never crowds the others out. Every detector failure is
     a host-authored line in ``errors``, never an exception: this runs inside
-    the nightly and nothing here may kill the night."""
+    the nightly and nothing here may kill the night.
+
+    ``detectors`` is ``interview_detect.DETECTORS``, passed in by the caller: the
+    detectors read the index and the maintenance graph, and this module stays
+    below them (ADR-0016 prep, s12). Required, so no caller can run the lane
+    with no detectors by accident."""
     today = today or _dt.date.today()
     state = read_state(core.vault)
     expired = expire(state, today)
@@ -266,11 +273,10 @@ def generate(core: Any, today: _dt.date | None = None) -> dict[str, Any]:
     budget = day_budget(state, today)
     asked: list[dict[str, Any]] = []
     errors: list[str] = []
-    from .interview_detect import DETECTORS                  # noqa: PLC0415
     gens: dict[str, Any] = {}
     for shape in SHAPES:
         try:
-            gens[shape] = DETECTORS[shape](core, state, today)
+            gens[shape] = detectors[shape](core, state, today)
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{shape}: {type(exc).__name__}")
     while len(asked) < budget["room"] and gens:
@@ -295,6 +301,27 @@ def generate(core: Any, today: _dt.date | None = None) -> dict[str, Any]:
     return {"date": today.isoformat(), "asked": len(asked),
             "keys": [r["key"] for r in asked], "expired": expired,
             "budget": budget, "errors": errors}
+
+
+_FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---\n", re.S)
+
+
+def note_excerpt(vault: Any, path: str, n: int = 600) -> str:
+    """The body of a note, frontmatter stripped, whitespace collapsed."""
+    if not path:
+        return ""
+    # The path can come from a VM-writable lane file: an absolute path or a
+    # `..` must never reach a file outside the notes (F33). The text this
+    # returns goes into the phrasing leg's model prompt.
+    target = Path(vault) / path
+    if not any(contained_in(target, Path(vault) / z) for z in ("brain", "raw")):
+        return ""
+    try:
+        text = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    text = _FRONTMATTER_RE.sub("", text, count=1)
+    return re.sub(r"\s+", " ", text).strip()[:n]
 
 
 # --------------------------------------------------------------------------
@@ -326,7 +353,6 @@ def phrase_prompt(vault: Any, rows: list[dict[str, Any]]) -> str:
         parts.append("evidence: " + "; ".join(
             f"[[{e['id']}]] ({e.get('date')}) {e.get('title') or ''}".strip()
             for e in r["evidence"]))
-        from .interview_detect import note_excerpt               # noqa: PLC0415
         excerpt = note_excerpt(vault, t.get("path") or "")
         if excerpt:
             parts.append(f"excerpt of the target note: {excerpt}")

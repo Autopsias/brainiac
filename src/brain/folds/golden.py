@@ -10,14 +10,15 @@ from typing import Any
 from .context import MaintenanceRun
 from .. import config, maintenance
 from ..atomic_temp import atomic_temp_path
+from .._support.core_protocols import CoreBound
 
 #: Stable ``notify_key`` of the refusal below. Without one the action item never
 #: reaches ``degradation_findings`` -> ``notify-sent/current.json`` -> ``brain
-#: alerts`` and dies in the log; registered as a banner in ``remediation.py``.
+#: alerts`` and dies in the log; registered as a banner in ``remediation/__init__.py``.
 PROBES_CHANGED_KEY = "golden-probes-changed"
 
 
-class GoldenFoldsMixin:
+class GoldenFoldsService(CoreBound):
     """Provide the WD-03 golden-probe fold."""
 
     def golden_fold(self, run: MaintenanceRun) -> None:
@@ -25,9 +26,9 @@ class GoldenFoldsMixin:
         if "golden" not in run.branches:
             return
         try:
-            probes_path = maintenance.golden_probes_path(Path(self.vault))
+            probes_path = maintenance.golden_probes_path(Path(self._host.vault))
             if not probes_path.is_file():
-                self._record_missing_golden_probes(run, probes_path)
+                self._host._record_missing_golden_probes(run, probes_path)
                 return
             marker = run.state.get("_golden_attempt")
             marker = marker if isinstance(marker, dict) else None
@@ -52,9 +53,9 @@ class GoldenFoldsMixin:
                 }
                 run.mark("golden", True)
                 return
-            self._execute_golden_probe(run, probes_path, marker, now)
+            self._host._execute_golden_probe(run, probes_path, marker, now)
         except Exception as exc:
-            self._persist_golden_exception_backoff(run)
+            self._host._persist_golden_exception_backoff(run)
             detail = f"{type(exc).__name__}: {exc}"
             run.blocked.append(
                 maintenance.blocked_item(
@@ -95,13 +96,13 @@ class GoldenFoldsMixin:
         now: dt.datetime,
     ) -> None:
         """Persist an attempt, execute the scorer, then classify its result."""
-        frozen = self._frozen_golden_probes(run, probes_path)
+        frozen = self._host._frozen_golden_probes(run, probes_path)
         if frozen is None:
             return
-        original_failures, provisional = self._provisional_golden_marker(marker, now)
+        original_failures, provisional = self._host._provisional_golden_marker(marker, now)
         run.state["_golden_attempt"] = provisional
-        self._save_maintain_state(run.state)
-        runner = run.golden_runner or self._run_golden_probe
+        self._host._save_maintain_state(run.state)
+        runner = run.golden_runner or self._host._run_golden_probe
         result = runner(probes_path=frozen)
         run.results["golden"] = result
         exit_code = result.get("exit_code")
@@ -118,11 +119,11 @@ class GoldenFoldsMixin:
             now,
             transient=transient,
         )
-        self._save_maintain_state(run.state)
+        self._host._save_maintain_state(run.state)
         if transient:
-            self._record_transient_golden(run, result)
+            self._host._record_transient_golden(run, result)
             return
-        self._record_deterministic_golden(run, probes_path, result, exit_code)
+        self._host._record_deterministic_golden(run, probes_path, result, exit_code)
 
     def _frozen_golden_probes(
         self, run: MaintenanceRun, probes_path: Path
@@ -141,7 +142,7 @@ class GoldenFoldsMixin:
         names; the next run re-pins. An unprovable or unwritable pin store
         raises into golden_fold's handler: nothing is scored, nothing crashes.
         """
-        pin = config.golden_probes_pin_path(self.vault)
+        pin = config.golden_probes_pin_path(self._host.vault)
         live = probes_path.read_bytes()
         if not pin.is_file():
             pin.parent.mkdir(parents=True, exist_ok=True)
@@ -269,7 +270,7 @@ class GoldenFoldsMixin:
             current = run.state.get("_golden_attempt")
             current = dict(current) if isinstance(current, dict) else {}
             now = dt.datetime.now(dt.timezone.utc)
-            existing = self._parse_golden_retry_at(current.get("next_retry_at"))
+            existing = self._host._parse_golden_retry_at(current.get("next_retry_at"))
             if existing is not None and existing > now:
                 return
             base_minutes = maintenance.DEFAULT_GOLDEN_RETRY_BASE_MINUTES
@@ -278,7 +279,7 @@ class GoldenFoldsMixin:
                 now + dt.timedelta(minutes=base_minutes)
             ).strftime("%Y-%m-%dT%H:%M:%SZ")
             run.state["_golden_attempt"] = current
-            self._save_maintain_state(run.state)
+            self._host._save_maintain_state(run.state)
         except Exception:  # noqa: BLE001
             pass
 

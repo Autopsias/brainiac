@@ -881,8 +881,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "9e3983245d2fb208e93564308d86183aa77ebdb1",
-      "content_sha256": "2871aea969e0a99e833d62915246055fb3ca978dcd6a6947598b6bad7cb95f15"
+      "skill_md_git_blob": "b1ef24ab8350426120ad2a39378c600e529d5af8",
+      "content_sha256": "5f8bb11b1b268901610cc43abaa7ee52263f928f8249d83dc1fc727e0d4c8022"
     },
     {
       "skill": "graph-explorer",

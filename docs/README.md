@@ -73,7 +73,7 @@ the private repo per `tools/export_cleanroom.py`.
 | [`sqlite-vec-spike.md`](sqlite-vec-spike.md) | reference | Technical | Early `sqlite-vec` dependency spike and validation record |
 | [`benchmark-results.md`](benchmark-results.md) | reference | Technical | Historical BEIR SciFact benchmark record (retired embedding/reranker stack) |
 | [`closed-plans-history.md`](closed-plans-history.md) | reference | Mixed | Historical closed-plan notes archived out of `CLAUDE.md` |
-| [`substrate-history.md`](substrate-history.md) | reference | Technical | Historical rationale, incident post-mortems, and benchmark deltas archived out of `AGENTS.md` and `cli_help.py` |
+| [`substrate-history.md`](substrate-history.md) | reference | Technical | Historical rationale, incident post-mortems, and benchmark deltas archived out of `AGENTS.md` and `cli_cmds/_help.py` |
 
 ## Private & operational docs (excluded from public clean-room export)
 

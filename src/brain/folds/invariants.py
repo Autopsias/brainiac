@@ -6,31 +6,33 @@ import json
 from pathlib import Path
 
 from .context import MaintenanceRun
-from .. import graph, invariants, maintenance, maintenance_recommendations
+from .. import graph, invariants, maintenance
+from ..maintenance import recommendations as maintenance_recommendations
+from .._support.core_protocols import CoreBound
 
 
-class InvariantFoldsMixin:
+class InvariantFoldsService(CoreBound):
     """Provide the LNK-03b and WAT-01 measurement folds."""
 
     def knowledge_orphan_fold(self, run: MaintenanceRun) -> None:
         """Measure cheap daily knowledge-layer orphan count and sustained growth."""
         try:
-            metrics = graph.graph_hygiene_metrics(self.index.conn)
+            metrics = graph.graph_hygiene_metrics(self._host.index.conn)
             orphan_count = metrics.get("orphan_count", 0)
             run.results["kl_orphans"] = {"orphan_count": orphan_count}
             previous = (
-                run.state.get("daily")
-                if isinstance(run.state.get("daily"), dict)
+                _v
+                if isinstance(_v := run.state.get("daily"), dict)
                 else {}
             )
             run.state["daily"] = {**previous, "kl_orphans": orphan_count}
             if run.dry_run:
                 return
-            history = maintenance.read_health_history(Path(self.vault))
+            history = maintenance.read_health_history(Path(self._host.vault))
             growth = maintenance.kl_orphan_sustained_growth(history, orphan_count)
-            if maintenance.should_alert_kl_orphan_sustained_growth(growth):
+            if growth is not None and maintenance.should_alert_kl_orphan_sustained_growth(growth):
                 iso = run.date.isocalendar()
-                self._append_hot_once(
+                self._host._append_hot_once(
                     f"maintain:kl-orphans-sustained:{iso[0]}-W{iso[1]:02d}",
                     maintenance.render_kl_orphan_sustained_growth_hot_entry(
                         orphan_count, growth, run.date
@@ -49,13 +51,13 @@ class InvariantFoldsMixin:
         """Measure WAT-01 metrics, ratchet floors, and emit the BAK-04 link lane."""
         try:
             metrics = invariants.corpus_invariants(
-                self.index.conn, Path(self.vault),
+                self._host.index.conn, Path(self._host.vault),
                 deliverables_census=run.shared_census,
             )
             values = invariants.metric_values(metrics)
             previous = (
-                run.state.get(invariants.STATE_KEY)
-                if isinstance(run.state.get(invariants.STATE_KEY), dict)
+                _v
+                if isinstance(_v := run.state.get(invariants.STATE_KEY), dict)
                 else {}
             )
             # A golden-set expansion changes unreachable_gold's denominator;
@@ -76,7 +78,7 @@ class InvariantFoldsMixin:
             declined = invariants.declined_floors(previous_floors, ratchet_values, metrics)
             floors = invariants.update_floors_guarded(previous_floors, ratchet_values, metrics)
 
-            lane_health_state = self._lane_health_check(run, previous, metrics)
+            lane_health_state = self._host._lane_health_check(run, previous, metrics)
             lane_regression = invariants.lane_health_regression(lane_health_state)
             if lane_regression:
                 regressions = [*regressions, lane_regression]
@@ -97,7 +99,7 @@ class InvariantFoldsMixin:
                 # Keyed on the regression SET, not the run date: an unchanged
                 # regression re-appended daily under a fresh date key (retro
                 # signature ``duplicate-findings``, 2026-09-08..10 in the field).
-                self._append_hot_once(
+                self._host._append_hot_once(
                     "maintain:corpus-invariants:"
                     + maintenance_recommendations.regressions_finding_key(regressions),
                     invariants.render_invariants_hot_entry(
@@ -106,7 +108,7 @@ class InvariantFoldsMixin:
                 )
             if not run.dry_run:
                 run.results["link_lane"] = invariants.write_link_lane(
-                    self.index.conn, Path(self.vault)
+                    self._host.index.conn, Path(self._host.vault)
                 )
             run.mark(invariants.STATE_KEY, True)
         except Exception as exc:
@@ -127,7 +129,7 @@ class InvariantFoldsMixin:
         it after would always see a file this run just refreshed, and
         ``worklist_fresh`` could never fail short of the whole fold crashing
         (already covered by WAT-01's own dead-man's switch)."""
-        lane_path = Path(self.vault) / invariants.LINK_LANE_RELPATH
+        lane_path = Path(self._host.vault) / invariants.LINK_LANE_RELPATH
         try:
             lane_payload = json.loads(lane_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

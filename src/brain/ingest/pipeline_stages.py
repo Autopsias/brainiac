@@ -2,87 +2,27 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
-from . import deliverables as DLV
 from . import handlers as H
+from . import pipeline_common as common
+from . import pipeline_duplicates
+from . import pipeline_files as files
+from . import pipeline_nested
 from . import tierguard as TG
 from .handlers.base import NO_TEXT_MARKER
 from .pipeline_anchor import acceptance_anchor_stage  # noqa: F401  (re-export)
 from .pipeline_anchor import record_attachment_receipt
 from .pipeline_duplicates import prior_extraction_failed, record_duplicate
 from .pipeline_injection import apply_injection_assessment, injection_scan_stage
-
-
-@dataclass
-class DrainRecord:
-    """Run-scoped state shared by every claim in one inbox drain."""
-
-    core: Any
-    vault: Path
-    inbox: Path
-    processing_dir: Path
-    quarantine_dir: Path
-    duplicate_dir: Path
-    manifest: dict[str, str]
-    failures: dict[str, int]
-    guard: TG.CrossTierGuard
-    today: str
-    report: dict[str, Any]
-    released_shas: set[str] = field(default_factory=set)
-    anchor_pubkey: Any = None
-
-
-@dataclass
-class ClaimRecord:
-    """Mutable state for one candidate as it crosses each admission stage."""
-
-    drain: DrainRecord
-    path: Path
-    orig_name: str
-    claimed: Path | None = None
-    original_bytes: bytes | None = None
-    original_sha: str = ""
-    anchor: dict[str, Any] | None = None
-    provenance: dict[str, Any] | None = None
-    handler: Any = None
-    result: Any = None
-    slug: str = ""
-    archive_path: Path | None = None
-    linked_markdown: str = ""
-    autolink_added: Any = None
-    meta: dict[str, Any] = field(default_factory=dict)
-    verdict: TG.Verdict | None = None
-    #: SEC-05 concealed-instruction scan result for the extracted text
-    injection: dict[str, Any] | None = None
-    classification: str = ""
-    terminal: bool = False
-    stop_drain: bool = False
-    depth: int = 0
-    budget: dict[str, int] = field(default_factory=lambda: {"bytes": 0, "items": 0})
-    parent: str | None = None
-    # DLV-09 — set only for a drop under `inbox/_deliverables/`. The declared
-    # tier governs ADMISSION and is applied before the guard runs; see
-    # `brain.ingest.deliverables`.
-    deliverable: bool = False
-    project: str | None = None
-    requested_classification: str = ""
-    #: F13 — a nested member is admitted at no less than its parent's tier.
-    tier_floor: str = ""
-
-    def append(self, bucket: str, entry: dict[str, Any]) -> None:
-        if self.parent is not None:
-            entry["parent"] = self.parent
-        self.drain.report[bucket].append(entry)
+from .pipeline_records import ClaimRecord as ClaimRecord
+from .pipeline_records import DrainRecord as DrainRecord
+from .pipeline_records import _quarantine_handler_failure as _quarantine_handler_failure
 
 
 def sweep_stage(record: DrainRecord) -> DrainRecord:
     """Apply the crash-recovery sweep before the candidate scan."""
-    from . import pipeline as facade
-
-    facade._sweep_stale_processing(
+    files.sweep_stale_processing(
         record.processing_dir,
         record.inbox,
         vault=record.vault,
@@ -94,9 +34,7 @@ def sweep_stage(record: DrainRecord) -> DrainRecord:
 
 def claim_stage(record: ClaimRecord) -> ClaimRecord:
     """Acquire the atomic processing claim."""
-    from . import pipeline as facade
-
-    record.claimed = facade._claim(record.path, record.drain.processing_dir)
+    record.claimed = files.claim_path(record.path, record.drain.processing_dir)
     if record.claimed is None:
         record.append("skipped", {"file": record.path.name, "reason": "claimed_elsewhere"})
         record.terminal = True
@@ -107,24 +45,23 @@ def nofollow_read_stage(record: ClaimRecord) -> ClaimRecord:
     """Read the claimed inode once without following a swapped name."""
     if record.terminal:
         return record
-    from . import pipeline as facade
 
     assert record.claimed is not None
     try:
         # INT-04.6: the size cap is enforced on this no-follow descriptor.
-        original_bytes = facade.read_nofollow(record.claimed, max_bytes=facade.MAX_INGEST_BYTES)
-    except facade.ReadTooLarge as exc:
-        facade._quarantine(
+        original_bytes = files.read_nofollow(record.claimed, max_bytes=common.MAX_INGEST_BYTES)
+    except files.ReadTooLarge as exc:
+        files.quarantine_claim(
             record.claimed,
             record.drain.quarantine_dir,
             "file_too_large",
-            [f"{exc} (ingest cap {facade.MAX_INGEST_BYTES})"],
+            [f"{exc} (ingest cap {common.MAX_INGEST_BYTES})"],
         )
         record.append("quarantined", {"file": record.claimed.name, "reason": "file_too_large"})
         record.terminal = True
         return record
-    except facade.ReadRefused as exc:
-        facade._quarantine(
+    except files.ReadRefused as exc:
+        files.quarantine_claim(
             record.claimed,
             record.drain.quarantine_dir,
             "irregular_entry",
@@ -134,7 +71,7 @@ def nofollow_read_stage(record: ClaimRecord) -> ClaimRecord:
         record.terminal = True
         return record
     record.original_bytes = original_bytes
-    record.original_sha = facade._sha256_bytes(original_bytes)
+    record.original_sha = files.sha256_bytes(original_bytes)
     return record
 
 
@@ -142,7 +79,6 @@ def operational_set_aside_stage(record: ClaimRecord) -> ClaimRecord:
     """Set aside a UTF-8 operational artifact before handler dispatch."""
     if record.terminal:
         return record
-    from . import pipeline as facade
 
     assert record.claimed is not None
     assert record.original_bytes is not None
@@ -150,9 +86,9 @@ def operational_set_aside_stage(record: ClaimRecord) -> ClaimRecord:
         source_text = record.original_bytes.decode("utf-8-sig")
     except UnicodeDecodeError:
         return record
-    declared = facade._operational_type(source_text)
+    declared = common._operational_type(source_text)
     if declared:
-        facade._set_aside_operational(record.claimed, record.drain.inbox, declared)
+        files.set_aside_operational(record.claimed, record.drain.inbox, declared)
         record.append("skipped", {
             "file": record.claimed.name,
             "reason": f"operational_artifact:{declared}",
@@ -166,7 +102,7 @@ def _manifest_gate(record: ClaimRecord) -> tuple[ClaimRecord | None, str | None]
     existing_id = record.drain.manifest.get(record.original_sha)
     if existing_id is None:
         return None, None
-    refused = DLV.refuse_low_twin(record, existing_id) if record.deliverable else None
+    refused = record.drain.lane.refuse_low_twin(record, existing_id) if record.deliverable else None
     if refused is not None:
         return refused, None
     if not prior_extraction_failed(record.drain.vault, existing_id):
@@ -178,7 +114,6 @@ def extraction_handler_stage(record: ClaimRecord) -> ClaimRecord:
     """Extract verified bytes with the selected format handler."""
     if record.terminal:
         return record
-    from . import pipeline as facade
 
     assert record.claimed is not None
     assert record.original_bytes is not None
@@ -195,7 +130,7 @@ def extraction_handler_stage(record: ClaimRecord) -> ClaimRecord:
             [],
         )
     record.handler = handler
-    result = facade._extract_verified(
+    result = files.extract_verified_buffer(
         handler,
         record.original_bytes,
         record.claimed.suffix,
@@ -214,9 +149,9 @@ def extraction_handler_stage(record: ClaimRecord) -> ClaimRecord:
         return record_duplicate(record, retry_of)
     record.result = result
     # Defense for handler-produced Markdown that was not directly decodable.
-    declared = facade._operational_type(result.markdown or "")
+    declared = common._operational_type(result.markdown or "")
     if declared:
-        facade._set_aside_operational(record.claimed, record.drain.inbox, declared)
+        files.set_aside_operational(record.claimed, record.drain.inbox, declared)
         record.append("skipped", {
             "file": record.claimed.name,
             "reason": f"operational_artifact:{declared}",
@@ -225,36 +160,21 @@ def extraction_handler_stage(record: ClaimRecord) -> ClaimRecord:
     return record
 
 
-def _quarantine_handler_failure(
-    record: ClaimRecord,
-    reason: str,
-    warnings: list[str],
-) -> ClaimRecord:
-    from . import pipeline as facade
-
-    assert record.claimed is not None
-    facade._quarantine(record.claimed, record.drain.quarantine_dir, reason, warnings)
-    record.append("quarantined", {"file": record.claimed.name, "reason": reason})
-    record.terminal = True
-    return record
-
-
 def tierguard_stage(record: ClaimRecord) -> ClaimRecord:
     """Apply autolinks, provenance, and the ENF-04 admission verdict."""
     if record.terminal:
         return record
-    from .. import autolink
-    from . import pipeline as facade
+    from ..graph import autolink
     from ..notes import safe_slug
 
     assert record.claimed is not None
     assert record.result is not None
-    stem = facade._slugify_stem(record.claimed.stem)
+    stem = files.slugify_stem(record.claimed.stem)
     record.slug = safe_slug(f"{record.drain.today}-{stem}")
     archive_subdir = (
         record.drain.vault / "raw" / "originals" / f"{record.drain.today}-{stem}"
     )
-    record.archive_path = archive_subdir / facade._sanitize_archive_name(record.claimed.name)
+    record.archive_path = archive_subdir / files.sanitize_archive_name(record.claimed.name)
     record.linked_markdown, record.autolink_added = autolink.apply_autolinks(
         record.result.markdown,
         title=record.orig_name,
@@ -269,7 +189,7 @@ def tierguard_stage(record: ClaimRecord) -> ClaimRecord:
     if isinstance(parsed, dict) and parsed:
         provenance = {**parsed, "verified": True}
     record.provenance = provenance
-    record.meta = facade._meta(
+    record.meta = common._meta(
         record.slug,
         record.drain.today,
         record.archive_path,
@@ -278,7 +198,7 @@ def tierguard_stage(record: ClaimRecord) -> ClaimRecord:
         provenance,
     )
     if record.deliverable:
-        DLV.declare_tier(record)
+        record.drain.lane.declare_tier(record)
     if record.tier_floor:
         from ..classification import rank as _tier_rank
 
@@ -295,7 +215,7 @@ def tierguard_stage(record: ClaimRecord) -> ClaimRecord:
     apply_injection_assessment(record)
     record.classification = str(record.meta["classification"])
     if record.deliverable:
-        DLV.open_journal(record)
+        record.drain.lane.open_journal(record)
     return record
 
 
@@ -303,19 +223,18 @@ def archive_original_stage(record: ClaimRecord) -> ClaimRecord:
     """Create the immutable archived original without replacement."""
     if record.terminal:
         return record
-    from . import pipeline as facade
 
     assert record.claimed is not None
     assert record.original_bytes is not None
     assert record.archive_path is not None
-    status = facade._create_exclusive_or_collision(
+    status = files.create_exclusive_or_collision(
         record.archive_path,
         record.original_bytes,
         known_sha=record.original_sha,
     )
     if status == "collision":
         reason = "archive_collision"
-        facade._quarantine(record.claimed, record.drain.quarantine_dir, reason, [
+        files.quarantine_claim(record.claimed, record.drain.quarantine_dir, reason, [
             "archived-original target already holds different content: "
             f"{record.archive_path}",
         ])
@@ -329,8 +248,6 @@ def signed_note_write_stage(record: ClaimRecord) -> ClaimRecord:
     if record.terminal:
         return record
     from .. import frontmatter as fm
-    from . import pipeline as facade
-    from . import pipeline_duplicates
 
     assert record.claimed is not None
     assert record.archive_path is not None
@@ -345,7 +262,7 @@ def signed_note_write_stage(record: ClaimRecord) -> ClaimRecord:
                 record, note_path, existing_meta)
             if retarget is None:
                 reason = "note_id_collision"
-                facade._quarantine(record.claimed, record.drain.quarantine_dir, reason, [
+                files.quarantine_claim(record.claimed, record.drain.quarantine_dir, reason, [
                     f"raw/{record.slug}.md already exists with different content",
                 ])
                 record.append("quarantined", {"file": record.claimed.name, "reason": reason})
@@ -354,7 +271,7 @@ def signed_note_write_stage(record: ClaimRecord) -> ClaimRecord:
             note_rel, note_path = f"raw/{record.slug}.md", retarget
         else:  # same id, same bytes: the document is already in the vault
             return pipeline_duplicates.record_existing_note(record, existing_meta)
-    content = facade._build_frontmatter(record.meta, record.linked_markdown)
+    content = common._build_frontmatter(record.meta, record.linked_markdown)
     record.drain.core.write_note(
         note_rel,
         content,
@@ -366,7 +283,7 @@ def signed_note_write_stage(record: ClaimRecord) -> ClaimRecord:
     )
     record_attachment_receipt(record)
     record.drain.manifest[record.original_sha] = record.slug
-    facade._save_manifest(record.drain.vault, record.drain.manifest)
+    files.save_manifest(record.drain.vault, record.drain.manifest)
     record.claimed.unlink(missing_ok=True)
     record.drain.guard.admit(
         record.slug,
@@ -386,7 +303,7 @@ def signed_note_write_stage(record: ClaimRecord) -> ClaimRecord:
     if record.verdict.status != TG.CLEAR:
         entry["guard_reason"] = record.verdict.reason
     if record.deliverable:
-        DLV.anchor_for(record, entry)
+        record.drain.lane.anchor_for(record, entry)
     record.append("processed", entry)
     _expand_nested(record)
     record.terminal = True
@@ -413,8 +330,6 @@ def process_verified_claim(record: ClaimRecord) -> ClaimRecord:
 
 
 def _expand_nested(record: ClaimRecord) -> None:
-    from . import pipeline_nested
-
     nested = (
         record.result.metadata.get("nested")
         if isinstance(record.result.metadata, dict)
@@ -429,4 +344,5 @@ def _expand_nested(record: ClaimRecord) -> None:
             drain=record.drain,
             provenance=record.provenance,
             parent_tier=record.classification,
+            admit=process_verified_claim,
         )

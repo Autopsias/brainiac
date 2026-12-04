@@ -1,20 +1,23 @@
 """Index record projection methods."""
 from __future__ import annotations
 
-from ._shared import *  # noqa: F401,F403
+from typing import Any
+
 from ..provenance import header_row_fields
+from ._shared import stored_verdict
+from .protocols import HostBound
 
 
-class _RecordMixin:
+class RecordService(HostBound):
     """Index record projection methods."""
 
     def _note_row(self, rowid: int) -> dict[str, Any] | None:
         # FALSE POSITIVE (scanner: string-built SQL): the only interpolation is
         # `_concealment_sql()`, which returns one of two module literals — the
         # column name or `''`. No caller input reaches the SQL text.
-        r = self.conn.execute(
+        r = self._host.conn.execute(
             "SELECT id,title,classification,zone,path,body,is_latest_version,type,"
-            f"{self._concealment_sql()},{self._frontmatter_sql()}"  # nosec B608
+            f"{self._host._concealment_sql()},{self._host._frontmatter_sql()}"  # nosec B608
             " FROM notes WHERE rowid=?",
             (rowid,),
         ).fetchone()

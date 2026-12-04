@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import config
-from ..vectors import SqliteVecBackend
+from ..retrieval.vectors import SqliteVecBackend
 
 logger = logging.getLogger(__name__)
 

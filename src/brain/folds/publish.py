@@ -9,15 +9,16 @@ from typing import Any
 
 from .context import MaintenanceRun
 from .. import config, maintenance
+from .._support.core_protocols import CoreBound
 
 
-class PublishFoldsMixin:
+class PublishFoldsService(CoreBound):
     """Provide final daily publication folds."""
 
     def _daily_note_fold(self, today: Any, brief_result: Any = None) -> dict[str, Any]:
         """Create today's linked ``type: daily`` note exactly once."""
         note_id = f"daily-{today.isoformat()}"
-        if self.get(note_id) is not None:
+        if self._host.get(note_id) is not None:
             return {"created": False, "id": note_id}
         lines = [
             f"# {today.isoformat()} ({today.strftime('%A')})",
@@ -46,10 +47,10 @@ class PublishFoldsMixin:
             "",
         ]
         previous_id = f"daily-{(today - dt.timedelta(days=1)).isoformat()}"
-        if self.get(previous_id) is not None:
+        if self._host.get(previous_id) is not None:
             lines += ["## Related", f"- [[{previous_id}]]", ""]
         body = "\n".join(lines).rstrip() + "\n"
-        self.capture(
+        self._host.capture(
             body,
             note_id=note_id,
             note_type="daily",
@@ -60,7 +61,7 @@ class PublishFoldsMixin:
 
     def _recommendations_aging_fold(self, today: Any) -> dict[str, Any]:
         """Surface each aged open recommendation into hot.md exactly once."""
-        open_path = config.recommendations_open_path(self.vault)
+        open_path = config.recommendations_open_path(self._host.vault)
         if not open_path.exists():
             return {"scanned": 0, "surfaced": 0, "appended_to_hot": 0}
         entries = maintenance.parse_recommendation_lines(
@@ -69,7 +70,7 @@ class PublishFoldsMixin:
         updated, newly = maintenance.recommendations_aging_scan(entries, today)
         appended = 0
         for entry in newly:
-            if self._append_hot_once(
+            if self._host._append_hot_once(
                 f"rec:{entry.get('id')}",
                 maintenance.render_recommendation_hot_entry(entry, today),
             ):
@@ -86,7 +87,7 @@ class PublishFoldsMixin:
 
     def publish_daily_fold(self, run: MaintenanceRun) -> None:
         """Reconcile fold mutations, publish the snapshot, and render daily artifacts."""
-        synced = self.sync(drain=False, publish=True)
+        synced = self._host.sync(drain=False, publish=True)
         run.results["sync_publish"] = {
             key: synced.get(key) for key in ("added", "updated", "deleted")
         }
@@ -99,25 +100,25 @@ class PublishFoldsMixin:
                     f"published snapshot gen {snapshot.get('generation')}",
                 )
             )
-        self._brief_fold(run)
-        recommendation_result = self._recommendations_aging_fold(run.date)
+        self._host._brief_fold(run)
+        recommendation_result = self._host._recommendations_aging_fold(run.date)
         run.results["recommendations_aging"] = recommendation_result
         if recommendation_result.get("surfaced"):
             run.auto_fixed.append(
                 maintenance.auto_fixed_item(
                     "recommendations-aging",
-                    str(config.recommendations_open_path(self.vault)),
+                    str(config.recommendations_open_path(self._host.vault)),
                     f"surfaced {recommendation_result['surfaced']} aged "
                     "recommendation(s) into hot.md",
                 )
             )
-        self._optional_daily_note_fold(run)
+        self._host._optional_daily_note_fold(run)
         run.mark("daily", True)
 
     def _brief_fold(self, run: MaintenanceRun) -> None:
         """Render the structured and HTML morning brief independently."""
         try:
-            run.results["brief"] = self.brief(drain=False)
+            run.results["brief"] = self._host.brief(drain=False)
         except Exception as exc:
             run.blocked.append(
                 maintenance.blocked_item(
@@ -127,7 +128,7 @@ class PublishFoldsMixin:
                 )
             )
         try:
-            run.results["brief_html"] = self.brief_html(drain=False, today=run.date)
+            run.results["brief_html"] = self._host.brief_html(drain=False, today=run.date)
         except Exception as exc:
             run.blocked.append(
                 maintenance.blocked_item(
@@ -141,7 +142,7 @@ class PublishFoldsMixin:
         """Create a signed daily note only when BRAIN_DAILY_NOTE opts in."""
         try:
             result = (
-                self._daily_note_fold(run.date, run.results.get("brief"))
+                self._host._daily_note_fold(run.date, run.results.get("brief"))
                 if os.environ.get("BRAIN_DAILY_NOTE")
                 else {"created": False, "skipped": "BRAIN_DAILY_NOTE unset"}
             )
@@ -150,7 +151,7 @@ class PublishFoldsMixin:
                 run.auto_fixed.append(
                     maintenance.auto_fixed_item(
                         "daily-note",
-                        str(self.vault),
+                        str(self._host.vault),
                         f"created daily note {result['id']}",
                     )
                 )

@@ -212,7 +212,7 @@ doctor.
 
 **Failure escalation** vs **liveness escalation** — a failure escalation counts branches
 that ran and failed (`consecutive_failures`). A liveness escalation flags branches that
-stopped running *at all*, keyed on `last_run` age (set only on genuine success) and on the writer-busy skip counters `consecutive_skips` and `writer_busy_since` (`src/brain/maintenance_escalation.py`). It never uses `last_attempt`, because a writer-busy skip refreshes that even when no work happened. Only the latter can detect the mode
+stopped running *at all*, keyed on `last_run` age (set only on genuine success) and on the writer-busy skip counters `consecutive_skips` and `writer_busy_since` (`src/brain/maintenance/escalation.py`). It never uses `last_attempt`, because a writer-busy skip refreshes that even when no work happened. Only the latter can detect the mode
 that went unnoticed for 32 nights: when the process never runs, no handler fires, no
 counter increments, and a failure count stays at zero forever.
 
@@ -448,7 +448,7 @@ the export — the repo is one consumer of it, and the export is where the COS i
 real module file, never a leftover empty `brain/cos/` folder that Python reads as a namespace
 package after a pip upgrade.
 
-**Synthesis outcome** — the one word the weekly synthesis run records, one of `SYNTHESIS_OUTCOMES` in `src/brain/maintenance_watchdog.py`: `ok`, `session-failed`, `notes-unsigned`, `engine-missing`, `publish-deferred`, `publish-failed`, `writer-busy-skip`. `publish-deferred` is **not a failure**: the writer lock was busy at publish and the hourly sync publishes later. See **Writer-busy skip**.
+**Synthesis outcome** — the one word the weekly synthesis run records, one of `SYNTHESIS_OUTCOMES` in `src/brain/maintenance/watchdog.py`: `ok`, `session-failed`, `notes-unsigned`, `engine-missing`, `publish-deferred`, `publish-failed`, `writer-busy-skip`. `publish-deferred` is **not a failure**: the writer lock was busy at publish and the hourly sync publishes later. See **Writer-busy skip**.
 
 **Mailbox change subsets** — three named subsets of the mutation states in `tools/cos_mutate_policy.py`. `PROVEN_STATES` (`reconciled`, `confirmed`): the server answered or a re-read found the effect. `MAYBE_APPLIED_STATES` (`sent`, `confirmed`, `reconciled`, `unknown`): the request may have reached the mailbox. `KNOWN_RESULT_STATES` (`reconciled`, `aborted-not-applied`): finished with a known result. `verification-failed` is in `STATES` but no writer in the code sets it. `unknown` covers a lost response whose re-read was inconclusive, and a draft row the resume policy declines to re-check.
 

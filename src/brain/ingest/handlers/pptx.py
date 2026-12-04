@@ -2,10 +2,12 @@
 + tables (Markdown tables, headers retained)."""
 from __future__ import annotations
 
+from typing import Any
+
 import logging
 from pathlib import Path
 
-from . import concealment
+from ...security import concealment
 from .base import (IMAGE_FORMATS, ExtractResult, Handler, density_gate, encrypted_office_gate,
                    ocr_available, ocr_image, ooxml_expansion_gate, too_many_pixels)
 from .tables import rows_to_markdown
@@ -21,7 +23,7 @@ except ImportError:  # pragma: no cover  # coverage-audit: lane unavailable, nev
 MAX_PPTX_BYTES = 150 * 1024 * 1024
 
 
-def _ocr_pictures(slide: object) -> str:
+def _ocr_pictures(slide: Any) -> str:
     """OCR the pictures on one slide. A deck exported as one rendered image
     per slide carries ALL its text inside those pictures — the same problem a
     scanned PDF has, and the reference vault held a two-slide deck whose
@@ -30,7 +32,7 @@ def _ocr_pictures(slide: object) -> str:
     import io
 
     texts = []
-    for shape in slide.shapes:  # type: ignore[attr-defined]
+    for shape in slide.shapes:
         try:
             # A LINKED picture has no bytes: python-pptx raises ValueError
             # ("no embedded image"), which getattr's default does not catch.
@@ -52,7 +54,7 @@ def _ocr_pictures(slide: object) -> str:
     return "\n\n".join(texts).strip()
 
 
-def _open_presentation(path: Path) -> "Presentation | ExtractResult":
+def _open_presentation(path: Path) -> "Any | ExtractResult":
     """Size pre-flight then open — the docx handler's `_open_document` shape.
 
     Two bounds, and they measure different things. `MAX_PPTX_BYTES` is the file
@@ -80,7 +82,7 @@ def _open_presentation(path: Path) -> "Presentation | ExtractResult":
         )
 
 
-def _slide_lines(slide: object, i: int, admitted: "concealment.Admitted",
+def _slide_lines(slide: Any, i: int, admitted: "concealment.Admitted",
                  admit, can_ocr: bool) -> tuple[list[str], bool]:
     """The Markdown lines for one slide, and whether OCR of its pictures
     supplied them. Admission order is the reading order: the header, then
@@ -88,7 +90,7 @@ def _slide_lines(slide: object, i: int, admitted: "concealment.Admitted",
     carried native text."""
     lines = [admitted.chrome(f"## Slide {i}\n")]
     native = False
-    for shape in slide.shapes:  # type: ignore[attr-defined]
+    for shape in slide.shapes:
         if shape.has_table:
             rows = [[c.text for c in row.cells] for row in shape.table.rows]
             lines.append(rows_to_markdown(rows, admit=admit))

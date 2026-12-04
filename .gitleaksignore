@@ -24,6 +24,8 @@
 # merely MOVES stays pinned while a second one here still refuses. Keep the
 # number current anyway: gitleaks' own -i is still line-exact.
 src/brain/embed.py:generic-api-key:144
+# Plan 3 s06 moved the same line, unchanged, to retrieval/embed.py.
+src/brain/retrieval/embed.py:generic-api-key:144
 
 # tests/test_cos_sheet_questions.py — three parametrize rows that pass a made-up
 # interview question key to a validator. Test data, not a credential; the rule
@@ -37,9 +39,10 @@ tests/test_cos_sheet_questions.py:generic-api-key:131
 # name beside its SHA256 file hash. Public PyPI hashes, not credentials; the rule
 # fires on their entropy. Read on 2026-11-01 (plan repo-health-fixes, s05 review
 # gate). The inline allow comment on both lines does not count for the plan-execute
-# egress guard, so they need these pins.
-tools/vendor_semantic_deps.py:generic-api-key:87
-tools/vendor_semantic_deps.py:generic-api-key:100
+# egress guard, so they need these pins. Moved with the file on 2026-11-29 (plan
+# core-desharding s02, owner yes): same two hashes, new path and lines.
+src/brain/_support/vendor_semantic_deps.py:generic-api-key:77
+src/brain/_support/vendor_semantic_deps.py:generic-api-key:90
 
 # History fingerprints (commit:path:rule:line). These are the SAME reviewed
 # false positives as the pins above, as they appeared in older commits; the

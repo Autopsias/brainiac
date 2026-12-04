@@ -323,6 +323,7 @@ def main(argv: Optional[list] = None) -> int:
         return EXIT_ACTION_REQUIRED
 
     call = make_subprocess_call(args.brain_cmd, args.vault, timeout)
+    doc: dict[str, Any]
     try:
         doc = run_probes(spec, call, threshold=threshold, k=k,
                          max_tier=args.max_tier)
@@ -347,7 +348,7 @@ def main(argv: Optional[list] = None) -> int:
     return int(doc["exit_code"])
 
 
-_golden_probe_cases = importlib.import_module("brain.golden_probe_cases")
+_golden_probe_cases = importlib.import_module("brain.golden.probe_cases")
 
 _golden_probe_cases.configure(globals())
 _claims_of = _golden_probe_cases._claims_of

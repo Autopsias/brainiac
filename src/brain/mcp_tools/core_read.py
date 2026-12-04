@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from .. import classification as cls
-from ..mcp_adapter import dispatch
+from ._dispatch import dispatch
 
 
 def register(server: Any, *, core: Any) -> None:

@@ -7,36 +7,38 @@ from typing import Any
 
 from .. import classification as classification, config as config, frontmatter
 from ..audit import AuditChain as AuditChain, KeyUnavailable as KeyUnavailable
-from ..draft_drain import DraftDrainMixin as DraftDrainMixin
+from ..drafts.drain import DraftDrainService as DraftDrainService
 from ..folds import (
-    DailyFoldsMixin as DailyFoldsMixin,
-    DeliverablesFoldsMixin as DeliverablesFoldsMixin,
-    GraphFoldsMixin as GraphFoldsMixin,
-    GoldenFoldsMixin as GoldenFoldsMixin,
-    IntakeFoldsMixin as IntakeFoldsMixin,
-    InvariantFoldsMixin as InvariantFoldsMixin,
-    MaintenanceOrchestratorMixin as MaintenanceOrchestratorMixin,
-    OrganizationFoldsMixin as OrganizationFoldsMixin,
-    PreflightFoldsMixin as PreflightFoldsMixin,
-    PublishFoldsMixin as PublishFoldsMixin,
-    RemediationFoldsMixin as RemediationFoldsMixin,
-    ReportingFoldsMixin as ReportingFoldsMixin,
-    RetentionFoldsMixin as RetentionFoldsMixin,
-    WatchdogFoldsMixin as WatchdogFoldsMixin, WeeklyFoldsMixin as WeeklyFoldsMixin,
+    DailyFoldsService as DailyFoldsService,
+    DeliverablesFoldsService as DeliverablesFoldsService,
+    GraphFoldsService as GraphFoldsService,
+    GoldenFoldsService as GoldenFoldsService,
+    IntakeFoldsService as IntakeFoldsService,
+    InvariantFoldsService as InvariantFoldsService,
+    MaintenanceOrchestratorService as MaintenanceOrchestratorService,
+    MaintenanceRun as MaintenanceRun,
+    OrganizationFoldsService as OrganizationFoldsService,
+    PreflightFoldsService as PreflightFoldsService,
+    PublishFoldsService as PublishFoldsService,
+    RemediationFoldsService as RemediationFoldsService,
+    ReportingFoldsService as ReportingFoldsService,
+    RetentionFoldsService as RetentionFoldsService,
+    WatchdogFoldsService as WatchdogFoldsService, WeeklyFoldsService as WeeklyFoldsService,
 )
-from ..graph_ops import GraphOpsMixin as GraphOpsMixin
-from ..golden_ops import GoldenOpsMixin as GoldenOpsMixin
+from ..graph.ops import GraphOpsService as GraphOpsService
+from ..golden.ops import GoldenOpsService as GoldenOpsService
 from ..index import BrainIndex as BrainIndex, Hit as Hit
 from ..lock import WriterLockBusy as WriterLockBusy, vault_writer_lock as vault_writer_lock
 from ..notes import safe_slug as safe_slug, sha256_text as sha256_text
-from ..retrieval_ops import (
+from ._retrieval_ops import (
     MULTI_GUARD_STRONG_RANK as MULTI_GUARD_STRONG_RANK,
     MULTI_MAX_VARIANTS as MULTI_MAX_VARIANTS,
     MULTI_RRF_K as MULTI_RRF_K,
-    RetrievalOpsMixin as RetrievalOpsMixin,
+    RetrievalOpsService as RetrievalOpsService,
 )
-from ..status_ops import StatusOpsMixin as StatusOpsMixin
-from ..update_ops import UpdateOpsMixin as UpdateOpsMixin
+from ._status_ops import StatusOpsService as StatusOpsService
+from ..update_ops import UpdateOpsService as UpdateOpsService
+from .._support.containment import contained_in as _contained_in
 
 def source_repo_root(start: Path | None = None) -> Path | None:
     """Depth-independent source-checkout root for repo-relative dev artifacts.
@@ -72,24 +74,6 @@ def source_repo_root(start: Path | None = None) -> Path | None:
             return parent
     return None
 
-def _contained_in(target: Path, base: Path) -> bool:
-    """True iff RESOLVED ``target`` is strictly inside RESOLVED ``base``.
-
-    Uses Path.relative_to on resolved paths — never string-prefix checks
-    (sibling-directory bypass, e.g. ``vault-x`` matching ``vault``). Resolving
-    also follows symlinks, so a symlink inside the vault pointing outside it
-    fails containment. Path.resolve() is non-strict, so a not-yet-existing
-    target (draft-capture writes NEW files) resolves fine.
-    """
-    target = target.resolve()
-    base = base.resolve()
-    if target == base:
-        return False
-    try:
-        target.relative_to(base)
-    except ValueError:
-        return False
-    return True
 
 def _stamp_draft_frontmatter(content: str, note_id: str, is_source: bool) -> str:
     """Return ``content`` with draft markers ensured (idempotent, non-clobbering).
@@ -143,23 +127,8 @@ class RoleError(RuntimeError):
     any signing-key resolution or index write is attempted (S06 hard guarantee).
     """
 
-class SupersedePreconditionFailed(ValueError):
-    """A caller's out-of-band ``expect`` preconditions no longer hold.
 
-    Raised INSIDE ``supersede``'s writer lock, before the first signed write,
-    so a proposal decided against one state of the vault can never apply
-    against another (VER-02: an owner-accepted supersede proposal sits in the
-    queue while the nightly folds keep running).
-    """
-
-class SupersedeJournalUnreadable(RuntimeError):
-    """The crash journal for an unfinished ``supersede``/``unsupersede`` exists
-    but cannot be parsed, so the pre-transaction content of a half-written
-    version chain is not recoverable automatically.
-
-    Fail closed: the journal is PRESERVED and every supersession verb refuses
-    until a human repairs the two notes and removes it. Its own class because
-    the nightly dedup fold swallows a per-pair `Exception` and moves on, which
-    would turn a sticky, vault-wide refusal into a silent zero — the fold
-    re-raises this one instead of counting it as "nothing to merge".
-    """
+from ..supersession.errors import (  # noqa: E402  (re-export; defined below brain.core)
+    SupersedeJournalUnreadable as SupersedeJournalUnreadable,
+    SupersedePreconditionFailed as SupersedePreconditionFailed,
+)

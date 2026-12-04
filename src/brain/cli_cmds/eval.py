@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from .. import cli as shared
+from . import _common as shared
 
 _emit = shared._emit
 
@@ -35,6 +35,7 @@ def _run_eval(args, ctx) -> int:
             None if args.json else json.dumps(report, ensure_ascii=False, indent=2),
         )
         return 1 if thresholds_failed else 0
+    return 0
 
 
 _HANDLERS = {

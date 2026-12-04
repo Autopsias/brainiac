@@ -4,17 +4,18 @@ from __future__ import annotations
 
 from .context import MaintenanceRun
 from .. import maintenance
+from .._support.core_protocols import CoreBound
 
 
-class PreflightFoldsMixin:
+class PreflightFoldsService(CoreBound):
     """Provide the ENF-01 maintenance preflight fold."""
 
     def journal_preflight_fold(self, run: MaintenanceRun) -> None:
         """Recover a pending supersede journal exactly once before any branch."""
-        from ..core import SupersedeJournalUnreadable
+        from ..supersession.errors import SupersedeJournalUnreadable
 
         try:
-            result = self.recover_pending_supersede(dry_run=run.dry_run)
+            result = self._host.recover_pending_supersede(dry_run=run.dry_run)
             if not result:
                 return
             run.results["supersede_journal"] = result

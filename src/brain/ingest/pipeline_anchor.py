@@ -8,6 +8,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from . import pipeline_files as files
+
 if TYPE_CHECKING:
     from .pipeline_stages import ClaimRecord
 
@@ -47,11 +49,9 @@ def _quarantine_missing_anchor(
     messages: list[str],
 ) -> ClaimRecord:
     """Quarantine a released attachment that has no valid acceptance anchor."""
-    from . import pipeline as facade
-
     assert record.claimed is not None
     reason = "approved_anchor_missing"
-    facade._quarantine(record.claimed, record.drain.quarantine_dir, reason, messages)
+    files.quarantine_claim(record.claimed, record.drain.quarantine_dir, reason, messages)
     _log_defect_via_hooks(
         hooks, record.drain.vault, "attachment-anchor-missing", defect_detail,
     )
@@ -68,7 +68,6 @@ def _acceptance_anchor_via_hooks(
 ) -> ClaimRecord:
     """Verify accepted bytes via approved HostHookProvider instances."""
     from .. import host_hooks as _host_hooks
-    from . import pipeline as facade
 
     assert record.claimed is not None
     assert record.original_bytes is not None
@@ -91,9 +90,9 @@ def _acceptance_anchor_via_hooks(
         except Exception as exc:  # noqa: BLE001 — split refusal vs transient error
             if not _is_anchor_refusal_error(exc):
                 if record.claimed.exists():
-                    facade._move(
+                    files.move_path(
                         record.claimed,
-                        facade._unique_dest(record.drain.inbox, record.claimed.name),
+                        files.unique_destination(record.drain.inbox, record.claimed.name),
                     )
                 record.append("skipped", {
                     "file": record.path.name,
@@ -102,7 +101,7 @@ def _acceptance_anchor_via_hooks(
                 record.terminal = True
                 record.stop_drain = True
                 return record
-            facade._quarantine(
+            files.quarantine_claim(
                 record.claimed,
                 record.drain.quarantine_dir,
                 "approved_anchor_mismatch",

@@ -121,9 +121,9 @@ def load_queries(args):
 
 
 def run_arm(args, queries, vault, rrf_k_env: str | None) -> dict:
-    from brain.embed import get_embedder
+    from brain.retrieval.embed import get_embedder
     from brain.index import BrainIndex
-    from brain.vectors import get_backend
+    from brain.retrieval.vectors import get_backend
 
     if rrf_k_env is None:
         os.environ.pop("BRAIN_RRF_K", None)

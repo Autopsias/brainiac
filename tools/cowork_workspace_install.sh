@@ -59,7 +59,7 @@ WORKSPACE_ARG="${4:-}"
 VAULT="$(cd "$VAULT" && pwd -P)"
 
 # The staging root, and the refusal, both come from brain.cowork_staging --- the
-# ONE relocation-aware resolver, shared with src/brain/update_channels.py. A
+# ONE relocation-aware resolver, shared with src/brain/update/channels.py. A
 # guard that lived only here would be walked straight past by /brainiac-update,
 # which reaches the Python staging path directly.
 #
@@ -425,7 +425,7 @@ echo "[install] staging pinned verification identity for the Cowork VM leg..."
 if ! PYTHONPATH="$REPO/src" "$HOST_PY" - "$VAULT" "$WORKSPACE_ROOT" <<'PYEOF'
 import sys
 from pathlib import Path
-from brain.exceptions_verify import stage_pin, publish_summary
+from brain.security.exceptions_verify import stage_pin, publish_summary
 stage_pin(Path(sys.argv[1]), Path(sys.argv[2]))
 publish_summary(Path(sys.argv[1]), Path(sys.argv[2]))
 PYEOF

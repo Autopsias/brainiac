@@ -6,18 +6,19 @@ from typing import Any
 
 from .context import MaintenanceRun
 from .. import config, maintenance
-from ..graph_ops import _load_graph_manifest
+from ..graph.ops import _load_graph_manifest
+from .._support.core_protocols import CoreBound
 
 
-class GraphFoldsMixin:
+class GraphFoldsService(CoreBound):
     """Provide graphify scheduling folds."""
 
     def graphify_drift_fold(self, run: MaintenanceRun) -> bool:
         """Measure FRESH-01 corpus drift without building the graph."""
         triggered = False
         try:
-            old_manifest = _load_graph_manifest(config.graph_manifest_path(self.vault))
-            ratio = maintenance.graphify_drift(old_manifest, self.index.conn)
+            old_manifest = _load_graph_manifest(config.graph_manifest_path(self._host.vault))
+            ratio = maintenance.graphify_drift(old_manifest, self._host.index.conn)
             marker = run.state.get("_graphify_drift")
             marker = marker if isinstance(marker, dict) else None
             triggered = bool(
@@ -58,7 +59,7 @@ class GraphFoldsMixin:
             return
         reason = "drift" if drift_triggered else "monthly-floor"
         try:
-            result = self._run_bounded_graphify(
+            result = self._host._run_bounded_graphify(
                 force=False,
                 dry_run=run.dry_run,
                 today=run.date,
@@ -67,8 +68,8 @@ class GraphFoldsMixin:
                 builder=run.graphify_runner,
             )
             run.results["graphify"] = result
-            self._surface_graphify_candidates(run, result)
-            self._record_graphify_outcome(run, result, reason, monthly_due)
+            self._host._surface_graphify_candidates(run, result)
+            self._host._record_graphify_outcome(run, result, reason, monthly_due)
         except Exception as exc:  # noqa: BLE001
             run.blocked.append(
                 maintenance.blocked_item(
@@ -85,7 +86,7 @@ class GraphFoldsMixin:
         if run.dry_run or not result.get("published") or not result.get("candidates"):
             return
         try:
-            self._append_hot_once(
+            self._host._append_hot_once(
                 f"maintain:graphify:{run.date.isoformat()}",
                 maintenance.render_graphify_hot_entry(result["candidates"], run.date),
             )
@@ -130,9 +131,9 @@ class GraphFoldsMixin:
                 )
             )
         elif not preview and not published and not skipped:
-            self._record_graphify_failure(run, result, reason, duration_suffix)
+            self._host._record_graphify_failure(run, result, reason, duration_suffix)
         elif not preview and published and build.get("action_required"):
-            self._record_slow_graphify(run, build, reason, duration)
+            self._host._record_slow_graphify(run, build, reason, duration)
         if preview:
             return
         if published or skipped:

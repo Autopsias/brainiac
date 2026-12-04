@@ -1,14 +1,14 @@
 """Materialize the deliverables shelf on every nightly firing (DLV-04).
 
 Thin by design: the census, the copies and the host-private ledger live in
-``brain.deliverables_sync``, which needs no ``BrainCore`` and is therefore
+``brain.deliverables.sync``, which needs no ``BrainCore`` and is therefore
 testable on its own. This file is only the wiring — a fold rather than a new
 scheduled task, so it rides the umbrella's run-lock, state file, escalation and
 health-history plumbing for free (AGENTS.md §6: recurring vault-metadata work
 joins ``brain-nightly`` rather than growing a second plist).
 
 It goes in ``folds/`` and nowhere else: ``maintenance_*.py`` hold plain
-fold helper functions that ``maintenance.py`` re-exports (its last lines), not
+fold helper functions that ``maintenance/__init__.py`` re-exports (its last lines), not
 ``BrainCore`` mixins, so a fold written there is never composed onto
 ``BrainCore`` and never fires.
 """
@@ -18,12 +18,14 @@ from __future__ import annotations
 from typing import Any
 
 from .context import MaintenanceRun
-from .. import deliverables_shelf, deliverables_sync, maintenance
+from ..deliverables import shelf as deliverables_shelf, sync as deliverables_sync
+from .. import maintenance
+from .._support.core_protocols import CoreBound
 
 BRANCH = "deliverables_shelf"
 
 
-class DeliverablesFoldsMixin:
+class DeliverablesFoldsService(CoreBound):
     """Provide the nightly shelf-materialization fold."""
 
     def deliverables_shelf_fold(self, run: MaintenanceRun) -> None:
@@ -33,12 +35,12 @@ class DeliverablesFoldsMixin:
         shelf holds real payload bytes at their true tier, so the VM leg — which
         never signs and never commits — must never materialize one either.
         """
-        self._require_host("materialize the deliverables shelf")
+        self._host._require_host("materialize the deliverables shelf")
         if run.dry_run:
             return
         try:
-            run.shared_census = deliverables_sync.census(self.vault)
-            result = deliverables_sync.sync(self.vault, taken=run.shared_census)
+            run.shared_census = deliverables_sync.census(self._host.vault)
+            result = deliverables_sync.sync(self._host.vault, taken=run.shared_census)
         except Exception as exc:
             run.blocked.append(maintenance.blocked_item(
                 f"deliverables-shelf fold failed: {type(exc).__name__}: {exc}",
@@ -49,9 +51,9 @@ class DeliverablesFoldsMixin:
             return
         run.results["deliverables_shelf"] = result
         if result.get("refused"):
-            self._record_shelf_refusal(run, result)
+            self._host._record_shelf_refusal(run, result)
             return
-        self._record_shelf_work(run, result)
+        self._host._record_shelf_work(run, result)
         run.mark(BRANCH, True)
 
     def _record_shelf_refusal(self, run: MaintenanceRun, result: dict[str, Any]) -> None:
@@ -85,7 +87,7 @@ class DeliverablesFoldsMixin:
                 f"retired to _previous/ ({result['census']} deliverable(s) in "
                 f"the census)",
             ))
-        self._record_shelf_guards(run, result)
+        self._host._record_shelf_guards(run, result)
         if result["permission_failures"]:
             run.action_required.append(maintenance.action_required_item(
                 f"{len(result['permission_failures'])} shelf path(s) are still "
@@ -104,7 +106,7 @@ class DeliverablesFoldsMixin:
 
         Both carry a stable ``notify_key``: without one an action-required item
         stays in the maintain result and never reaches ``brain alerts``
-        (``maintenance_notify.py:71-73``), and ``hot.md`` is by AGENTS.md §9 "a
+        (``maintenance/notify.py:71-73``), and ``hot.md`` is by AGENTS.md §9 "a
         LOG, not a must-read queue — the owner never has to open it". A guard
         nobody can find out about is a guard that failed silently.
         """

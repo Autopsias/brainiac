@@ -52,8 +52,8 @@ from typing import Any, NamedTuple
 from .. import config, config_hostpaths as hp
 from ..atomic_temp import write_text_atomic
 from ..classification import TIERS
-from ..overlay_keywords import match_keyword_tier, resolve_keyword_tiers
-from .tierguard_verdict import RAISED, UNAVAILABLE, LegCounts, Verdict
+from ..overlays.keywords import match_keyword_tier, resolve_keyword_tiers
+from .tierguard_verdict import KEYWORD_LEG, RAISED, UNAVAILABLE, LegCounts, Verdict
 
 _TOP = TIERS[-1]
 PIN_MAX_TERMS = 6000     # constants, not knobs; the real ring is a few hundred short terms
@@ -72,7 +72,7 @@ class RingCheck(NamedTuple):
 
 def pin_path(vault: Any) -> Path:
     """The pin file, OFF THE MOUNT; falls back to the app-data base exactly as
-    ``ingest.deliverables.journal_path`` does. Keyed by vault identity."""
+    ``deliverables.ingested.journal_path`` does. Keyed by vault identity."""
     try:
         d = hp.proven_off_mount(hp.host_private_base() / "ring-pin", vault,
                                 what="overlay ring pin store")
@@ -153,8 +153,6 @@ def keyword_leg(
     """The ``overlay_keyword`` leg of ``CrossTierGuard``. A matched term raises
     whatever the errors; ``unavailable`` only when nothing matched and a ring
     file could not be read, exactly as before the pin existed."""
-    from .tierguard import KEYWORD_LEG
-
     ring = pinned_top_tier_term(body, vault)
     if ring.term is not None:
         counts.raised += 1

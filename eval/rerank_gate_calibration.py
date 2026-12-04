@@ -64,8 +64,8 @@ IDENTITY_EVIDENCE = {"alias_hit", "exact_title_match"}
 def capture_signals(args) -> dict:
     sys.path.insert(0, args.source_root)
     from brain.index import BrainIndex
-    from brain.vectors import get_backend
-    from brain.embed import get_embedder
+    from brain.retrieval.vectors import get_backend
+    from brain.retrieval.embed import get_embedder
 
     idx = BrainIndex(
         db_path=Path(args.index_db).resolve(),

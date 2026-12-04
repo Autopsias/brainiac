@@ -5,18 +5,22 @@ import datetime as _dt
 from pathlib import Path
 from typing import Any
 
-from . import deliverables as DLV
 from . import handlers as H
+from . import pipeline_common as common
+from . import pipeline_files as files
 from . import pipeline_stages as stages
 from . import tierguard as TG
 
 
-def run_ingest(core: Any, *, dry_run: bool = False) -> dict[str, Any]:
-    """Drain the drop zone through the ordered secure stage pipeline."""
-    from . import pipeline as facade
+def run_ingest(core: Any, *, dry_run: bool = False, lane: Any) -> dict[str, Any]:
+    """Drain the drop zone through the ordered secure stage pipeline.
 
+    ``lane`` is the ``inbox/_deliverables/`` drop lane
+    (``brain.deliverables.drop_lane``), passed in by the caller because it sits
+    above ``brain.ingest``. It is required, so a caller cannot drain the inbox
+    and silently skip that subfolder or its crash-recovery journal."""
     vault = core.vault
-    inbox = facade.inbox_dir(vault)
+    inbox = common.inbox_dir(vault)
     report: dict[str, Any] = {
         "processed": [],
         "quarantined": [],
@@ -30,20 +34,20 @@ def run_ingest(core: Any, *, dry_run: bool = False) -> dict[str, Any]:
     if not inbox.is_dir():
         report["reason"] = "no-inbox-dir"
         return report
-    processing_dir = inbox / facade.PROCESSING_DIRNAME
-    quarantine_dir = inbox / facade.QUARANTINE_DIRNAME
-    duplicate_dir = inbox / facade.DUPLICATE_DIRNAME
+    processing_dir = inbox / common.PROCESSING_DIRNAME
+    quarantine_dir = inbox / common.QUARANTINE_DIRNAME
+    duplicate_dir = inbox / common.DUPLICATE_DIRNAME
     # DLV-09: `_scan_candidates` sees only the IMMEDIATE files under inbox/, so
     # the deliverables lane is scanned separately and merged in — including for
     # the dry run, which would otherwise under-report what a drain would do.
-    deliverables = DLV.scan(inbox)
+    deliverables = lane.scan(inbox) if lane is not None else {}
     if dry_run:
         candidates, symlinks = _scan_candidates(inbox)
         return _dry_run_preview(
             vault, report, candidates + sorted(deliverables), symlinks,
         )
-    failures = facade._load_failures(vault)
-    manifest = facade._load_manifest(vault)
+    failures = files.load_failures(vault)
+    manifest = files.load_manifest(vault)
     drain = stages.DrainRecord(
         core=core,
         vault=vault,
@@ -56,9 +60,11 @@ def run_ingest(core: Any, *, dry_run: bool = False) -> dict[str, Any]:
         guard=TG.guard_for(core),
         today=_dt.date.today().isoformat(),
         report=report,
+        lane=lane,
     )
     drain = stages.sweep_stage(drain)
-    DLV.recover(core, report)
+    if lane is not None:
+        lane.recover(core, report)
     candidates, symlinks = _scan_candidates(inbox)
     candidates = candidates + sorted(deliverables)
     if not _load_release_guard(drain, candidates):
@@ -69,12 +75,12 @@ def run_ingest(core: Any, *, dry_run: bool = False) -> dict[str, Any]:
         if path in deliverables:
             record.deliverable = True
             record.project = deliverables[path]
-            record.requested_classification = DLV.classification_for(path, inbox)
+            record.requested_classification = lane.classification_for(path, inbox)
             # The lane's default is MNPI and the control file can only lower it,
             # so a drop admitted below that default was DECLASSIFIED by a file
             # sitting in the same tree the payload arrived in. Honoured, and
-            # reported — see `DLV.classification_for` for why not refused.
-            DLV.note_declassification(report, record.requested_classification)
+            # reported — see `drop_lane.classification_for` for why not refused.
+            lane.note_declassification(report, record.requested_classification)
         record = stages.claim_stage(record)
         record = stages.nofollow_read_stage(record)
         record = stages.acceptance_anchor_stage(record)
@@ -94,12 +100,10 @@ def run_ingest(core: Any, *, dry_run: bool = False) -> dict[str, Any]:
 
 
 def _scan_candidates(inbox: Path) -> tuple[list[Path], list[Path]]:
-    from . import pipeline as facade
-
     reserved = {
-        facade.PROCESSING_DIRNAME,
-        facade.QUARANTINE_DIRNAME,
-        facade.DUPLICATE_DIRNAME,
+        common.PROCESSING_DIRNAME,
+        common.QUARANTINE_DIRNAME,
+        common.DUPLICATE_DIRNAME,
     }
     candidates = sorted(
         path
@@ -124,8 +128,6 @@ def _dry_run_preview(
     candidates: list[Path],
     symlinks: list[Path],
 ) -> dict[str, Any]:
-    from . import pipeline as facade
-
     for link in symlinks:
         report["skipped"].append({
             "file": link.name,
@@ -146,17 +148,17 @@ def _dry_run_preview(
             })
             continue
         try:
-            preview = facade.read_nofollow(path, max_bytes=facade.MAX_INGEST_BYTES)
-        except facade.ReadTooLarge:
+            preview = files.read_nofollow(path, max_bytes=common.MAX_INGEST_BYTES)
+        except files.ReadTooLarge:
             report["quarantined"].append({
                 "file": path.name,
                 "reason": "file_too_large",
             })
             continue
-        except facade.ReadRefused:
+        except files.ReadRefused:
             report["skipped"].append({"file": path.name, "reason": "unreadable"})
             continue
-        result = facade._extract_verified(handler, preview, path.suffix, vault)
+        result = files.extract_verified_buffer(handler, preview, path.suffix, vault)
         if result.ok:
             report["processed"].append({"file": path.name, "would_write": True})
         else:
@@ -204,11 +206,9 @@ def _load_release_guard(drain: stages.DrainRecord, candidates: list[Path]) -> bo
 
 
 def _quarantine_symlinks(drain: stages.DrainRecord, symlinks: list[Path]) -> None:
-    from . import pipeline as facade
-
     for link in symlinks:
         try:
-            facade._quarantine(
+            files.quarantine_claim(
                 link,
                 drain.quarantine_dir,
                 "symlink_rejected",
@@ -227,14 +227,12 @@ def _quarantine_symlinks(drain: stages.DrainRecord, symlinks: list[Path]) -> Non
 
 def _handle_processing_exception(record: stages.ClaimRecord, exc: Exception) -> bool:
     """Account for one failed attempt; return whether the drain must stop."""
-    from . import pipeline as facade
-
     assert record.claimed is not None
-    if facade._is_systemic_error(exc):
+    if common._is_systemic_error(exc):
         if record.claimed.exists():
-            facade._move(
+            files.move_path(
                 record.claimed,
-                facade._unique_dest(record.drain.inbox, record.claimed.name),
+                files.unique_destination(record.drain.inbox, record.claimed.name),
             )
         record.append("skipped", {
             "file": record.path.name,
@@ -243,39 +241,37 @@ def _handle_processing_exception(record: stages.ClaimRecord, exc: Exception) -> 
         return True
     count = record.drain.failures.get(record.original_sha, 0) + 1
     record.drain.failures[record.original_sha] = count
-    facade._save_failures(record.drain.vault, record.drain.failures)
+    files.save_failures(record.drain.vault, record.drain.failures)
     if not record.claimed.exists():
         return False
-    if count >= facade.MAX_INGEST_FAILURES:
+    if count >= common.MAX_INGEST_FAILURES:
         reason = "repeated_ingest_failure"
-        facade._quarantine(record.claimed, record.drain.quarantine_dir, reason, [
+        files.quarantine_claim(record.claimed, record.drain.quarantine_dir, reason, [
             f"{type(exc).__name__}: {exc}",
             f"failed {count} time(s), giving up",
         ])
         record.append("quarantined", {"file": record.path.name, "reason": reason})
         record.drain.failures.pop(record.original_sha, None)
-        facade._save_failures(record.drain.vault, record.drain.failures)
+        files.save_failures(record.drain.vault, record.drain.failures)
     else:
-        facade._move(
+        files.move_path(
             record.claimed,
-            facade._unique_dest(record.drain.inbox, record.claimed.name),
+            files.unique_destination(record.drain.inbox, record.claimed.name),
         )
         record.append("skipped", {
             "file": record.path.name,
             "reason": (
                 f"processing_error:{type(exc).__name__} "
-                f"(attempt {count}/{facade.MAX_INGEST_FAILURES})"
+                f"(attempt {count}/{common.MAX_INGEST_FAILURES})"
             ),
         })
     return False
 
 
 def _finish_successful_attempt(record: stages.ClaimRecord) -> None:
-    from . import pipeline as facade
-
     if record.original_sha in record.drain.failures:
         record.drain.failures.pop(record.original_sha, None)
-        facade._save_failures(record.drain.vault, record.drain.failures)
+        files.save_failures(record.drain.vault, record.drain.failures)
     _retire_spent_anchor(record)
 
 

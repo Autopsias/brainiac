@@ -17,6 +17,7 @@ from ._shared import (
     sha256_text,
     vault_writer_lock,
 )
+from .._support.core_protocols import CoreBound
 
 
 def _notes_count(p: Path) -> int | None:
@@ -35,11 +36,11 @@ def _notes_count(p: Path) -> int | None:
         return -1  # present but unreadable/corrupt
 
 
-class _CoreCaptureMixin:
+class CoreCaptureService(CoreBound):
     """Capture lifecycle methods for BrainCore."""
 
     def capture_inbox_dir(self) -> Path:
-        return config.capture_inbox_dir(self.vault)
+        return config.capture_inbox_dir(self._host.vault)
     def draft_capture(
         self, content: str, *, ident: str | None = None, is_source: bool = False
     ) -> dict[str, Any]:
@@ -63,7 +64,7 @@ class _CoreCaptureMixin:
         # becomes a path — refuse anything but a bare slug (fail closed).
         note_id = safe_slug(note_id)
         staged = _stamp_draft_frontmatter(content, note_id, is_source)
-        inbox = self.capture_inbox_dir()
+        inbox = self._host.capture_inbox_dir()
         inbox.mkdir(parents=True, exist_ok=True)
         target = _stage_draft_unique(inbox, note_id, staged)
         return {
@@ -75,9 +76,9 @@ class _CoreCaptureMixin:
             "note": "draft staged; host drain-on-invoke will sign + index + snapshot",
         }
     def rebuild(self, *, json_mode: bool = False) -> dict[str, Any]:
-        self._require_host("rebuild the index")
-        with vault_writer_lock(self.vault, verb="rebuild"):
-            res = self.index.rebuild(self.vault, json_mode=json_mode)
+        self._host._require_host("rebuild the index")
+        with vault_writer_lock(self._host.vault, verb="rebuild"):
+            res = self._host.index.rebuild(self._host.vault, json_mode=json_mode)
         # INT-01 durability: the index dir is a disposable cache EXCEPT for the
         # approved queue, which is the only copy of owner-accepted content until
         # it is signed. Rebuild guidance ("just delete it and rebuild") is
@@ -85,7 +86,7 @@ class _CoreCaptureMixin:
         from .. import host_hooks as _host_hooks
 
         hooks = _host_hooks.providers_with(
-            _host_hooks.load_core_hooks(self), "rebuild_warnings",
+            _host_hooks.load_core_hooks(self._host), "rebuild_warnings",
         )
         hook_warnings: list[str] = []
         if hooks:
@@ -93,14 +94,14 @@ class _CoreCaptureMixin:
                 try:
                     hook_warnings.extend(
                         _host_hooks.call_hook_method(
-                            provider, "rebuild_warnings", self, default=[],
+                            provider, "rebuild_warnings", self._host, default=[],
                         ) or []
                     )
                 except Exception:  # noqa: BLE001 — never fail a rebuild on the check
                     continue
         if hook_warnings:
             res["warning"] = "; ".join(hook_warnings)
-            from ..progress import progress_note
+            from ..runtime.progress import progress_note
 
             progress_note("WARNING: " + res["warning"], json_mode=json_mode,
                           verb="rebuild")
@@ -113,7 +114,7 @@ class _CoreCaptureMixin:
         cheap (no download): :meth:`BrainIndex.model_matches` only compares
         recorded meta strings against the constructed (not yet loaded)
         embedder's ``model_id``/``dim``."""
-        return not self.index.model_matches()
+        return not self._host.index.model_matches()
     def warmup(self, *, json_mode: bool = False) -> dict[str, Any]:
         """HOST-ONLY (S02/CS-01): resolve + download the live auto-embedder's
         model weights now, instead of on the first real semantic search.
@@ -131,11 +132,11 @@ class _CoreCaptureMixin:
         `brain rebuild`) afterward — `BrainIndex.sync`'s existing model-
         mismatch guard will do a full, now-offline (model already cached)
         re-embed automatically."""
-        self._require_host("warm up the embedding model (download)")
+        self._host._require_host("warm up the embedding model (download)")
         import time
 
-        from ..embed import get_embedder, model_cache_ready
-        from ..progress import progress_note
+        from ..retrieval.embed import get_embedder, model_cache_ready
+        from ..runtime.progress import progress_note
 
         embedder = get_embedder(os.environ.get("BRAIN_EMBEDDER", "auto"))
         was_cached = model_cache_ready(embedder)
@@ -153,7 +154,7 @@ class _CoreCaptureMixin:
         # degrades to the unreranked order instead. Warmup is now the one place
         # those weights are fetched, so warming only the embedder would leave a
         # user permanently unreranked without ever saying why.
-        from ..rerank import warm_reranker_weights
+        from ..retrieval.rerank import warm_reranker_weights
 
         rerank_info: dict[str, Any]
         try:
@@ -173,11 +174,11 @@ class _CoreCaptureMixin:
             "reranker": rerank_info,
         }
     def drafts_dir(self) -> Path:
-        return self.vault / ".brain" / "drafts"
+        return self._host.vault / ".brain" / "drafts"
     def _draft_sources(self) -> list[Path]:
         """Both draft drop locations, drained on the host: the legacy
         ``.brain/drafts/`` and the VM-facing ``capture-inbox/``."""
-        dirs = [self.drafts_dir(), self.capture_inbox_dir()]
+        dirs = [self._host.drafts_dir(), self._host.capture_inbox_dir()]
         seen: set[str] = set()
         out: list[Path] = []
         for d in dirs:
@@ -208,14 +209,14 @@ class _CoreCaptureMixin:
         out: list[tuple[Path, bool, Any]] = []
         refusals: list[dict[str, str]] = []
         hooks = _host_hooks.providers_with(
-            _host_hooks.load_core_hooks(self), "drain_sources",
+            _host_hooks.load_core_hooks(self._host), "drain_sources",
         )
         if hooks:
             for provider in hooks:
                 try:
                     for item in (
                         _host_hooks.call_hook_method(
-                            provider, "drain_sources", self, default=[],
+                            provider, "drain_sources", self._host, default=[],
                         ) or []
                     ):
                         if len(item) >= 3:
@@ -227,7 +228,7 @@ class _CoreCaptureMixin:
                         "source": "approved-queue",
                         "reason": f"not drained (fail-closed): {exc}",
                     })
-        out += [(d, False, None) for d in self._draft_sources()]
+        out += [(d, False, None) for d in self._host._draft_sources()]
         return out, refusals
     def ingest_dropzone(self, *, dry_run: bool = False) -> dict[str, Any]:
         """HOST-only: drain ``<vault>/inbox/`` (ADR-0003 Ruling 1 / ING-01).
@@ -236,10 +237,11 @@ class _CoreCaptureMixin:
         lookup, no processing-dir claim, no archive/WAL write) — the same
         fail-closed shape as ``drain_drafts``/``write_note``. Idempotent and
         cheap when the inbox is empty or absent (a directory listing)."""
-        self._require_host("ingest the drop zone")
+        self._host._require_host("ingest the drop zone")
+        from ..deliverables import drop_lane
         from ..ingest.pipeline import run_ingest
 
-        return run_ingest(self, dry_run=dry_run)
+        return run_ingest(self._host, dry_run=dry_run, lane=drop_lane)
     def ingest_transcript(
         self, path: str | Path, *, origin: str, language: str | None = None,
         # `classification` shadows the imported module of that name for this
@@ -258,11 +260,11 @@ class _CoreCaptureMixin:
         at an archived COPY of the dropped file). Refused on the VM leg
         BEFORE any filesystem side effect, same fail-closed shape as
         ``ingest_dropzone``/``write_note``."""
-        self._require_host("ingest a transcript")
+        self._host._require_host("ingest a transcript")
         from ..ingest.transcript import ingest_transcript as _ingest_transcript
 
         return _ingest_transcript(
-            self, path, origin=origin, language=language,
+            self._host, path, origin=origin, language=language,
             document_date=document_date, classification=classification,
         )
     def sync(self, *, drain: bool = True, publish: bool = False,
@@ -277,12 +279,12 @@ class _CoreCaptureMixin:
         read-only snapshot so a VM session's next read sees the just-committed
         note (closing the capture loop). Set ``drain=False`` only for a host
         read-only reconcile."""
-        self._require_host("sync (mutate) the index")
-        with vault_writer_lock(self.vault, verb="sync"):
-            drain_res = self.drain_drafts() if drain else {"promoted": 0, "skipped": 0, "drain": "off"}
+        self._host._require_host("sync (mutate) the index")
+        with vault_writer_lock(self._host.vault, verb="sync"):
+            drain_res = self._host.drain_drafts() if drain else {"promoted": 0, "skipped": 0, "drain": "off"}
             if drain:
                 try:
-                    ingest_res = self.ingest_dropzone()
+                    ingest_res = self._host.ingest_dropzone()
                 except Exception as exc:
                     # C2: run_ingest's own per-file retry/quarantine machinery
                     # isolates a single poison file WITHOUT raising, but this is
@@ -295,16 +297,16 @@ class _CoreCaptureMixin:
                     ingest_res = {"processed": [], "error": f"{type(exc).__name__}: {exc}"}
             else:
                 ingest_res = {"processed": [], "reason": "drain-off"}
-            idx_res = self.index.sync(
-                self.vault, json_mode=json_mode,
-                **self._sync_guard_facts(),
+            idx_res = self._host.index.sync(
+                self._host.vault, json_mode=json_mode,
+                **self._host._sync_guard_facts(),
             )
             idx_res["drain"] = drain_res
             idx_res["ingest"] = ingest_res
             from .. import supersede_declared  # SUP-01: after the reconcile, same lock
-            supersede_declared.apply_pending(self, ingest_res)
+            supersede_declared.apply_pending(self._host, ingest_res)
             if publish:
-                idx_res["snapshot"] = self.publish_snapshot()
+                idx_res["snapshot"] = self._host.publish_snapshot()
             return idx_res
     def publish_snapshot(self, dest: str | Path | None = None) -> dict[str, Any]:
         """Publish a read-only, generation-stamped snapshot of the authoritative
@@ -316,22 +318,22 @@ class _CoreCaptureMixin:
         the untrusted VM leg must not receive an out-of-band edit ahead of
         triage, whatever sync did with it. The host's own reads stay on the
         authoritative index, untouched."""
-        self._require_host("publish a snapshot")
+        self._host._require_host("publish a snapshot")
         from ..snapshot import publish_snapshot as _publish
 
         withhold: set[str] = set()
-        audit = getattr(self, "audit", None)
+        audit = getattr(self._host, "audit", None)
         if audit is not None:
             try:
-                for rec in audit.content_drift(self.vault):
+                for rec in audit.content_drift(self._host.vault):
                     if rec.get("disposition") is None:
                         withhold.add(rec["path"])
             except Exception:  # noqa: BLE001 — publish proceeds, no withhold
                 withhold = set()
-        dest_dir = Path(dest) if dest else config.snapshot_dir(self.vault)
-        with vault_writer_lock(self.vault, verb="snapshot"):
+        dest_dir = Path(dest) if dest else config.snapshot_dir(self._host.vault)
+        with vault_writer_lock(self._host.vault, verb="snapshot"):
             res = _publish(
-                self.index.db_path, dest_dir, withhold_paths=withhold
+                self._host.index.db_path, dest_dir, withhold_paths=withhold
             ).to_dict()
         if withhold:
             res["withheld_drift_paths"] = sorted(withhold)
@@ -354,9 +356,9 @@ class _CoreCaptureMixin:
         by THIS host's audit key (``snapshot.check_signed_snapshot``): its dir
         can sit on the VM-writable Cowork mount, so an unsigned or altered DB is refused.
         """
-        self._require_host("restore the index from a snapshot")
-        with vault_writer_lock(self.vault, verb="restore-index"):
-            return self._restore_index_from_snapshot_locked(force=force, dry_run=dry_run)
+        self._host._require_host("restore the index from a snapshot")
+        with vault_writer_lock(self._host.vault, verb="restore-index"):
+            return self._host._restore_index_from_snapshot_locked(force=force, dry_run=dry_run)
     def _restore_index_from_snapshot_locked(
         self, *, force: bool, dry_run: bool
     ) -> dict[str, Any]:
@@ -364,8 +366,8 @@ class _CoreCaptureMixin:
         import shutil as _sh
         from ..snapshot import check_signed_snapshot, stage_signed_snapshot
 
-        idx = config.index_path(self.vault)
-        snap = config.snapshot_db_path(self.vault)
+        idx = config.index_path(self._host.vault)
+        snap = config.snapshot_db_path(self._host.vault)
 
         if snap.exists():  # verify BEFORE sqlite opens bytes the VM may have written
             check_signed_snapshot(snap.parent, snap)
@@ -392,7 +394,7 @@ class _CoreCaptureMixin:
             plan["dry_run"] = True
             return plan
 
-        config.ensure_index_dir(self.vault)
+        config.ensure_index_dir(self._host.vault)
         # install a re-verified private copy under an unpredictable, O_EXCL-created name
         fd, stage_name = tempfile.mkstemp(dir=idx.parent, prefix=idx.name + ".restore.", suffix=".tmp")
         os.close(fd)
@@ -426,21 +428,21 @@ class _CoreCaptureMixin:
         this. It must include the approved queue (INT-01): owner-approved,
         unsigned content is precisely what a stalled drain must not hide."""
         n = 0
-        for ddir in self._draft_sources():
+        for ddir in self._host._draft_sources():
             if ddir.is_dir():
                 n += len(list(ddir.glob("*.md")))
-        if self.role == config.ROLE_HOST:
+        if self._host.role == config.ROLE_HOST:
             from .. import host_hooks as _host_hooks
 
             hooks = _host_hooks.providers_with(
-                _host_hooks.load_core_hooks(self), "count_pending_approved",
+                _host_hooks.load_core_hooks(self._host), "count_pending_approved",
             )
             if hooks:
                 for provider in hooks:
                     try:
                         n += int(_host_hooks.call_hook_method(
                             provider, "count_pending_approved",
-                            getattr(self, "vault", None), default=0,
+                            getattr(self._host, "vault", None), default=0,
                         ) or 0)
                     except Exception:  # noqa: BLE001
                         continue
@@ -478,17 +480,19 @@ class _CoreCaptureMixin:
         now means "these bytes survive a power loss" — which is the only thing
         that makes clearing the journal afterwards safe.
         """
-        self._require_host("write notes (sign + commit)")
-        target = self.vault / rel_path
-        if not _contained_in(target, self.vault):
+        self._host._require_host("write notes (sign + commit)")
+        target = self._host.vault / rel_path
+        if not _contained_in(target, self._host.vault):
             raise ValueError(f"write target escapes vault: {rel_path}")
-        if subtree is not None and not _contained_in(target, self.vault / subtree):
+        if subtree is not None and not _contained_in(target, self._host.vault / subtree):
             raise ValueError(f"write target escapes {subtree!r} subtree: {rel_path}")
         target = target.resolve()
         # Append the signed audit entry FIRST; if signing fails, nothing is written.
         content_sha = sha256_text(content)
+        audit = self._host.audit
+        assert audit is not None  # _require_host: host cores carry a chain
         try:
-            entry = self.audit.append(
+            entry = audit.append(
                 verb="write", path=rel_path,
                 reason=reason or f"write_note {rel_path}",
                 content_sha256=content_sha,
@@ -503,12 +507,12 @@ class _CoreCaptureMixin:
             # its parent must still resolve to itself.
             if target.parent.resolve() != target.parent:
                 raise ValueError(f"write target moved during signing: {rel_path}")
-            self._write_note_durable(target, content)
+            self._host._write_note_durable(target, content)
         except Exception as exc:
             # The signed "write" entry is already in the chain; record the failure
             # so verify-audit shows the attempt did not complete.
             try:
-                self.audit.append(
+                audit.append(
                     verb="write_failed", path=rel_path,
                     reason=f"file write failed after signing: {type(exc).__name__}: {exc}",
                 )

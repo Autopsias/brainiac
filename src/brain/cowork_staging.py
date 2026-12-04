@@ -8,16 +8,16 @@ skill keeps working, nothing fails, and the closure document goes on asserting a
 property that stopped being true.
 
 This module is that owner. The scanner it decides on ---
-:func:`brain.cowork_leak_scan.recoverable_artifacts`, and the seven artefact
+:func:`brain.cowork.leak_scan.recoverable_artifacts`, and the seven artefact
 classes it proves --- lives next door; this module carries the two consumers
 built on it:
 
 * :func:`assert_workspace_carries_no_note_bodies`, the REFUSAL, called from every
   staging entry point (``tools/cowork_workspace_install.sh`` via
-  ``python3 -m brain.cowork_staging``, and :func:`brain.update_channels
+  ``python3 -m brain.cowork_staging``, and :func:`brain.update.channels
   .stage_engine_and_skills`, which ``/brainiac-update`` and provisioning reach
   directly without going through the shell script);
-* :func:`brain.doctor_mount_leak.check_cowork_mount_leak`, the RECURRING check,
+* :func:`brain.doctor.mount_leak.check_cowork_mount_leak`, the RECURRING check,
   which runs wherever ``brain doctor`` runs (``/brainiac-health`` included).
 
 **On leases.** There is no lease mechanism to be active or abandoned. s05b was
@@ -34,7 +34,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from .cowork_leak_scan import ScanBudgetExceeded, recoverable_artifacts
+from .cowork.leak_scan import ScanBudgetExceeded, recoverable_artifacts
 
 # The clock on the staging refusal's scan. Its OWN knob, not the doctor's
 # `BRAIN_MOUNT_SCAN_BUDGET` (20 s): the doctor row runs on every `maintain` and a
@@ -46,7 +46,7 @@ _SCAN_BUDGET_ENV = "BRAIN_STAGING_SCAN_BUDGET"
 _SCAN_BUDGET_DEFAULT = 120.0
 
 # NOT re-exported: `Artifact` and `recoverable_artifacts` have exactly one
-# canonical import path, `brain.cowork_leak_scan`. A re-export here would give
+# canonical import path, `brain.cowork.leak_scan`. A re-export here would give
 # them two, and a test that patches one name would leave the other live --- the
 # 2026-08-18 "monkeypatching an alias is not a guard" incident, verbatim.
 __all__ = [
@@ -75,7 +75,7 @@ def staging_root(
 
     * ``tools/cowork_workspace_install.sh`` took the VAULT as ``$1`` and
       derived the workspace as ``$VAULT/..`` (line 359);
-    * :func:`brain.update_channels.stage_engine_and_skills` named its parameter
+    * :func:`brain.update.channels.stage_engine_and_skills` named its parameter
       ``workspace_path`` and was CALLED with ``vault_path``.
 
     Both are correct only while the vault sits one level inside the workspace.
@@ -85,7 +85,7 @@ def staging_root(
     ``Path("").resolve()`` is the CURRENT DIRECTORY --- so a bare ``""`` here
     would stage the engine into ``<cwd>/vault/.brain`` and point the leak
     refusal at whatever directory the operator happened to be in.
-    :func:`brain.update_channels._restage_cowork_workspace` passes
+    :func:`brain.update.channels._restage_cowork_workspace` passes
     ``workspace_path or None`` for exactly that reason.
 
     Co-located (today, and any vault that never moves) resolves to
@@ -141,7 +141,7 @@ def assert_workspace_carries_no_note_bodies(
     """Refuse to stage into ``workspace`` while it carries a recoverable note body.
 
     This is the refusal EVERY staging entry point makes, not just the shell
-    script: ``src/brain/update_channels.py`` reaches the Python staging path
+    script: ``src/brain/update/channels.py`` reaches the Python staging path
     directly, so ``/brainiac-update`` and provisioning would walk straight past
     a guard that lived only in ``tools/cowork_workspace_install.sh``.
 
@@ -210,7 +210,7 @@ def assert_relocated_vault_leaves_no_note_bodies(
     """Refuse to stage a RELOCATED vault into a workspace that still leaks bodies.
 
     THE REFUSAL every staging entry point makes -- not just the shell script.
-    ``src/brain/update_channels.py`` reaches the Python staging path directly,
+    ``src/brain/update/channels.py`` reaches the Python staging path directly,
     so ``/brainiac-update`` and provisioning would walk straight past a guard
     that lived only in ``tools/cowork_workspace_install.sh``.
 
@@ -219,7 +219,7 @@ def assert_relocated_vault_leaves_no_note_bodies(
     inside the attached folder" is the vault ITSELF, and refusing there would
     break ``/brainiac-update`` on every vault that has not cut over yet --- a
     guard that blocks the ordinary case teaches operators to bypass it. That
-    state is not unreported: :func:`brain.doctor_mount_leak
+    state is not unreported: :func:`brain.doctor.mount_leak
     .check_cowork_mount_leak` runs unconditionally and REPORTS it today as
     ``manual-required`` --- visible in ``brain doctor``, and deliberately NOT
     gating, because every vault is in that state until it cuts over and a gate
@@ -246,7 +246,7 @@ def _main(argv: list[str] | None = None) -> int:
 
     * prints the staging root (:func:`staging_root`) on stdout, so
       ``tools/cowork_workspace_install.sh`` stops computing ``$VAULT/.brain``
-      itself and cannot drift from :func:`brain.update_channels
+      itself and cannot drift from :func:`brain.update.channels
       .stage_engine_and_skills`;
     * exits **2**, printing the artefact list to stderr, when the vault is
       relocated and the workspace still yields note bodies, or when the

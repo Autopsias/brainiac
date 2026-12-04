@@ -34,7 +34,7 @@ import secrets
 import sys
 import time
 from pathlib import Path
-from typing import Any, Generator, Iterator
+from typing import Any, Generator
 
 # The byte msvcrt locks on Windows. Must sit beyond any holder-metadata write
 # (a ~100-byte JSON object at offset 0) because that lock is mandatory, not
@@ -350,7 +350,7 @@ def advisory_file_lock(
 
 @contextlib.contextmanager
 def vault_writer_lock(vault: Any, *, verb: str,
-                      timeout: float | None = None) -> Iterator[None]:
+                      timeout: float | None = None) -> Generator[None, None, None]:
     """The single-writer lock for ``vault``, off the mount (INT-05).
 
     Every index-mutating verb goes through here, and there is exactly ONE lock:
@@ -376,7 +376,7 @@ def vault_writer_lock(vault: Any, *, verb: str,
 
 @contextlib.contextmanager
 def writer_lock(lock_path: Path, *, verb: str,
-                timeout: float | None = None) -> Iterator[None]:
+                timeout: float | None = None) -> Generator[None, None, None]:
     """Acquire the single-writer lock for ``verb``, re-entrantly.
 
     ``timeout`` bounds the wait (default ``$BRAIN_WRITER_LOCK_SECONDS`` or

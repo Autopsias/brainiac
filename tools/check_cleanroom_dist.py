@@ -40,6 +40,7 @@ FORBIDDEN_EXACT_OR_SUBSTRINGS = (
     "p2-step4-cutover-runbook.md",
     "0013-public-export-excludes-cos.md",
     "0015-cos-extraction-and-off-mount-state.md",
+    "0016-core-package-desharding.md",
     "_evidence/",
     "docs/acceptance/",
     "SPEC.md",

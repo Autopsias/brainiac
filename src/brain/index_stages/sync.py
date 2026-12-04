@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..notes import Note, scan_vault
-from ..progress import ProgressReporter
+from ..runtime.progress import ProgressReporter
 
 
 @dataclass
@@ -113,7 +113,7 @@ def _fallback_rebuild(
     if not index._schema_ready():
         _upgrade_schema_in_place(index, vault)
     if not index._schema_ready():
-        from ..index._settings import SCHEMA_VERSION  # local: import cycle
+        from .settings import SCHEMA_VERSION
 
         _announce_escalation(
             index, "no-schema",
@@ -277,7 +277,7 @@ def _bytes_are_audited(
     if signed_hashes is not None and signed_hashes.get(rel) == on_disk_sha:
         return True  # these exact bytes were signed — audited change
     if dispositions:
-        from ..audit_drift import match_disposition
+        from ..auditing.drift import match_disposition
 
         if match_disposition(
             {"path": rel, "issue": "content_drift",
@@ -375,7 +375,7 @@ def _project_concealment(
     """
     if index._concealment_sql() != index.CONCEALMENT_COL:
         return 0  # pre-column index that could not be migrated; nothing to fill
-    from ..injection_fold import retrieval_verdict
+    from ..security.injection_fold import retrieval_verdict
 
     rows = index.conn.execute(
         "SELECT rowid, path, content_hash FROM notes WHERE concealment IS NULL"

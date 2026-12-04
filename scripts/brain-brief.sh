@@ -3,7 +3,7 @@
 # routines/manifest.json THE LOCK). Runs the `brain maintain` umbrella, which is
 # sync --publish + brief PLUS the date-gated branches (Mon=health, Tue=integrity,
 # Sun=digest, 1st=graphify-documented-only) -- see src/brain/core/
-# BrainCore.maintain + src/brain/maintenance.py maintain_branches.
+# BrainCore.maintain + src/brain/maintenance/__init__.py maintain_branches.
 #
 # Invoked by macOS launchd (brain-brief-mac.plist) or Windows Task Scheduler
 # (install-brief-windows.ps1). This script is the ONE sanctioned automated
@@ -33,7 +33,7 @@
 # Threat model: see docs/operations/s09-evidence.md § Scheduled-task threat model.
 #
 # OBS-02 degradation alarm: `brain maintain` itself fires the macOS
-# notification (src/brain/maintenance.py fire_notification, invoked from
+# notification (src/brain/maintenance/__init__.py fire_notification, invoked from
 # BrainCore.maintain) for any trend regression, tripped watchdog finding, or
 # blocked>0 outcome — deduplicated per finding per day under
 # .brain/notify-sent/. Set BRAIN_NOTIFY=off in this process's environment to
@@ -75,7 +75,7 @@ fi
   # emitted NOTHING for its whole run. Three sessions read the silent,
   # CPU-burning process as a hang. Scoped to THIS command rather than set in
   # the plist: a plist-wide value is inherited by every subprocess maintain
-  # spawns, and src/brain/progress.py warns that consumers parsing a captured
+  # spawns, and src/brain/runtime/progress.py warns that consumers parsing a captured
   # stderr would then see progress lines.
   BRAIN_AUTO_UPDATE=1 BRAIN_PROGRESS=1 "$BRAIN_BIN" maintain --json
 } >> "$LOG" 2>&1

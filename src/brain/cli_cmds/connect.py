@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .. import connect as _connect
-from .. import cli as shared
+from ..setup import connect as _connect
+from . import _common as shared
 
 _emit = shared._emit
 

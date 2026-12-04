@@ -96,9 +96,9 @@ def source_path_index(source_vault: Path) -> dict[str, str]:
 
 
 def open_index(db: Path, embedder: str, backend: str):
-    from brain.embed import get_embedder
+    from brain.retrieval.embed import get_embedder
     from brain.index import BrainIndex
-    from brain.vectors import get_backend
+    from brain.retrieval.vectors import get_backend
 
     return BrainIndex(
         db_path=db,

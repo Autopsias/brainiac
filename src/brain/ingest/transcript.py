@@ -181,7 +181,7 @@ def ingest_transcript(
             "ok": False, "reason": "archive_collision",
             "detail": f"archived-original target already holds different content: {archive_path}",
         }
-    from .. import autolink
+    from ..graph import autolink
     text, autolink_added = autolink.apply_autolinks(
         text, title=path.stem, origin=origin, vault=vault,
     )

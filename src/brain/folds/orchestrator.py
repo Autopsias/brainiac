@@ -7,9 +7,10 @@ from typing import Any
 
 from .context import MaintenanceRun
 from .. import config, maintenance
+from .._support.core_protocols import CoreBound
 
 
-class MaintenanceOrchestratorMixin:
+class MaintenanceOrchestratorService(CoreBound):
     """Provide the short host-broker maintenance entry point."""
 
     def maintain(
@@ -29,12 +30,12 @@ class MaintenanceOrchestratorMixin:
         Ruling 6 keeps graphify's monthly floor; FRESH-01 may trigger it early.
         Supersession-journal recovery runs exactly once before every branch.
         """
-        self._require_host("run the maintain umbrella")
+        self._host._require_host("run the maintain umbrella")
         date = today or dt.date.today()
-        lock_path = config.maintain_lock_path(self.vault)
-        lock_info = self._acquire_maintain_lock(lock_path)
+        lock_path = config.maintain_lock_path(self._host.vault)
+        lock_info = self._host._acquire_maintain_lock(lock_path)
         if lock_info is None:
-            held = self._read_maintain_lock(lock_path)
+            held = self._host._read_maintain_lock(lock_path)
             return {
                 "ritual": "maintain",
                 "dry_run": dry_run,
@@ -47,14 +48,14 @@ class MaintenanceOrchestratorMixin:
             }
         try:
             state_defects: list[str] = []
-            state = self._load_maintain_state(state_defects)
+            state = self._host._load_maintain_state(state_defects)
             last_runs = {
                 key: (value.get("last_run") if isinstance(value, dict) else value)
                 for key, value in state.items()
                 if not str(key).startswith("_")
             }
             run = MaintenanceRun(
-                core=self,
+                core=self._host,
                 dry_run=dry_run,
                 date=date,
                 state=state,
@@ -74,18 +75,18 @@ class MaintenanceOrchestratorMixin:
                     "find who wrote it if this recurs",
                     ".brain/maintain-state.json",
                 ))
-            self.journal_preflight_fold(run)
-            writer_busy = self.daily_fold(run)
+            self._host.journal_preflight_fold(run)
+            writer_busy = self._host.daily_fold(run)
             if writer_busy is not None:
                 return writer_busy
-            drift_triggered = self.graphify_drift_fold(run)
-            self.health_fold(run)
-            self.integrity_fold(run)
-            self.graph_hygiene_fold(run)
-            self.digest_fold(run)
-            self.golden_fold(run)
-            self.graphify_fold(run, drift_triggered)
-            self.health_history_fold(run)
-            return self.finalize_maintenance_fold(run)
+            drift_triggered = self._host.graphify_drift_fold(run)
+            self._host.health_fold(run)
+            self._host.integrity_fold(run)
+            self._host.graph_hygiene_fold(run)
+            self._host.digest_fold(run)
+            self._host.golden_fold(run)
+            self._host.graphify_fold(run, drift_triggered)
+            self._host.health_history_fold(run)
+            return self._host.finalize_maintenance_fold(run)
         finally:
-            self._release_maintain_lock(lock_path)
+            self._host._release_maintain_lock(lock_path)

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from .context import MaintenanceRun
 from .. import graph as graph_mod
 from .. import maintenance
+from .._support.core_protocols import CoreBound
 
 
-class WeeklyFoldsMixin:
+class WeeklyFoldsService(CoreBound):
     """Provide health, integrity, hygiene, and digest folds."""
 
     def health_fold(self, run: MaintenanceRun) -> None:
@@ -15,8 +18,8 @@ class WeeklyFoldsMixin:
         if "health" not in run.branches:
             return
         try:
-            result = self.health()
-            framework_finding = self._framework_sync_finding()
+            result = self._host.health()
+            framework_finding = self._host._framework_sync_finding()
             if framework_finding is not None:
                 result["outcomes"]["action_required"].append(framework_finding)
             run.results["health"] = result
@@ -24,14 +27,14 @@ class WeeklyFoldsMixin:
             run.blocked += result["outcomes"]["blocked"]
             run.mark("health", True)
         except Exception as exc:
-            self._record_weekly_failure(run, "health", exc)
+            self._host._record_weekly_failure(run, "health", exc)
 
     def integrity_fold(self, run: MaintenanceRun) -> None:
         """Run the Tuesday integrity branch when due."""
         if "integrity" not in run.branches:
             return
         try:
-            result = self.integrity(min_score=run.min_score, k=run.near_dup_k)
+            result = self._host.integrity(min_score=run.min_score, k=run.near_dup_k)
             run.results["integrity"] = result
             run.blocked += result.get("blocked", [])
             for key in ("audit_issue", "anchor_issue"):
@@ -84,14 +87,14 @@ class WeeklyFoldsMixin:
                 run.action_required.append(item)
             run.mark("integrity", True)
         except Exception as exc:
-            self._record_weekly_failure(run, "integrity", exc)
+            self._host._record_weekly_failure(run, "integrity", exc)
 
     def graph_hygiene_fold(self, run: MaintenanceRun) -> None:
         """Run the Wednesday graph-hygiene branch when due."""
         if "graph_hygiene" not in run.branches:
             return
         try:
-            metrics = graph_mod.graph_hygiene_metrics(self.index.conn)
+            metrics = graph_mod.graph_hygiene_metrics(self._host.index.conn)
             previous = run.state.get("graph_hygiene")
             previous = previous if isinstance(previous, dict) else {}
             previous_metrics = previous.get("metrics")
@@ -101,27 +104,27 @@ class WeeklyFoldsMixin:
             growth = maintenance.graph_hygiene_orphan_growth(previous_metrics, metrics)
             run.results["graph_hygiene"] = metrics
             run.state["graph_hygiene"] = {**previous, "metrics": metrics}
-            self._surface_graph_hygiene_growth(run, metrics, growth)
+            self._host._surface_graph_hygiene_growth(run, metrics, growth)
             if not run.dry_run:
                 try:
-                    self.graph_report(today=run.date)
+                    self._host.graph_report(today=run.date)
                 except Exception:  # noqa: BLE001
                     pass
             run.mark("graph_hygiene", True)
         except Exception as exc:
-            self._record_weekly_failure(run, "graph_hygiene", exc)
+            self._host._record_weekly_failure(run, "graph_hygiene", exc)
 
     def _surface_graph_hygiene_growth(
         self,
         run: MaintenanceRun,
         metrics: dict[str, object],
-        growth: int | None,
+        growth: int,
     ) -> None:
         """Queue an owner finding when graph orphan growth breaches its budget."""
         if run.dry_run or not maintenance.should_alert_graph_hygiene_growth(growth):
             return
         try:
-            self._append_hot_once(
+            self._host._append_hot_once(
                 f"maintain:graph_hygiene:{run.date.isoformat()}:"
                 f"{metrics.get('orphan_count')}",
                 maintenance.render_graph_hygiene_hot_entry(metrics, growth, run.date),
@@ -142,30 +145,30 @@ class WeeklyFoldsMixin:
         if "digest" not in run.branches:
             return
         try:
-            run.results["digest"] = self.digest(days=7)
-            curate_result = self.curate(dry_run=run.dry_run, today=run.date)
-            promote_result = self.promote_scan()
+            run.results["digest"] = self._host.digest(days=7)
+            curate_result = self._host.curate(dry_run=run.dry_run, today=run.date)
+            promote_result = self._host.promote_scan()
             run.results["curate"] = curate_result
             run.results["promote_scan"] = promote_result
             if not run.dry_run:
-                self._publish_digest_artifacts(run, curate_result, promote_result)
+                self._host._publish_digest_artifacts(run, curate_result, promote_result)
             run.mark("digest", True)
         except Exception as exc:
-            self._record_weekly_failure(
+            self._host._record_weekly_failure(
                 run, "digest", exc, "digest branch (digest/curate/promote-scan) raised"
             )
 
     def _publish_digest_artifacts(
         self,
         run: MaintenanceRun,
-        curate_result: dict[str, object],
-        promote_result: dict[str, object],
+        curate_result: dict[str, Any],
+        promote_result: dict[str, Any],
     ) -> None:
         """Publish due Sunday artifacts through idempotent owner-queue keys."""
-        stale_links = curate_result.get("stale_links")
-        revisit_sample = curate_result.get("revisit_sample")
+        stale_links = curate_result.get("stale_links") or []
+        revisit_sample = curate_result.get("revisit_sample") or []
         if stale_links or revisit_sample:
-            self._append_hot_once(
+            self._host._append_hot_once(
                 "maintain:curate:" + maintenance.curation_finding_key(stale_links),
                 maintenance.render_curation_hot_entry(
                     stale_links, revisit_sample, run.date
@@ -173,13 +176,13 @@ class WeeklyFoldsMixin:
             )
         candidates = promote_result.get("candidates")
         if candidates:
-            self._append_hot_once(
+            self._host._append_hot_once(
                 "maintain:promote-scan:"
                 + maintenance.promote_scan_finding_key(candidates),
                 maintenance.render_promote_scan_hot_entry(candidates, run.date),
             )
-        run.results["digest_html"] = self.digest_html(days=7, today=run.date)
-        retro_result = self.retro(today=run.date)
+        run.results["digest_html"] = self._host.digest_html(days=7, today=run.date)
+        retro_result = self._host.retro(today=run.date)
         run.results["retro"] = retro_result
         written = retro_result["feedback_written"]
         if written:

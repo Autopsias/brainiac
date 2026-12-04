@@ -95,7 +95,7 @@ def _metadata_allows_collapse(meta: list[dict[str, Any]], min_body: int) -> bool
 def _body_identity_groups(
     index: Any, members: list[int]
 ) -> tuple[dict[str, list[int]], dict[str, int]]:
-    from ..maintenance import _floor_bytes, body_sha256
+    from .._support.family_floor import _floor_bytes, body_sha256
 
     same: dict[str, list[int]] = {}
     normalized_sizes: dict[str, int] = {}

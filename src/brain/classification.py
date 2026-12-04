@@ -4,7 +4,7 @@ This is the *egress-decision mechanism*, NOT containment. It only decides what
 the cooperative `brain` CLI is willing to print to stdout. Any file-capable
 harness can read the Markdown directly and bypass it entirely — that is why real
 containment of sensitive tiers is **workspace projection** (see
-``brain.projection``) plus the host/VM trust split, not this filter. The
+``brain.runtime.projection``) plus the host/VM trust split, not this filter. The
 consensus-hardening tests (tests/test_direct_file_read.py) prove this distinction.
 
 Tiers, low -> high sensitivity:
@@ -106,7 +106,7 @@ def is_default_denied(value: object) -> bool:
 
 
 # Lowercased tier -> canonical, for detecting casing mistakes (F-04).
-_CANON_BY_LOWER = {t.lower(): t for t in TIERS}
+_CANON_BY_LOWER: dict[str, str] = {t.lower(): t for t in TIERS}
 
 
 def casing_mismatch(value: object) -> str | None:

@@ -7,8 +7,8 @@ import contextvars
 import sys
 from typing import Any, cast
 
-from .. import rerank as rerank_mod
-from .. import search_deadline
+from ..retrieval import rerank as rerank_mod
+from ..retrieval import search_deadline
 
 
 def _requested_window(rerank_top: int) -> int:

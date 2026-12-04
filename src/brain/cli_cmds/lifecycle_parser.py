@@ -106,7 +106,7 @@ def _add_alerts(sub) -> None:
 
 
 def _add_check_egress(sub) -> None:
-    from ..egress_terms import add_check_egress_arguments
+    from .._egress.terms import add_check_egress_arguments
 
     sp = sub.add_parser(
         "check-egress",

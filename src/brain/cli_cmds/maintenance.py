@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import maintenance as maint
-from .. import cli as shared
+from . import _common as shared
 
 _emit = shared._emit
 _filter_dicts = shared._filter_dicts
@@ -230,7 +230,7 @@ def _coverage_lines(coverage: dict | None) -> str:
     vault is the listing, and a count with no way to reach the notes is what
     the review actually complained about.
     """
-    from .. import injection_scan as _isc
+    from ..security import injection_scan as _isc
 
     if not coverage:
         return ""
@@ -444,7 +444,7 @@ def _run_shelf(args, ctx) -> int:
     capped `bases-query` surface truncates at k=50 and cannot filter on the
     `deliverable` key, so an acceptance check built on it would falsely pass.
     """
-    from .. import deliverables_sync
+    from ..deliverables import sync as deliverables_sync
 
     result = deliverables_sync.census(ctx.core.vault)
     surfaced, report = _filter_dicts(result["entries"], args.max_tier, key="tier")

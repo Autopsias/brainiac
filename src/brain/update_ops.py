@@ -6,10 +6,11 @@ import os
 from pathlib import Path
 from typing import Any
 
-from . import attestation
+from .security import attestation
 from . import config
 from . import update as brain_update
 from .lock import WriterLockBusy, vault_writer_lock, writer_lock
+from ._support.core_protocols import CoreBound
 
 #: The host-global update lock (FIX-04, HARDENED:adv-2026-08-20). Update is
 #: ONE engine install shared by every vault on this host, so two vaults'
@@ -193,7 +194,7 @@ def _hold_unattested(
 ATTESTATION_HELD_KEY = "update:attestation-held"
 
 
-class UpdateOpsMixin:
+class UpdateOpsService(CoreBound):
     """Provide BrainCore's scheduled auto-update operation."""
 
     def _maybe_auto_update(self, today: Any) -> dict[str, Any]:
@@ -260,7 +261,7 @@ class UpdateOpsMixin:
         if held is not None:
             return held
         deferred = _defer_for_writer(
-            self,
+            self._host,
             brainiac_home=brainiac_home,
             installed=installed,
             latest=latest,

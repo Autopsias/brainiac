@@ -1,10 +1,12 @@
 """Index duplicate-family collapse."""
 from __future__ import annotations
 
-from ._shared import *  # noqa: F401,F403
+from ._settings import _family_collapse_enabled, _family_min_body
+from ._shared import _ExactLeg, _FamilyCollapse
+from .protocols import HostBound
 
 
-class _FamilyMixin:
+class FamilyService(HostBound):
     """Index duplicate-family collapse."""
 
     def _collapse_duplicate_families(
@@ -14,7 +16,7 @@ class _FamilyMixin:
         from ..index_stages.duplicate_families import collapse_duplicate_families
 
         return collapse_duplicate_families(
-            self,
+            self._host,
             lex,
             dense,
             exact,

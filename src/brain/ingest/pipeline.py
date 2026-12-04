@@ -1,46 +1,36 @@
 """Expose the stable ingest orchestration surface."""
 from __future__ import annotations
 
-import datetime as _dt
-import errno
-import os
-import re
 from pathlib import Path
 from typing import Any
 
 from . import handlers as H
 from . import pipeline_files as files
 from . import tierguard as TG
-from ..audit import AuditError
-
-INBOX_DIRNAME = "inbox"
-PROCESSING_DIRNAME = "_processing"
-QUARANTINE_DIRNAME = "_quarantine"
-DUPLICATE_DIRNAME = "_duplicate"
-OPERATIONAL_DIRNAME = "_operational"
-MANIFEST_RELPATH = ("ingest-manifest.json",)
-FAILURES_RELPATH = ("ingest-failures.json",)
-
-MAX_INGEST_FAILURES = 3
-STALE_PROCESSING_SECONDS = 15 * 60
-MAX_INGEST_BYTES = 200 * 1024 * 1024
-MAX_NESTED_DEPTH = 3
-MAX_TOTAL_NESTED_BYTES = 500 * 1024 * 1024
-MAX_TOTAL_NESTED_ITEMS = 1000
-
-_SYSTEMIC_OSERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EROFS})
-
-
-def _is_systemic_error(exc: BaseException) -> bool:
-    """Return whether an exception represents a batch-wide host outage."""
-    if isinstance(exc, AuditError):
-        return True
-    return isinstance(exc, OSError) and exc.errno in _SYSTEMIC_OSERRNOS
-
-
-def inbox_dir(vault: Path) -> Path:
-    return vault / INBOX_DIRNAME
-
+from .pipeline_common import (
+    INBOX_DIRNAME as INBOX_DIRNAME,
+    PROCESSING_DIRNAME as PROCESSING_DIRNAME,
+    QUARANTINE_DIRNAME as QUARANTINE_DIRNAME,
+    DUPLICATE_DIRNAME as DUPLICATE_DIRNAME,
+    OPERATIONAL_DIRNAME as OPERATIONAL_DIRNAME,
+    MANIFEST_RELPATH as MANIFEST_RELPATH,
+    FAILURES_RELPATH as FAILURES_RELPATH,
+    MAX_INGEST_FAILURES as MAX_INGEST_FAILURES,
+    STALE_PROCESSING_SECONDS as STALE_PROCESSING_SECONDS,
+    MAX_INGEST_BYTES as MAX_INGEST_BYTES,
+    MAX_NESTED_DEPTH as MAX_NESTED_DEPTH,
+    MAX_TOTAL_NESTED_BYTES as MAX_TOTAL_NESTED_BYTES,
+    MAX_TOTAL_NESTED_ITEMS as MAX_TOTAL_NESTED_ITEMS,
+    _SYSTEMIC_OSERRNOS as _SYSTEMIC_OSERRNOS,
+    _is_systemic_error as _is_systemic_error,
+    inbox_dir as inbox_dir,
+    _yaml_dq_escape as _yaml_dq_escape,
+    _build_frontmatter as _build_frontmatter,
+    _DOC_DATE_RES as _DOC_DATE_RES,
+    _derive_document_date as _derive_document_date,
+    _meta as _meta,
+    _operational_type as _operational_type,
+)
 
 # Compatibility aliases: callers and tests import these hardened helpers from
 # ``brain.ingest.pipeline``. Their implementations live with the filesystem
@@ -67,43 +57,18 @@ _set_aside_operational = files.set_aside_operational
 _quarantine = files.quarantine_claim
 
 
-def _yaml_dq_escape(value: str) -> str:
-    """Escape a value for a YAML double-quoted scalar."""
-    return value.replace("\\", "\\\\").replace('"', '\\"')
-
-
-def _build_frontmatter(meta: dict[str, Any], body: str) -> str:
-    """Serialize ingest frontmatter with the established hardened escaping."""
-    from .. import frontmatter as fm
-
-    lines = ["---"]
-    for key, raw_value in meta.items():
-        value = raw_value
-        if isinstance(value, bool):
-            lines.append(f"{key}: {'true' if value else 'false'}")
-        elif isinstance(value, str):
-            value = H.strip_control_chars(value)
-            if key.startswith(("provenance.", "injection_assessment.")):
-                lines.append(f"{key}: {fm.yaml_scalar(value)}")
-            elif any(char in value for char in ':#"\\'):
-                lines.append(f'{key}: "{_yaml_dq_escape(value)}"')
-            else:
-                lines.append(f"{key}: {value}")
-        else:
-            lines.append(f"{key}: {value}")
-    lines.append("---")
-    return "\n".join(lines) + "\n\n" + body.rstrip() + "\n"
-
-
 def capability_report() -> dict[str, dict]:
     return H.capability_report()
 
 
-def run_ingest(core: Any, *, dry_run: bool = False) -> dict[str, Any]:
-    """Drain the inbox through the ordered host-side admission stages."""
+def run_ingest(core: Any, *, dry_run: bool = False, lane: Any) -> dict[str, Any]:
+    """Drain the inbox through the ordered host-side admission stages.
+
+    ``lane``: the deliverables drop lane module, passed from above
+    (see ``pipeline_run.run_ingest``)."""
     from .pipeline_run import run_ingest as run
 
-    return run(core, dry_run=dry_run)
+    return run(core, dry_run=dry_run, lane=lane)
 
 
 def _process_claimed(
@@ -176,7 +141,7 @@ def _process_nested(
 ) -> None:
     """Preserve the historical nested-member admission entry point."""
     from .pipeline_nested import process_nested
-    from .pipeline_stages import DrainRecord
+    from .pipeline_stages import DrainRecord, process_verified_claim
 
     drain = DrainRecord(
         core=core,
@@ -198,86 +163,5 @@ def _process_nested(
         budget=budget,
         drain=drain,
         provenance=prov,
+        admit=process_verified_claim,
     )
-
-
-_DOC_DATE_RES = (
-    re.compile(r"^(\d{4})[-_. ](\d{1,2})[-_. ](\d{1,2})(?!\d)"),
-    re.compile(r"^(\d{4})(\d{2})(\d{2})(?!\d)"),
-    re.compile(r"^(\d{2})(\d{2})(\d{2})(?!\d)"),
-    re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)"),
-    re.compile(r"(?<!\d)(\d{4})(\d{2})(\d{2})(?=\.[A-Za-z0-9]+$|$)"),
-)
-
-
-def _derive_document_date(name: str, today: str) -> str | None:
-    """Derive a conservative document date from the original filename."""
-    for expression in _DOC_DATE_RES:
-        match = expression.search(name)
-        if not match:
-            continue
-        year, month, day = (int(group) for group in match.groups())
-        if year < 100:
-            year += 2000
-        try:
-            derived = _dt.date(year, month, day)
-        except ValueError:
-            continue
-        if year >= 1990 and derived <= _dt.date.fromisoformat(today):
-            return derived.isoformat()
-    return None
-
-
-def _meta(
-    slug: str,
-    today: str,
-    archive_path: Path,
-    vault: Path,
-    body_sha: str,
-    prov: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Build source frontmatter before the ENF-04 tier verdict."""
-    from .. import provenance as provenance
-
-    meta: dict[str, Any] = {
-        "id": slug,
-        "type": "source",
-        "classification": "Internal",
-        "captured": today,
-        "origin": str(archive_path.relative_to(vault)),
-        "sha256": body_sha,
-        "immutable": True,
-    }
-    document_date = _derive_document_date(archive_path.name, today)
-    if document_date and document_date != today:
-        meta["document_date"] = document_date
-    fields = provenance.claim_from(prov)
-    if fields or str((prov or {}).get("lane") or "") == "attachment":
-        host_verified = bool((prov or {}).get("verified"))
-        # No `verified_texts`: an .eml's subject/sender/attachment name are
-        # composed by its SENDER (host-PARSED is not host-TRUSTED; no SPF/DKIM
-        # is checked), so a mapped keyword in them must never lower the MNPI
-        # default.
-        tier, _reason = provenance.email_classification(
-            vault,
-            proposed=(prov or {}).get("classification"),
-            category=(prov or {}).get("category"),
-        )
-        meta["classification"] = tier
-        meta.update(provenance.frontmatter_keys(fields, verified=host_verified))
-    return meta
-
-
-def _operational_type(markdown: str) -> str:
-    """Return the operational source type declared in leading frontmatter."""
-    if os.environ.get("BRAIN_INGEST_ALLOW_OPERATIONAL", "").strip() not in (
-        "",
-        "0",
-        "false",
-        "False",
-    ):
-        return ""
-    from ..invariants import OPERATIONAL_SOURCE_TYPES, embedded_source_type
-
-    declared = embedded_source_type(markdown)
-    return declared if declared in OPERATIONAL_SOURCE_TYPES else ""

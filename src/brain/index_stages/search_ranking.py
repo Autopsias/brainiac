@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass, replace
 from typing import Any
 
-from ..index._retirement import RETIRED_PREDICATE
+from .retirement import RETIRED_PREDICATE
 
 
 @dataclass
@@ -133,7 +133,7 @@ def generate_candidates(
             dense, best_text, best_rowid, best_score
         )
     if trace is not None:
-        from ..index import _family_collapse_enabled
+        from .settings import _family_collapse_enabled
 
         trace.family_collapse = {
             "enabled": _family_collapse_enabled(),
@@ -284,7 +284,7 @@ def _apply_recency_prior(
     valid_date: dict[int, str],
     trace: Any | None,
 ) -> None:
-    from ..index import _TEMPORAL_INTENT_RE, _env_float, _recency_factor
+    from .settings import _TEMPORAL_INTENT_RE, _env_float, _recency_factor
 
     temporal = bool(_TEMPORAL_INTENT_RE.search(query))
     weight = _env_float("BRAIN_RECENCY_WEIGHT", 0.5 if temporal else 0.25)

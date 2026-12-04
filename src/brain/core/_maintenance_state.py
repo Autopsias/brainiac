@@ -7,9 +7,10 @@ from ._shared import (
     WriterLockBusy,
     config,
 )
+from .._support.core_protocols import CoreBound
 
 
-class _MaintenanceStateMixin:
+class MaintenanceStateService(CoreBound):
     """Maintenance state methods for BrainCore."""
 
     def _acquire_maintain_lock(
@@ -28,8 +29,8 @@ class _MaintenanceStateMixin:
         reporting a regression that was already repaired. Liveness is checked
         only for a lock written by THIS host — the file sits on the Cowork
         mount, and a pid number means nothing across machines — and only ever
-        SHORTENS the wait: a reused pid looks alive, so it falls back to the
-        timer rather than breaking a lock someone may still hold."""
+        shortens the wait for a dead pid. A pid that is alive on this host keeps
+        the lock past ``stale_after_seconds``, for at most 24 hours."""
         import json as _json
         import os as _os
         import socket as _socket
@@ -45,13 +46,21 @@ class _MaintenanceStateMixin:
             return info
         except FileExistsError:
             pass
-        existing = self._read_maintain_lock(lock_path)
+        existing = self._host._read_maintain_lock(lock_path)
         started = existing.get("started")
         expired = (isinstance(started, (int, float))
                    and (_time.time() - started) > stale_after_seconds)
-        if expired or self._maintain_lock_holder_is_dead(existing):
+        dead = self._host._maintain_lock_holder_is_dead(existing)
+        # A live run keeps its lock past the timer: on 2026-12-01 a second run
+        # started beside a slow first one. A day caps a reused or hung pid.
+        pid = existing.get("pid")
+        if (expired and not dead and isinstance(pid, int) and pid > 0
+                and existing.get("host") == info["host"]
+                and info["started"] - started <= 24 * 3600):
+            expired = False
+        if expired or dead:
             lock_path.unlink(missing_ok=True)
-            return self._acquire_maintain_lock(lock_path, stale_after_seconds=stale_after_seconds)
+            return self._host._acquire_maintain_lock(lock_path, stale_after_seconds=stale_after_seconds)
         return None
 
     @staticmethod
@@ -101,7 +110,7 @@ class _MaintenanceStateMixin:
         - NEVER touch ``last_run`` / ``last_successful_index_run`` -- those
           mean work completed, and are what liveness detection keys on.
         """
-        prev = state.get(branch) if isinstance(state.get(branch), dict) else {}
+        prev = _v if isinstance(_v := state.get(branch), dict) else {}
         entry = dict(prev)
         entry["last_attempt"] = d.isoformat()
         entry["status"] = "skipped-writer-busy"
@@ -117,16 +126,16 @@ class _MaintenanceStateMixin:
         """The HOST-PRIVATE copy (F104): the mount file is VM-writable, so it
         is a display projection and is never what the engine decides from.
         Malformed fields are dropped; ``defects`` collects a line for each."""
-        from .. import maintain_state_store as _store
+        from ..maintenance import state_store as _store
 
-        return _store.load(self.vault, defects)
+        return _store.load(self._host.vault, defects)
     def _save_maintain_state(self, state: dict[str, Any]) -> None:
         """Atomic write (tmp + replace) so a crash mid-write never corrupts
         the file the session-start hook and ``brain status`` both read. Writes
         the host-private authoritative copy, then the mount projection."""
-        from .. import maintain_state_store as _store
+        from ..maintenance import state_store as _store
 
-        _store.save(self.vault, state)
+        _store.save(self._host.vault, state)
     def _note_graphify_build_outcome(
         self, *, status: str, attempted_at: str, detail: str = "",
     ) -> None:
@@ -141,8 +150,8 @@ class _MaintenanceStateMixin:
         `maintain`'s own monthly-floor streak logic. Never raises — this is
         observability, not a load-bearing write."""
         try:
-            state = self._load_maintain_state()
-            prev = state.get("graphify") if isinstance(state.get("graphify"), dict) else {}
+            state = self._host._load_maintain_state()
+            prev = _v if isinstance(_v := state.get("graphify"), dict) else {}
             entry = dict(prev)
             entry["last_build_attempt"] = attempted_at
             entry["last_build_status"] = status
@@ -151,7 +160,7 @@ class _MaintenanceStateMixin:
             else:
                 entry.pop("last_build_detail", None)
             state["graphify"] = entry
-            self._save_maintain_state(state)
+            self._host._save_maintain_state(state)
         except Exception:  # noqa: BLE001 — observability only, never blocking
             pass
     def _maintain_heartbeat_summary(self, today: Any = None) -> dict[str, Any]:
@@ -161,7 +170,7 @@ class _MaintenanceStateMixin:
         session-start hook already reads (one file, two consumers)."""
         import datetime as _dt
 
-        state = self._load_maintain_state()
+        state = self._host._load_maintain_state()
         if not state:
             return {"status": "no-record", "note": "no maintain-state.json yet — brain maintain has not run"}
         today = today or _dt.date.today()
@@ -196,11 +205,11 @@ class _MaintenanceStateMixin:
             "repeated_failure_branches": repeated_failures, "branches": branches,
         }
     def _hot_md_path(self) -> Path:
-        return config.memory_dir(self.vault) / "hot.md"
+        return config.memory_dir(self._host.vault) / "hot.md"
     def append_hot_entry(self: Any, dedup_key: str, entry_md: str) -> bool:
         """Public alias for :meth:`_append_hot_once` (ADR-0015 §1.3, host-only)."""
-        self._require_host("append a hot.md entry")
-        return self._append_hot_once(dedup_key, entry_md)
+        self._host._require_host("append a hot.md entry")
+        return self._host._append_hot_once(dedup_key, entry_md)
 
     def _append_hot_once(self, key: str, entry_md: str) -> bool:
         """Append ``entry_md`` to ``hot.md`` guarded by an idempotency-key
@@ -215,9 +224,9 @@ class _MaintenanceStateMixin:
         ``archive/hot-*.md`` segments, so an entry rotated out by
         ``_rotate_hot_md`` is never re-appended under the same key."""
         import os as _os
-        path = self._hot_md_path()
+        path = self._host._hot_md_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        for root in {str(self.vault), str(Path(self.vault).resolve())}:
+        for root in {str(self._host.vault), str(Path(self._host.vault).resolve())}:
             entry_md = entry_md.replace(root.rstrip(_os.sep) + _os.sep, "")
         # Paths OUTSIDE the vault (a plan worktree, a log) still leak the host
         # home (retro signature ``absolute-paths``, run263 in the field): ~/.
@@ -247,7 +256,7 @@ class _MaintenanceStateMixin:
         Pure judgment lives in ``maintenance.rotate_hot_md``; this method is
         the file I/O. Returns True when a rotation happened."""
         from .. import maintenance as maint
-        path = self._hot_md_path()
+        path = self._host._hot_md_path()
         if not path.exists():
             return False
         kept, rotated = maint.rotate_hot_md(
@@ -262,25 +271,25 @@ class _MaintenanceStateMixin:
         path.write_text(kept, encoding="utf-8")
         return True
     def _inbox_path(self) -> Path:
-        return config.memory_dir(self.vault) / "inbox.jsonl"
+        return config.memory_dir(self._host.vault) / "inbox.jsonl"
     def read_inbox(self: Any) -> list[dict[str, Any]]:
         """Read parsed entries from the host owner-inbox JSONL (ADR-0015 §1.3, host-only)."""
-        self._require_host("read the owner inbox")
-        return self._read_inbox()
+        self._host._require_host("read the owner inbox")
+        return self._host._read_inbox()
 
     def write_inbox(self: Any, entries: list[dict[str, Any]]) -> None:
         """Write entries to the host owner-inbox JSONL (ADR-0015 §1.3, host-only)."""
-        self._require_host("write the owner inbox")
-        self._write_inbox(entries)
+        self._host._require_host("write the owner inbox")
+        self._host._write_inbox(entries)
 
     def _read_inbox(self) -> list[dict[str, Any]]:
         from .. import inbox as ibx
-        p = self._inbox_path()
+        p = self._host._inbox_path()
         return ibx.parse_inbox(p.read_text(encoding="utf-8")) if p.exists() else []
 
     def _write_inbox(self, entries: list[dict[str, Any]]) -> None:
         from .. import inbox as ibx
-        p = self._inbox_path()
+        p = self._host._inbox_path()
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(ibx.render_inbox(entries), encoding="utf-8")
     def enqueue_question(self, question: dict[str, Any], *,
@@ -291,12 +300,12 @@ class _MaintenanceStateMixin:
         ``/brain-inbox`` answers. Returns True if newly appended."""
         from .. import inbox as ibx
         import datetime as _dt
-        self._require_host("enqueue an owner question")
+        self._host._require_host("enqueue an owner question")
         d = today or _dt.date.today()
         entries, appended = ibx.enqueue(
-            self._read_inbox(), question, created=d.isoformat(), source=source)
+            self._host._read_inbox(), question, created=d.isoformat(), source=source)
         if appended:
-            self._write_inbox(entries)
+            self._host._write_inbox(entries)
         return appended
     def answer_question(self, key: str, answer: str, *, today: Any = None,
                         answered_at: str | None = None) -> bool:
@@ -311,18 +320,18 @@ class _MaintenanceStateMixin:
         answered". Best-effort here, fail-closed there: an unwritable ledger
         must not lose the owner's answer from the queue they are looking at."""
         from .. import inbox as ibx
-        from .. import remediation_state as _remstate
+        from ..remediation import state as _remstate
         import datetime as _dt
-        self._require_host("answer an owner question")
+        self._host._require_host("answer an owner question")
         d = today or _dt.date.today()
         entries, matched = ibx.record_answer(
-            self._read_inbox(), key, answer, answered=d.isoformat(),
+            self._host._read_inbox(), key, answer, answered=d.isoformat(),
             answered_at=answered_at)
         if matched:
-            self._write_inbox(entries)
+            self._host._write_inbox(entries)
             answered_row = next(
                 (e for e in entries if e.get("key") == key), {"key": key})
-            _remstate.record_owner_answer(self.vault, {
+            _remstate.record_owner_answer(self._host.vault, {
                 "key": key, "answer": answer, "answered": d.isoformat(),
                 "answered_at": answered_row.get("answered_at"),
                 "question": answered_row.get("question", ""),
@@ -332,10 +341,10 @@ class _MaintenanceStateMixin:
     def open_questions(self) -> list[dict[str, Any]]:
         """The open owner-decision queue (host-only read)."""
         from .. import inbox as ibx
-        self._require_host("read the owner question queue")
-        return ibx.open_questions(self._read_inbox())
+        self._host._require_host("read the owner question queue")
+        return ibx.open_questions(self._host._read_inbox())
     def _engine_feedback_dir(self) -> Path:
-        return config.brain_runtime_dir(self.vault) / "engine-feedback"
+        return config.brain_runtime_dir(self._host.vault) / "engine-feedback"
     def retro(self, *, today: Any = None) -> dict[str, Any]:
         """Retro fold: scan this vault's own maintenance output for engine
         FAILURE SIGNATURES (future dates, absolute-path leakage, duplicate
@@ -343,19 +352,19 @@ class _MaintenanceStateMixin:
         engine-repo prompt into ``.brain/engine-feedback/`` for each. Host-only,
         idempotent (one file per signature per day). Returns the signature ->
         evidence map plus the feedback files written."""
-        from .. import retro as rmod
+        from ..runtime import retro as rmod
         import datetime as _dt
         import re
-        self._require_host("run the retro fold")
+        self._host._require_host("run the retro fold")
         d = today or _dt.date.today()
 
-        hot_path = self._hot_md_path()
+        hot_path = self._host._hot_md_path()
         hot_text = hot_path.read_text(encoding="utf-8") if hot_path.exists() else ""
         hot_bytes = hot_path.stat().st_size if hot_path.exists() else 0
-        findings = rmod.scan(hot_text, config.brief_dir(self.vault), d, hot_md_bytes=hot_bytes)
+        findings = rmod.scan(hot_text, config.brief_dir(self._host.vault), d, hot_md_bytes=hot_bytes)
 
         written: list[str] = []
-        fb_dir = self._engine_feedback_dir()
+        fb_dir = self._host._engine_feedback_dir()
         # De-dup on the EVIDENCE FINGERPRINT across both the open queue and
         # resolved/ — not on the dated filename. hot.md is append-only, so the
         # entries proving a signature never disappear; keying the file on the
@@ -385,5 +394,5 @@ class _MaintenanceStateMixin:
 
         No ``src/`` code calls this: the SessionStart hooks and ``brain alerts``
         count ``engine-feedback/*.md`` with their own glob."""
-        fb_dir = self._engine_feedback_dir()
+        fb_dir = self._host._engine_feedback_dir()
         return sorted(f.name for f in fb_dir.glob("*.md")) if fb_dir.is_dir() else []

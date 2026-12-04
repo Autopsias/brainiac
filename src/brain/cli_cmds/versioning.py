@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-from .. import cli as shared
+from . import _common as shared
 
 _emit = shared._emit
 

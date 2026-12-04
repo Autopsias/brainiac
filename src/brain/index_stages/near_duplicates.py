@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from ..chunk import Chunk
-from ..vectors import cosine
+from ..retrieval.chunk import Chunk
+from ..retrieval.vectors import cosine
 
 
 def _representative_rows(index: Any) -> list[tuple[Any, ...]]:
@@ -110,7 +110,7 @@ def near_duplicates(
         min_score=min_score,
         neighbours=neighbours,
     )
-    output = []
+    output: list[dict[str, Any]] = []
     for (first_id, second_id), score in pairs.items():
         first = index._note_row(index._rowid_of(first_id))
         second = index._note_row(index._rowid_of(second_id))

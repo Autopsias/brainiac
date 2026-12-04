@@ -10,7 +10,7 @@ own, ever.
 
 **Body is unchanged from the CLI's, not reimplemented.** The tool is a thin
 call into ``mcp_adapter.dispatch``, which routes to ``dispatch_capture`` in
-:mod:`brain.mcp_capture_verbs` — a call into ``core.capture()``, the SAME
+:mod:`brain.mcp_tools._capture_verbs` — a call into ``core.capture()``, the SAME
 unified verb ``brain capture`` runs. On the host it stages the draft and
 drains it in the same call (validate, sanitise, sign, index — an existing id
 is refused, never overwritten); on the VM leg it stages an unsigned,
@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..mcp_adapter import dispatch
+from ._dispatch import dispatch
 
 
 def register(server: Any, *, core: Any) -> None:

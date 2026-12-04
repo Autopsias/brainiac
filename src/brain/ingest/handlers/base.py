@@ -15,7 +15,7 @@ import struct
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 # Below this many non-whitespace characters, a "successfully extracted"
 # document is treated as empty/near-empty content — the OHRBench finding that
@@ -122,7 +122,7 @@ def _declared_member_count(path, limit: int | None = None) -> int | None:
 
     try:
         with open(path, "rb") as fh:
-            endrec = zipfile._EndRecData(fh)
+            endrec = cast(Any, zipfile)._EndRecData(fh)  # private stdlib reader, no stub
             if not endrec:
                 return None
             declared, size_cd, location = endrec[4], endrec[5], endrec[9]

@@ -24,7 +24,7 @@ import stat
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from . import config
+from ._support import mount_rules, vault_paths
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +119,7 @@ def allowlist_path() -> Path:
     override = os.environ.get(ALLOWLIST_ENV, "").strip()
     if override:
         return Path(override).expanduser()
-    return config.app_data_base() / ALLOWLIST_FILENAME
+    return vault_paths.app_data_base() / ALLOWLIST_FILENAME
 
 
 def last_hook_refusals() -> tuple[dict[str, str], ...]:
@@ -196,12 +196,10 @@ def _read_allowlist_bytes(path: Path) -> bytes | None:
 
 def _load_allowlist(vault: Path | None = None) -> set[tuple[str, str, str]]:
     """Return approved ``(name, normalized_dist, value)`` triples, or empty set."""
-    from . import config_hostpaths
-
     raw_path = allowlist_path()
     # Always prove the resolved allowlist path sits outside EVERY VM-visible
     # mount registered on this host (not only the currently selected vault).
-    path = config_hostpaths.proven_off_all_mounts(
+    path = mount_rules.proven_off_all_mounts(
         raw_path, vault, what="host hooks allowlist"
     )
     raw = _read_allowlist_bytes(path)
@@ -342,7 +340,7 @@ def load_host_hooks(
     global _LAST_REFUSALS
     _LAST_REFUSALS = []
 
-    if config.role(role) != config.ROLE_HOST:
+    if vault_paths.role(role) != vault_paths.ROLE_HOST:
         return ()
     if os.environ.get(DISABLE_HOOKS_ENV, "").strip() == "1":
         return ()

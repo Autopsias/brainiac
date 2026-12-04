@@ -1,28 +1,35 @@
 """Index authority-weight methods."""
 from __future__ import annotations
 
-from ._shared import *  # noqa: F401,F403
+import datetime as _dt
+import math
+import os
+import sys
+import time
+
+from .. import frontmatter
+from ._settings import _today
+from .protocols import HostBound
 
 
-class _ZoneMixin:
+class ZoneService(HostBound):
     """Index authority-weight methods."""
 
     def _zone_config_warning(self, var: str, problems: list[str]) -> None:
         """Say so, once per process, on stderr — the same shape the reranker
         fallback uses. A misconfigured opt-in that behaves exactly like an
         unset one is the failure mode this exists to prevent."""
-        seen = getattr(self, "_zone_config_warned", None)
+        seen = getattr(self._host, "_zone_config_warned", None)
         if seen is None:
             seen = set()
-            self._zone_config_warned = seen
+            self._host._zone_config_warned = seen
         if var in seen:
             return
         seen.add(var)
         print(f"brain: WARNING — {var} is misconfigured and was not fully "
               f"applied: {'; '.join(problems)}.", file=sys.stderr)
 
-    @classmethod
-    def _zone_factor(cls, key: object, value: object,
+    def _zone_factor(self, key: object, value: object,
                      problems: list[str]) -> float | None:
         """One BRAIN_ZONE_WEIGHTS entry as a float, or None (with a problem noted)."""
         if isinstance(value, bool) or not isinstance(value, (int, float, str)):
@@ -34,10 +41,10 @@ class _ZoneMixin:
             problems.append(f"{key!r}: {value!r} is not a number")
             return None
         if not math.isfinite(factor) or not (
-                cls._ZONE_WEIGHT_MIN <= factor <= cls._ZONE_WEIGHT_MAX):
+                self._host._ZONE_WEIGHT_MIN <= factor <= self._host._ZONE_WEIGHT_MAX):
             problems.append(
                 f"{key!r}: {value!r} is outside the supported range "
-                f"[{cls._ZONE_WEIGHT_MIN}, {cls._ZONE_WEIGHT_MAX}]")
+                f"[{self._host._ZONE_WEIGHT_MIN}, {self._host._ZONE_WEIGHT_MAX}]")
             return None
         return factor
 
@@ -52,11 +59,11 @@ class _ZoneMixin:
         warning naming what was wrong. Confirm what actually applied per hit
         with ``search --explain --json`` (``zone.applied`` / ``zone.factor``).
         """
-        weights = getattr(self, "_zone_weights", None)
+        weights = getattr(self._host, "_zone_weights", None)
         if weights is None:
             import json as _json
             import os as _os
-            weights = dict(self._DEFAULT_ZONE_WEIGHTS)
+            weights = dict(self._host._DEFAULT_ZONE_WEIGHTS)
             raw = (_os.environ.get("BRAIN_ZONE_WEIGHTS") or "").strip()
             if raw:
                 problems: list[str] = []
@@ -69,12 +76,12 @@ class _ZoneMixin:
                     problems.append('must be a JSON object like {"brain": 2.5, "raw": 1.0}')
                     configured = None
                 for key, value in (configured or {}).items():
-                    factor = self._zone_factor(key, value, problems)
+                    factor = self._host._zone_factor(key, value, problems)
                     if factor is not None:
                         weights[str(key)] = factor
                 if problems:
-                    self._zone_config_warning("BRAIN_ZONE_WEIGHTS", problems)
-            self._zone_weights = weights
+                    self._host._zone_config_warning("BRAIN_ZONE_WEIGHTS", problems)
+            self._host._zone_weights = weights
         try:
             factor = float(weights.get(zone, 1.0))
         except (TypeError, ValueError):
@@ -84,7 +91,7 @@ class _ZoneMixin:
     def _zone_prior_active(self) -> bool:
         """True when any zone weight is configured (shipped default is none).
         Unset means every factor is 1.0, so the per-note zone lookup is skipped."""
-        if self._DEFAULT_ZONE_WEIGHTS or getattr(self, "_zone_weights", None):
+        if self._host._DEFAULT_ZONE_WEIGHTS or getattr(self._host, "_zone_weights", None):
             return True
         return bool((os.environ.get("BRAIN_ZONE_WEIGHTS") or "").strip())
 
@@ -97,10 +104,10 @@ class _ZoneMixin:
         raw = (os.environ.get("BRAIN_ZONE_SCOPE") or "").strip().lower()
         if not raw:
             return "semantic_only"
-        if raw not in self._ZONE_SCOPES:
-            self._zone_config_warning(
+        if raw not in self._host._ZONE_SCOPES:
+            self._host._zone_config_warning(
                 "BRAIN_ZONE_SCOPE",
-                [f"{raw!r} is not one of {' | '.join(self._ZONE_SCOPES)}; "
+                [f"{raw!r} is not one of {' | '.join(self._host._ZONE_SCOPES)}; "
                  "falling back to semantic_only"])
             return "semantic_only"
         return raw
@@ -156,10 +163,10 @@ class _ZoneMixin:
         """
         if os.environ.get("BRAIN_ZONE_SOURCE_MODE", "auto").strip().lower() == "column":
             return zone_col
-        cache = getattr(self, "_source_zone_cache", None)
+        cache = getattr(self._host, "_source_zone_cache", None)
         if cache is None:
             cache = {}
-            self._source_zone_cache = cache
+            self._host._source_zone_cache = cache
         try:
             mtime_ns = os.stat(path).st_mtime_ns
         except OSError:
@@ -195,9 +202,9 @@ class _ZoneMixin:
         if os.environ.get("BRAIN_NOW", "").strip():
             return _today()
         monotonic_now = time.monotonic()
-        cached = self._search_today_cache
+        cached = self._host._search_today_cache
         if cached is None or monotonic_now - cached[0] >= 60.0:
             cached = (monotonic_now, _dt.date.today())
-            self._search_today_cache = cached
+            self._host._search_today_cache = cached
         return cached[1]
 

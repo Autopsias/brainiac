@@ -43,6 +43,8 @@ NO_CORPUS = "no_corpus"
 #: index connection", an exception) return before it, so matching on it can
 #: never silence a genuine guard failure.
 _NO_CORPUS_ERROR = "index holds no comparable notes"
+#: The leg a top-tier overlay keyword raises on — see `CrossTierGuard._keyword_verdict`.
+KEYWORD_LEG = "overlay_keyword"
 GUARD_STATUSES = (CLEAR, RAISED, SUBFLOOR, UNAVAILABLE, NO_CORPUS)
 
 

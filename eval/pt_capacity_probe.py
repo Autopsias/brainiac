@@ -63,7 +63,7 @@ def _note_bodies(vault: Path) -> dict[str, str]:
 
 
 def dense_probe(vault: Path, prefer: str, questions: list[tuple[str, str, str]]) -> dict:
-    from brain.embed import get_embedder
+    from brain.retrieval.embed import get_embedder
 
     emb = get_embedder(prefer)
     bodies = _note_bodies(vault)
@@ -92,9 +92,9 @@ def dense_probe(vault: Path, prefer: str, questions: list[tuple[str, str, str]])
 def hybrid_probe(vault: Path, index_dir: Path, prefer: str, questions: list[tuple[str, str, str]]) -> dict:
     os.environ["BRAIN_INDEX_DIR"] = str(index_dir)
     from brain import config
-    from brain.embed import get_embedder
+    from brain.retrieval.embed import get_embedder
     from brain.index import BrainIndex
-    from brain.vectors import get_backend
+    from brain.retrieval.vectors import get_backend
 
     index_dir.mkdir(parents=True, exist_ok=True)
     db = config.index_path(str(vault))

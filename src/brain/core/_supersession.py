@@ -9,9 +9,10 @@ from ._shared import (
     sha256_text,
     vault_writer_lock,
 )
+from .._support.core_protocols import CoreBound
 
 
-class _SupersessionTransactionMixin:
+class SupersessionTransactionService(CoreBound):
     """Supersession transactions for BrainCore."""
 
     def supersede(self, old_id: str, new_id: str, *, reason: str = "",
@@ -92,9 +93,9 @@ class _SupersessionTransactionMixin:
         ``new_is_latest_version``, ``new_previous_version``. A mismatch raises
         :class:`SupersedePreconditionFailed` and nothing is written.
         """
-        self._require_host("supersede notes (writes both sides of a version chain)")
-        with vault_writer_lock(self.vault, verb="supersede"):
-            return self._supersede_locked(old_id, new_id, reason=reason,
+        self._host._require_host("supersede notes (writes both sides of a version chain)")
+        with vault_writer_lock(self._host.vault, verb="supersede"):
+            return self._host._supersede_locked(old_id, new_id, reason=reason,
                                           expect=expect, reindex=reindex)
     def _require_caller_held_lock(self, verb: str) -> None:
         """``reindex=False`` is safe only inside a lock the CALLER already
@@ -113,7 +114,7 @@ class _SupersessionTransactionMixin:
         from .. import config
         from ..lock import _DEPTH
 
-        if _DEPTH.get(str(config.writer_lock_path(self.vault)), 0) <= 1:
+        if _DEPTH.get(str(config.writer_lock_path(self._host.vault)), 0) <= 1:
             raise ValueError(
                 f"{verb}(reindex=False) requires the CALLER to hold the vault "
                 "writer lock across its whole loop and to reconcile the index "
@@ -157,13 +158,13 @@ class _SupersessionTransactionMixin:
                           expect: dict[str, Any] | None = None,
                           reindex: bool = True) -> dict[str, Any]:
         if not reindex:
-            self._require_caller_held_lock("supersede")
-        self._recover_pending_supersede()
+            self._host._require_caller_held_lock("supersede")
+        self._host._recover_pending_supersede()
 
         if old_id == new_id:
             raise ValueError("supersede: a note may not supersede itself")
-        old_row = self.index.get(old_id)
-        new_row = self.index.get(new_id)
+        old_row = self._host.index.get(old_id)
+        new_row = self._host.index.get(new_id)
         if not old_row:
             raise ValueError(f"supersede: old note not found: {old_id}")
         if not new_row:
@@ -178,7 +179,7 @@ class _SupersessionTransactionMixin:
         # Caller preconditions FIRST: a drifted pair gets the precise "this
         # changed under you" error rather than a generic invariant failure.
         if expect:
-            self._check_supersede_expect(
+            self._host._check_supersede_expect(
                 expect, old_id=old_id, new_id=new_id, old_before=old_before,
                 new_before=new_before, old_meta=old_meta, new_meta=new_meta)
 
@@ -190,7 +191,7 @@ class _SupersessionTransactionMixin:
                 and str(old_meta.get("is_latest_version", "")).strip().lower() == "false"):
             # The journal clears BEFORE the sync below, so a crash between them
             # leaves both notes written and the index stale: sync here too.
-            sync_res = self.sync(drain=False) if reindex else None
+            sync_res = self._host.sync(drain=False) if reindex else None
             return {
                 "old_id": old_id, "new_id": new_id,
                 "old_write": None, "new_write": None, "already_done": True,
@@ -216,10 +217,10 @@ class _SupersessionTransactionMixin:
         import datetime as _dt
 
         today = _dt.date.today().isoformat()
-        old_rel = old_path.relative_to(self.vault).as_posix()
-        new_rel = new_path.relative_to(self.vault).as_posix()
+        old_rel = old_path.relative_to(self._host.vault).as_posix()
+        new_rel = new_path.relative_to(self._host.vault).as_posix()
 
-        self._write_supersede_journal({
+        self._host._write_supersede_journal({
             "op": "supersede", "old_id": old_id, "new_id": new_id,
             "old_rel": old_rel, "new_rel": new_rel,
             "old_before": old_before, "new_before": new_before,
@@ -232,22 +233,22 @@ class _SupersessionTransactionMixin:
             "previous_version": old_id, "is_latest_version": True,
         })
 
-        old_write = self.write_note(
+        old_write = self._host.write_note(
             old_rel, old_after,
             reason=reason or f"supersede: {old_id} -> {new_id} (retiring {old_id})",
         )
-        new_write = self.write_note(
+        new_write = self._host.write_note(
             new_rel, new_after,
             reason=reason or f"supersede: {old_id} -> {new_id} (new head {new_id})",
         )
-        self._clear_supersede_journal()
+        self._host._clear_supersede_journal()
 
         # reindex=False skips the per-pair full-vault scan for a bulk caller
         # that holds this lock across its whole loop and syncs once at the end.
         # `reindexed` is None in that mode, never zeros: a caller must be able
         # to tell "synced, nothing changed" from "not synced at all". Contract
         # and the caller's obligations: the `reindex` paragraph in supersede().
-        sync_res = self.sync(drain=False) if reindex else None
+        sync_res = self._host.sync(drain=False) if reindex else None
         return {
             "old_id": old_id, "new_id": new_id,
             "old_write": old_write, "new_write": new_write,
@@ -298,21 +299,21 @@ class _SupersessionTransactionMixin:
         and the ``reindexed: None`` return that the ``reindex`` paragraph in
         ``supersede`` states. Read it there; do not use this flag without it.
         """
-        self._require_host("unsupersede notes (writes both sides of a version chain)")
-        with vault_writer_lock(self.vault, verb="unsupersede"):
-            return self._unsupersede_locked(old_id, new_id, reason=reason,
+        self._host._require_host("unsupersede notes (writes both sides of a version chain)")
+        with vault_writer_lock(self._host.vault, verb="unsupersede"):
+            return self._host._unsupersede_locked(old_id, new_id, reason=reason,
                                             reindex=reindex)
     def _unsupersede_locked(self, old_id: str, new_id: str, *,
                             reason: str = "",
                             reindex: bool = True) -> dict[str, Any]:
         if not reindex:
-            self._require_caller_held_lock("unsupersede")
-        self._recover_pending_supersede()
+            self._host._require_caller_held_lock("unsupersede")
+        self._host._recover_pending_supersede()
 
         if old_id == new_id:
             raise ValueError("unsupersede: a note may not supersede itself")
-        old_row = self.index.get(old_id)
-        new_row = self.index.get(new_id)
+        old_row = self._host.index.get(old_id)
+        new_row = self._host.index.get(new_id)
         if not old_row:
             raise ValueError(f"unsupersede: old note not found: {old_id}")
         if not new_row:
@@ -348,32 +349,32 @@ class _SupersessionTransactionMixin:
                           if _link(new_meta.get(k)) == old_id)
         reciprocal = bool(back_keys)
 
-        old_rel = old_path.relative_to(self.vault).as_posix()
-        new_rel = new_path.relative_to(self.vault).as_posix()
+        old_rel = old_path.relative_to(self._host.vault).as_posix()
+        new_rel = new_path.relative_to(self._host.vault).as_posix()
 
-        self._write_supersede_journal({
+        self._host._write_supersede_journal({
             "op": "unsupersede", "old_id": old_id, "new_id": new_id,
             "old_rel": old_rel, "new_rel": new_rel,
             "old_before": old_before, "new_before": new_before,
         })
 
-        old_after = frontmatter.drop_keys(old_before, self.SUPERSESSION_KEYS_OLD)
+        old_after = frontmatter.drop_keys(old_before, self._host.SUPERSESSION_KEYS_OLD)
 
         why = reason or f"unsupersede: broke the {old_id} -> {new_id} link"
-        old_write = self.write_note(old_rel, old_after, reason=f"{why} (restoring {old_id})")
+        old_write = self._host.write_note(old_rel, old_after, reason=f"{why} (restoring {old_id})")
         new_write = None
         if reciprocal:
-            new_write = self.write_note(
+            new_write = self._host.write_note(
                 new_rel, frontmatter.drop_keys(new_before, back_keys),
                 reason=f"{why} (clearing {new_id})")
-        self._clear_supersede_journal()
+        self._host._clear_supersede_journal()
 
         # reindex=False skips the per-pair full-vault scan for a bulk caller
         # that holds this lock across its whole loop and syncs once at the end.
         # `reindexed` is None in that mode, never zeros: a caller must be able
         # to tell "synced, nothing changed" from "not synced at all". Contract
         # and the caller's obligations: the `reindex` paragraph in supersede().
-        sync_res = self.sync(drain=False) if reindex else None
+        sync_res = self._host.sync(drain=False) if reindex else None
         kept = next((str(new_meta.get(k)) for k in ("previous_version", "replaces")
                      if not reciprocal and new_meta.get(k)), None)
         return {

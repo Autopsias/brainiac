@@ -431,7 +431,7 @@ PY
   # raises action_required when the last successful synthesis is > 8 days old
   # — nobody should have to read synthesis logs to learn the task died.
   # OBS-04: the same entry is extended with {tokens, duration_s, est_cost_usd}
-  # so src/brain/maintenance.py's collect_health_metrics can lift the latest
+  # so src/brain/maintenance/__init__.py's collect_health_metrics can lift the latest
   # metered cost into health-history.jsonl. Honors $BRAIN_SYNTHESIS_STATE (the
   # SAME override the Python readers consult — finding [3]: the writer used to
   # hardcode $HOME, so a set env silently split writer and reader and the

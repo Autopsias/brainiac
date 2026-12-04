@@ -1,13 +1,13 @@
 """FIX-01/FIX-02 — the remediation umbrella fold.
 
-The two repair BRANCHES live in :mod:`brain.remediation_folds`; this is the
+The two repair BRANCHES live in :mod:`brain.remediation.folds`; this is the
 umbrella that rides the existing hourly daily flow, inside the maintain lock
 the orchestrator already holds. It is one fold, not two date-gated branches,
 because ``maintenance_escalation``'s scheduler understands only
 ``daily``/``graphify``/weekday names and cannot express hourly at all — the
 adversarial-review scheduler ruling. Cadence, liveness, convergence, the
 shadow countdown and the per-finding coverage binding therefore live in the
-HOST-PRIVATE state :mod:`brain.remediation_state` owns.
+HOST-PRIVATE state :mod:`brain.remediation.state` owns.
 
 Nothing here is throttled by the registry cadence. ``BRANCH_CADENCE_DAYS`` is
 what LIVENESS is judged against — ``last_run`` older than two cadences is an
@@ -35,10 +35,12 @@ from .remediation_bookkeeping import (
     record_shadow,
     render_hot_entry,
 )
-from .. import maintenance, remediation as remediation, remediation_folds as rf
-from .. import remediation_branches as rb
-from .. import remediation_state as rs
+from .. import maintenance, remediation as remediation
+from ..remediation import folds as rf
+from ..remediation import branches as rb
+from ..remediation import state as rs
 from ..lock import WriterLockBusy, vault_writer_lock
+from .._support.core_protocols import CoreBound
 
 #: The mount-visible projection key. ``_``-prefixed so no consumer that walks
 #: ``maintain-state.json`` for branch rows can mint a phantom branch from it —
@@ -75,7 +77,7 @@ _ALL_BRANCH_NAMES: tuple[str, ...] = tuple(
     name for name, _key, _planner in _BRANCHES) + (rf.EXTRACT_RETRY,)
 
 
-class RemediationFoldsMixin:
+class RemediationFoldsService(CoreBound):
     """Provide the REG-04 automatic-repair umbrella."""
 
     def remediation_fold(self, run: MaintenanceRun) -> None:
@@ -104,13 +106,13 @@ class RemediationFoldsMixin:
         own host-private state, and no target signature is published — a fold
         that could not run suppresses nothing."""
         if rf.disabled():
-            self._remediation_disabled(run)
+            self._host._remediation_disabled(run)
             return
         try:
-            with vault_writer_lock(self.vault, verb="remediation"):
-                self._remediation_locked(run)
+            with vault_writer_lock(self._host.vault, verb="remediation"):
+                self._host._remediation_locked(run)
         except WriterLockBusy as exc:
-            self._remediation_writer_busy(run, exc)
+            self._host._remediation_writer_busy(run, exc)
 
     def _remediation_disabled(self, run: MaintenanceRun) -> None:
         """Switched OFF must QUIET the lane, not hand the owner a dead alarm.
@@ -134,7 +136,7 @@ class RemediationFoldsMixin:
                                       "disabled": True}
         if run.dry_run:
             return
-        state = rs.read_state(Path(self.vault))
+        state = rs.read_state(Path(self._host.vault))
         branches = dict(state.get("branches") or {})
         changed = False
         for name in list(branches):
@@ -148,7 +150,7 @@ class RemediationFoldsMixin:
             branches[name] = row
             changed = True
         if changed:
-            rs.write_state(Path(self.vault), {"branches": branches})
+            rs.write_state(Path(self._host.vault), {"branches": branches})
         run.state[STATE_KEY] = {"status": "disabled",
                                 "disabled_since": run.date.isoformat(),
                                 "branches": _projection(branches, "disabled")}
@@ -179,7 +181,7 @@ class RemediationFoldsMixin:
             "status": "skipped-writer-busy", "held_by": holder}
         if run.dry_run:
             return
-        state = rs.read_state(Path(self.vault))
+        state = rs.read_state(Path(self._host.vault))
         branches = dict(state.get("branches") or {})
         for name in _ALL_BRANCH_NAMES:
             row = dict(branches.get(name) or {})
@@ -187,14 +189,14 @@ class RemediationFoldsMixin:
             row["consecutive_skips"] = int(row.get("consecutive_skips", 0) or 0) + 1
             row.setdefault("writer_busy_since", iso)
             branches[name] = row
-        rs.write_state(Path(self.vault), {"branches": branches})
+        rs.write_state(Path(self._host.vault), {"branches": branches})
         run.state[STATE_KEY] = {
             "last_attempt": iso, "status": "skipped-writer-busy",
             "branches": _projection(branches, "skipped-writer-busy")}
 
     def _remediation_locked(self, run: MaintenanceRun) -> None:
         try:
-            state = rs.read_state(Path(self.vault))
+            state = rs.read_state(Path(self._host.vault))
         except Exception as exc:  # noqa: BLE001 — an unreadable store is loud, not fatal
             run.blocked.append(maintenance.blocked_item(
                 f"remediation state unreadable: {exc}", "host-private store",
@@ -211,7 +213,7 @@ class RemediationFoldsMixin:
         for name, key, planner in _BRANCHES:
             entry = branches.get(name)
             row = dict(entry) if isinstance(entry, dict) else {}
-            outcome, found = self._run_remediation_branch(run, name, key, planner, row)
+            outcome, found = self._host._run_remediation_branch(run, name, key, planner, row)
             exceptions[rf.TAMPER_KEY].extend(found)
             if outcome.redirected:
                 exceptions[rf.REDIRECT_KEY].append(outcome.redirected)
@@ -224,7 +226,7 @@ class RemediationFoldsMixin:
             # the producer half, so a rehearsal's claim never even travels.
             if outcome.enumerated and outcome.repairing:
                 results["target_signatures"][key] = rf.signature(outcome.targets)
-        self._run_extract_retry(run, branches, results, exceptions)
+        self._host._run_extract_retry(run, branches, results, exceptions)
         # Without its own signature a key's owner question is a bare
         # constant: one answer enters the ledger forever and every later
         # occurrence is skipped as decided, with no banner fallback. The
@@ -233,10 +235,10 @@ class RemediationFoldsMixin:
             results["target_signatures"][exception_key] = rf.signature(targets)
         run.results["remediation"] = results
         if not run.dry_run:
-            rs.write_state(Path(self.vault), {"branches": branches})
+            rs.write_state(Path(self._host.vault), {"branches": branches})
             run.state[STATE_KEY] = {"last_run": run.date.isoformat(),
                                     "branches": results["branches"]}
-            self._report_remediation(run, results, exceptions[rf.TAMPER_KEY])
+            self._host._report_remediation(run, results, exceptions[rf.TAMPER_KEY])
 
     def _run_remediation_branch(
         self, run: MaintenanceRun, name: str, key: str,
@@ -244,7 +246,7 @@ class RemediationFoldsMixin:
     ) -> tuple[rf.BranchOutcome, list[str]]:
         """One branch: plan, decide shadow vs live, apply, then book-keep."""
         try:
-            outcome, intents, tamper = planner(self, rf.batch_cap())
+            outcome, intents, tamper = planner(self._host, rf.batch_cap())
         except Exception as exc:  # noqa: BLE001 — one broken branch is not a broken run
             outcome = rf.BranchOutcome(name, key, available=False,
                                        error=f"{type(exc).__name__}: {exc}")
@@ -258,7 +260,7 @@ class RemediationFoldsMixin:
             outcome.mode = "shadow"
             record_shadow(row, intents, run.date)
         elif not run.dry_run:
-            apply_intents(self, outcome, intents)
+            apply_intents(self._host, outcome, intents)
         else:
             outcome.mode = "dry-run"
         if outcome.redirected:
@@ -293,7 +295,7 @@ class RemediationFoldsMixin:
         row = dict(entry) if isinstance(entry, dict) else {}
         try:
             outcome, intents = rb.plan_extract_retry(
-                self, rf.batch_cap(), row, run.date)
+                self._host, rf.batch_cap(), row, run.date)
         except Exception as exc:  # noqa: BLE001 — one broken branch is not a broken run
             outcome = rf.BranchOutcome(rf.EXTRACT_RETRY, rf.KEY_SUBFLOOR,
                                        available=False,
@@ -309,7 +311,7 @@ class RemediationFoldsMixin:
         if run.dry_run:
             outcome.mode = "dry-run"
         else:
-            apply_extract_retry_intents(self, outcome, intents, row, run.date)
+            apply_extract_retry_intents(self._host, outcome, intents, row, run.date)
             record_extract_retry_run(row, outcome, run.date)
         branches[rf.EXTRACT_RETRY] = row
         results["branches"][rf.EXTRACT_RETRY] = outcome.report()
@@ -324,7 +326,7 @@ class RemediationFoldsMixin:
             merged = list(dict.fromkeys(exceptions.get(key, []) + targets))
             exceptions[key] = merged
         if not run.dry_run and outcome.exhausted:
-            self._report_extract_exhaustions(run, outcome.exhausted)
+            self._host._report_extract_exhaustions(run, outcome.exhausted)
 
     def _report_extract_exhaustions(
         self, run: MaintenanceRun, exhausted: dict[str, list[str]],
@@ -333,7 +335,7 @@ class RemediationFoldsMixin:
         remedy text back to the owner (s01-review finding: retrying an
         encrypted PDF forever must not banner the whole branch — it must name
         the file and say what to do about IT)."""
-        from .. import maintenance_retention as _mr
+        from ..maintenance import retention as _mr
 
         for key, targets in exhausted.items():
             if not targets:
@@ -362,7 +364,7 @@ class RemediationFoldsMixin:
                     "owner decision for these specific files — the branch keeps "
                     "working on everything else",
                     remedy,
-                    str(Path(self.vault) / "inbox" / "_quarantine")),
+                    str(Path(self._host.vault) / "inbox" / "_quarantine")),
                 "notify_key": key,
             })
 
@@ -372,7 +374,7 @@ class RemediationFoldsMixin:
         """One hot.md block per run, and the TAMPER exception as a finding."""
         reports = list(results["branches"].values())
         if any(r["intents"] or r["healed"] for r in reports):
-            self._append_hot_once(
+            self._host._append_hot_once(
                 f"maintain:remediation-run:{run.date.isoformat()}",
                 render_hot_entry(reports, run.date))
         if tamper:

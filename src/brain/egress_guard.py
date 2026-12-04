@@ -31,7 +31,7 @@ import sys
 import time
 from typing import Any
 
-from ._egress_guard_paths import (
+from ._egress.paths import (
     check_control_files,
     extract_path_candidates,
     is_abs_path,
@@ -43,7 +43,7 @@ from ._egress_guard_paths import (
     resolve_vaults_for_many,
     update_session_union,
 )
-from ._egress_guard_shell import analyze_shell
+from ._egress.shell import analyze_shell
 
 #: Record-only inbound tools: tracked for cross-vault provenance, never refused.
 RECORD_ONLY_TOOLS = frozenset({"Read", "Grep", "Glob"})

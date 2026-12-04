@@ -24,7 +24,7 @@ resolved from the OS secret store (macOS Keychain / Windows Credential
 Manager / `$BRAIN_AUDIT_KEY_PEM` / `$BRAIN_AUDIT_KEY_CMD`), fail-closed with
 **no file fallback**. `brain verify-audit` verifies the chain **under the key
 currently resolvable** — reading `src/brain/audit.py` and
-`src/brain/anchor.py`, there is no cross-signing or old→new key-boundary
+`src/brain/security/anchor.py`, there is no cross-signing or old→new key-boundary
 verification implemented. Do not assume `verify-audit` can validate a chain
 signed by more than one key.
 
@@ -35,7 +35,7 @@ Given that constraint, the supported rotation procedure is:
    reason noting "key rotation"), then run `brain verify-audit` to confirm
    the old chain is internally consistent end to end.
 2. **Anchor the old chain's head off-host**, if you use `brain anchor`
-   (`src/brain/anchor.py`), so the pre-rotation head is independently
+   (`src/brain/security/anchor.py`), so the pre-rotation head is independently
    attested before the key changes.
 3. **Retain the old chain read-only.** Move or archive the old chain log
    (do not delete it) — it remains the audit trail for everything signed

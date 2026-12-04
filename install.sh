@@ -276,7 +276,7 @@ fi
 if [ "$DEV_MODE" = "1" ]; then
   # First index build against the checkout's own sample vault — CS-01:
   # lexical-only, no network. BRAIN_EMBEDDER=hash forces the offline
-  # deterministic embedder (explicit, no warning — see src/brain/embed.py)
+  # deterministic embedder (explicit, no warning — see src/brain/retrieval/embed.py)
   # so grep/bases-query/FTS work immediately. `brain search`'s dense leg
   # self-detects this placeholder (BrainIndex.model_matches) and degrades to
   # FTS-only with a notice until a real rebuild applies the real model.

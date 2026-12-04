@@ -1,24 +1,27 @@
 """Index graph retrieval methods."""
 from __future__ import annotations
 
-from ._shared import *  # noqa: F401,F403
-from ..rerank import RERANK_TOP_DEFAULT
+from typing import Any, cast
+
+from ..retrieval.rerank import RERANK_TOP_DEFAULT
+from ._shared import Hit, stored_verdict
+from .protocols import HostBound
 
 
-class _GraphMixin:
+class GraphService(HostBound):
     """Index graph retrieval methods."""
 
     def _link_graph_cached(self) -> Any:
         from ..graph import build_graph
-        if self._link_graph is None:
-            self._link_graph = build_graph(self.conn)
-        return self._link_graph
+        if self._host._link_graph is None:
+            self._host._link_graph = build_graph(self._host.conn)
+        return self._host._link_graph
 
     def _entity_lexicon_cached(self) -> Any:
-        from ..multihop import EntityLexicon
-        if self._entity_lex is None:
-            self._entity_lex = EntityLexicon.build(self.conn)
-        return self._entity_lex
+        from ..retrieval.multihop import EntityLexicon
+        if self._host._entity_lex is None:
+            self._host._entity_lex = EntityLexicon.build(self._host.conn)
+        return self._host._entity_lex
 
     def hybrid_search_graph(
         self,
@@ -45,29 +48,29 @@ class _GraphMixin:
 
         DISCOVERY-ONLY (RET-03): the graph only nominates candidate note ids that
         flat retrieval could reach; it never fabricates a note and never
-        overrides an authoritative flat hit. See ``brain.multihop``."""
-        from ..multihop import graph_augmented_ranking
+        overrides an authoritative flat hit. See ``brain.retrieval.multihop``."""
+        from ..retrieval.multihop import graph_augmented_ranking
 
-        lexicon = self._entity_lexicon_cached()
+        lexicon = self._host._entity_lexicon_cached()
         mentions = lexicon.mentions(query)
-        from ..multihop import is_multihop_shaped
+        from ..retrieval.multihop import is_multihop_shaped
 
         if not is_multihop_shaped(mentions):
             # PASSTHROUGH — byte-identical to flat. The graph is never built.
-            hits = self.hybrid_search(
+            hits = self._host.hybrid_search(
                 query, k=k, rerank=rerank, rerank_top=rerank_top, rrf_k=rrf_k
             )
             return (hits, {"fired": False, "entities": [m.surface for m in mentions]}) \
                 if return_trace else hits
 
         # Multi-hop path: wider flat pool so tail relevant notes exist to promote.
-        pool = self.hybrid_search(
+        pool = self._host.hybrid_search(
             query, k=max(k, flat_pool), rerank=rerank, rerank_top=rerank_top,
             rrf_k=rrf_k,
         )
         pool_by_id = {h.id: h for h in pool}
         flat_ids = [h.id for h in pool]
-        graph = self._link_graph_cached()
+        graph = self._host._link_graph_cached()
         fired, ranked_ids, trace = graph_augmented_ranking(
             query, flat_ids, lexicon, graph,
             depth=depth, graph_weight=graph_weight, rrf_k=rrf_k,
@@ -88,7 +91,7 @@ class _GraphMixin:
         for i, nid in enumerate(top):
             h = pool_by_id.get(nid)
             if h is None:
-                h = self._graph_hit(nid)
+                h = self._host._graph_hit(nid)
                 if h is None:
                     continue
             out.append(replace(h, score=float(n - i)))
@@ -98,15 +101,15 @@ class _GraphMixin:
         """Build a Hit for a graph-ONLY candidate (flat never retrieved it).
         Tagged source="graph" for discovery provenance; the score is re-stamped
         by the caller to encode fused rank."""
-        row = self._note_row(self._rowid_of(note_id))
+        row = self._host._note_row(self._host._rowid_of(note_id))
         if not row:
             return None
         return Hit(
             id=row["id"], title=row["title"],
             classification=row["classification"], zone=row["zone"],
-            path=row["path"], vault_path=self._vault_path(row["path"]),
+            path=row["path"], vault_path=self._host._vault_path(row["path"]),
             score=0.0, source="graph",
-            snippet=self._snippet(row["body"]),
+            snippet=self._host._snippet(row["body"]),
             is_latest_version=row.get("is_latest_version", ""),
             type=row.get("type", ""),
             concealment=stored_verdict(row.get("concealment")),
@@ -117,13 +120,15 @@ class _GraphMixin:
         self, query: str, hits: list[Hit], reranker: Any | None, rerank_top: int
     ) -> list[Hit]:
         """Compatibility wrapper for the normal, trace-free rerank path."""
-        return self._rerank_impl(query, hits, reranker, rerank_top, collect_scores=False)
+        # _rerank_impl returns a bare list exactly when collect_scores is False.
+        return cast("list[Hit]", self._host._rerank_impl(
+            query, hits, reranker, rerank_top, collect_scores=False))
 
     def _apply_rerank_with_scores(
         self, query: str, hits: list[Hit], reranker: Any | None, rerank_top: int
     ) -> tuple[list[Hit], dict[str, tuple[float, int]], bool]:
-        result = self._rerank_impl(query, hits, reranker, rerank_top, collect_scores=True)
-        reordered, scores, applied = result
+        result = self._host._rerank_impl(query, hits, reranker, rerank_top, collect_scores=True)
+        reordered, scores, applied = cast("tuple[list[Hit], dict[str, tuple[float, int]], bool]", result)
         return reordered, scores or {}, applied
 
     def _rerank_impl(
@@ -134,7 +139,7 @@ class _GraphMixin:
         from ..index_stages.reranking import rerank_hits
 
         return rerank_hits(
-            self,
+            self._host,
             query,
             hits,
             reranker,
@@ -143,6 +148,6 @@ class _GraphMixin:
         )
 
     def _rowid_of(self, note_id: str) -> int:
-        r = self.conn.execute("SELECT rowid FROM notes WHERE id=?", (note_id,)).fetchone()
+        r = self._host.conn.execute("SELECT rowid FROM notes WHERE id=?", (note_id,)).fetchone()
         return int(r[0]) if r else -1
 

@@ -172,7 +172,7 @@ def _preflight_reranker(args):
     """Fail loud when reranking is requested but no real reranker is available."""
     if not args.rerank:
         return None
-    from brain.rerank import NoopReranker, get_reranker
+    from brain.retrieval.rerank import NoopReranker, get_reranker
     reranker = get_reranker("auto")
     if isinstance(reranker, NoopReranker):
         print(
@@ -199,7 +199,7 @@ def _preflight_backend(ap: argparse.ArgumentParser, args) -> None:
     if args.derived_index_only:
         if args.index_db and not Path(args.index_db).is_file():
             ap.error(f"--index-db does not exist: {args.index_db}")
-        modules = ("brain.config", "brain.embed", "brain.index", "brain.vectors")
+        modules = ("brain.config", "brain.retrieval.embed", "brain.index", "brain.retrieval.vectors")
     else:
         modules = ("brain.core",)
     for name in modules:
@@ -231,9 +231,9 @@ def _open_search(args, vault_root: str):
     """The search callable and the index_state block describing what produced it."""
     if args.derived_index_only:
         from brain import config
-        from brain.embed import get_embedder
+        from brain.retrieval.embed import get_embedder
         from brain.index import BrainIndex
-        from brain.vectors import get_backend
+        from brain.retrieval.vectors import get_backend
         db_path = (Path(args.index_db).resolve()
                    if args.index_db else config.index_path(vault_root))
         index = BrainIndex(

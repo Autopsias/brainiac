@@ -8,7 +8,7 @@ reconstructed with headers is emitted as a fenced block flagged
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Sequence
 
 
 def _cell(v: object) -> str:
@@ -36,7 +36,7 @@ def _admit_row(cells: list[str], admit: Any, *, piped: bool) -> None:
             admit("chrome", "|")
 
 
-def rows_to_markdown(rows: list[list[object]], *, label: str = "table",
+def rows_to_markdown(rows: Sequence[Sequence[object]], *, label: str = "table",
                      admit: Any = None) -> str:
     """Render ``rows`` (first row = header) as a Markdown table, or a fenced
     ``table-unparsed`` block if headers can't be trusted (empty header row,

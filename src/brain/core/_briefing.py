@@ -12,9 +12,10 @@ from ._shared import (
     source_repo_root,
     vault_writer_lock,
 )
+from .._support.core_protocols import CoreBound
 
 
-class _CoreBriefingMixin:
+class CoreBriefingService(CoreBound):
     """Briefing render methods for BrainCore."""
 
     def capture(
@@ -59,15 +60,15 @@ class _CoreBriefingMixin:
 
         enforced = cap_mod.enforce(content, override=override or None)
 
-        if self.role == config.ROLE_HOST:
+        if self._host.role == config.ROLE_HOST:
             meta, _body = frontmatter.parse_text(enforced)
             nid = safe_slug(meta.get("id", "capture"))  # same C-1/C-2 trust boundary
             ntype = str(meta.get("type", "note"))
-            staged = self.draft_capture(enforced, ident=nid, is_source=(ntype == "source"))
+            staged = self._host.draft_capture(enforced, ident=nid, is_source=(ntype == "source"))
             draft = Path(staged["draft"])
-            with vault_writer_lock(self.vault, verb="capture"):
-                drain_res = self.drain_drafts()
-            sync_res = self.sync(drain=False)  # drained above; just reconcile
+            with vault_writer_lock(self._host.vault, verb="capture"):
+                drain_res = self._host.drain_drafts()
+            sync_res = self._host.sync(drain=False)  # drained above; just reconcile
             sync_out = {
                 "added": sync_res.get("added", 0),
                 "updated": sync_res.get("updated", 0),
@@ -92,14 +93,14 @@ class _CoreBriefingMixin:
             rel = f"raw/{nid}.md" if ntype == "source" else f"brain/resources/{nid}.md"
             return {
                 "id": nid,
-                "path": str(self.vault / rel),
+                "path": str(self._host.vault / rel),
                 "signed": True,
                 "indexed": True,
                 "role": "host",
                 "sync": sync_out,
             }
         else:
-            res = self.draft_capture(enforced, ident=None, is_source=False)
+            res = self._host.draft_capture(enforced, ident=None, is_source=False)
             return {
                 "id": res["id"],
                 "draft": res["draft"],
@@ -126,50 +127,50 @@ class _CoreBriefingMixin:
         chokepoint as every other read verb (H-1) — a summary surface must not
         leak titles/paths/classification of withheld-tier notes.
         """
-        from .. import brief as brief_mod
+        from ..reports import brief as brief_mod
         from .. import egress
         from ..snapshot import snapshot_status
 
-        pending_before = self._count_pending_drafts()
+        pending_before = self._host._count_pending_drafts()
         drain_res: dict[str, Any] = {"promoted": 0, "skipped": 0}
 
-        if self.role == config.ROLE_HOST and drain:
+        if self._host.role == config.ROLE_HOST and drain:
             try:
-                drain_res = self.drain_drafts()
+                drain_res = self._host.drain_drafts()
             except Exception as exc:
                 drain_res = {"promoted": 0, "skipped": 0, "error": str(exc)}
 
         try:
-            stats = self.index.stats()
+            stats = self._host.index.stats()
         except Exception as exc:
             logging.getLogger(__name__).warning("brief: index.stats() failed; reporting zero counts: %s", exc)
             stats = {"notes": 0, "chunks": 0}
 
         try:
-            recent = self.recent(limit=max_recent)
+            recent = self._host.recent(limit=max_recent)
         except Exception as exc:
             logging.getLogger(__name__).warning("brief: recent() failed; reporting no recent notes: %s", exc)
             recent = []
 
         surfaced, egress_report = egress.apply_gate(recent, max_tier=max_tier)
 
-        snap = snapshot_status(config.snapshot_dir(self.vault))
+        snap = snapshot_status(config.snapshot_dir(self._host.vault))
         age_hours: float | None = None
         if snap.get("snapshot") == "present" and snap.get("age_seconds") is not None:
             age_hours = snap["age_seconds"] / 3600
 
         cos_liveness: dict[str, Any] | None = None
-        if self.role == config.ROLE_HOST:
+        if self._host.role == config.ROLE_HOST:
             try:
                 from .. import host_hooks as _host_hooks
 
                 hooks = _host_hooks.providers_with(
-                    _host_hooks.load_core_hooks(self), "brief_hook_liveness",
+                    _host_hooks.load_core_hooks(self._host), "brief_hook_liveness",
                 )
                 if hooks:
                     for provider in hooks:
                         cand = _host_hooks.call_hook_method(
-                            provider, "brief_hook_liveness", self, default=None,
+                            provider, "brief_hook_liveness", self._host, default=None,
                         )
                         if cand is not None:
                             cos_liveness = cand
@@ -184,7 +185,7 @@ class _CoreBriefingMixin:
             drain_result=drain_res,
             snapshot_age_hours=age_hours,
             max_recent=max_recent,
-            maintain_state=self._load_maintain_state(),
+            maintain_state=self._host._load_maintain_state(),
             cos_liveness=cos_liveness,
         )
         result["egress"] = egress_report
@@ -200,17 +201,17 @@ class _CoreBriefingMixin:
         The recent-notes list is gated through egress.apply_gate before it is
         built into the digest (H-1) — same chokepoint as every other read verb.
         """
-        from .. import brief as brief_mod
+        from ..reports import brief as brief_mod
         from .. import egress
 
         try:
-            stats = self.index.stats()
+            stats = self._host.index.stats()
         except Exception as exc:
             logging.getLogger(__name__).warning("brief_html: index.stats() failed; reporting zero counts: %s", exc)
             stats = {"notes": 0, "chunks": 0}
 
         try:
-            recent = self.recent(limit=500)
+            recent = self._host.recent(limit=500)
         except Exception as exc:
             logging.getLogger(__name__).warning("brief_html: recent() failed; reporting no recent notes: %s", exc)
             recent = []
@@ -219,7 +220,7 @@ class _CoreBriefingMixin:
 
         result = brief_mod.build_digest(
             index_stats=stats, recent_notes=surfaced, days=days,
-            maintain_state=self._load_maintain_state(),
+            maintain_state=self._host._load_maintain_state(),
         )
         result["egress"] = egress_report
         return result
@@ -261,24 +262,24 @@ class _CoreBriefingMixin:
         egress surface the stdout gate does not cover, so every section is
         composed from data already routed through ``egress.apply_gate`` at
         ``max_tier`` (default Internal) before it reaches the pure renderer
-        (``brain.brief.render_brief_html``), which does no I/O of its own —
+        (``brain.reports.brief.render_brief_html``), which does no I/O of its own —
         gathering + gating happens entirely here.
         """
         import datetime as _dt
 
-        from .. import brief as brief_mod
+        from ..reports import brief as brief_mod
         from .. import egress
         from .. import maintenance as maint
         from .. import overlay as ov
 
-        self._require_host("write the HTML morning brief")
+        self._host._require_host("write the HTML morning brief")
         d = today or _dt.date.today()
         flt = classification.ClassificationFilter(max_tier=max_tier)
 
-        base = self.brief(max_recent=max_recent, drain=drain, max_tier=max_tier)
+        base = self._host.brief(max_recent=max_recent, drain=drain, max_tier=max_tier)
 
         try:
-            stale_links = self.index.stale_wikilink_targets()
+            stale_links = self._host.index.stale_wikilink_targets()
         except Exception as exc:
             logging.getLogger(__name__).warning("brief_html: stale_wikilink_targets() failed; reporting none: %s", exc)
             stale_links = []
@@ -289,7 +290,7 @@ class _CoreBriefingMixin:
         ]
 
         try:
-            revisit_sample = self.index.revisit_sample(today=d, k=10)
+            revisit_sample = self._host.index.revisit_sample(today=d, k=10)
         except Exception as exc:
             logging.getLogger(__name__).warning("brief_html: revisit_sample() failed; reporting none: %s", exc)
             revisit_sample = []
@@ -297,7 +298,7 @@ class _CoreBriefingMixin:
 
         open_recs: list[dict[str, Any]] = []
         try:
-            open_path = config.recommendations_open_path(self.vault)
+            open_path = config.recommendations_open_path(self._host.vault)
             if open_path.exists():
                 open_recs = maint.parse_recommendation_lines(open_path.read_text(encoding="utf-8"))
         except Exception as exc:
@@ -306,15 +307,15 @@ class _CoreBriefingMixin:
 
         hot_head: list[str] = []
         try:
-            hot_path = self._hot_md_path()
+            hot_path = self._host._hot_md_path()
             if hot_path.exists():
                 hot_head = brief_mod.parse_hot_entries(hot_path.read_text(encoding="utf-8"))[-5:]
         except Exception as exc:
             logging.getLogger(__name__).warning("brief_html: hot.md unreadable; reporting none: %s", exc)
             hot_head = []
 
-        autoresearch = self._autoresearch_status(d)
-        brand = ov.resolve_brand(self.vault)
+        autoresearch = self._host._autoresearch_status(d)
+        brand = ov.resolve_brand(self._host.vault)
 
         html_text = brief_mod.render_brief_html(
             base, stale_links=stale_links, revisit_sample=revisit_sample,
@@ -322,7 +323,7 @@ class _CoreBriefingMixin:
             autoresearch=autoresearch, brand=brand,
         )
 
-        out_dir = config.brief_dir(self.vault)
+        out_dir = config.brief_dir(self._host.vault)
         out_dir.mkdir(parents=True, exist_ok=True)
         dated = out_dir / f"brief-{d.isoformat()}.html"
         latest = out_dir / "brief-latest.html"
@@ -336,21 +337,21 @@ class _CoreBriefingMixin:
         """Render + write the branded HTML weekly digest (AUT-03, ADR-0003
         Ruling c) to ``.brain/brief/``. HOST-ONLY (writes a file). Notes are
         already routed through ``egress.apply_gate`` inside ``self.digest()``
-        before the pure renderer (``brain.brief.render_digest_html``) formats
+        before the pure renderer (``brain.reports.brief.render_digest_html``) formats
         them — the renderer performs no I/O."""
         import datetime as _dt
 
-        from .. import brief as brief_mod
+        from ..reports import brief as brief_mod
         from .. import overlay as ov
 
-        self._require_host("write the HTML weekly digest")
+        self._host._require_host("write the HTML weekly digest")
         d = today or _dt.date.today()
 
-        base = self.digest(days=days, max_tier=max_tier)
-        brand = ov.resolve_brand(self.vault)
+        base = self._host.digest(days=days, max_tier=max_tier)
+        brand = ov.resolve_brand(self._host.vault)
         html_text = brief_mod.render_digest_html(base, brand=brand)
 
-        out_dir = config.brief_dir(self.vault)
+        out_dir = config.brief_dir(self._host.vault)
         out_dir.mkdir(parents=True, exist_ok=True)
         dated = out_dir / f"digest-{d.isoformat()}.html"
         latest = out_dir / "digest-latest.html"
@@ -365,14 +366,14 @@ class _CoreBriefingMixin:
         data the engine already collects (maintain-state.json,
         health-history.jsonl, ``brain doctor``, ``status()``). HOST-ONLY:
         writes a file, same posture as ``brief_html``/``digest_html``. See
-        ``brain.healthreport`` for the render contract."""
-        from .. import healthreport as hr
+        ``brain.reports.healthreport`` for the render contract."""
+        from ..reports import healthreport as hr
 
-        self._require_host("render the health report")
-        data = hr.collect_health_report_data(self, today=today)
+        self._host._require_host("render the health report")
+        data = hr.collect_health_report_data(self._host, today=today)
         html_text = hr.render_health_report_html(data)
 
-        out_dir = config.brief_dir(self.vault)
+        out_dir = config.brief_dir(self._host.vault)
         out_dir.mkdir(parents=True, exist_ok=True)
         path = out_dir / "health-latest.html"
         path.write_text(html_text, encoding="utf-8")
@@ -383,10 +384,10 @@ class _CoreBriefingMixin:
         self-contained WebGL link-graph + 3D semantic-map page, rebuilt from
         the graphify discovery build (``.brain/graph/graph.json``,
         ``authoritative: false``) plus the live index. HOST-ONLY: reads the
-        writable index, writes a file. See ``brain.graphreport`` for the
+        writable index, writes a file. See ``brain.reports.graphreport`` for the
         payload/render contract. Never crashes on missing embeddings — see
         that module's ``semantic_note`` degrade path."""
-        from .. import graphreport as gr
+        from ..reports import graphreport as gr
 
-        self._require_host("render the graph report")
-        return gr.generate_graph_report(self, today=today)
+        self._host._require_host("render the graph report")
+        return gr.generate_graph_report(self._host, today=today)

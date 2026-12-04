@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .. import connect as _connect
+from ..setup import connect as _connect
 
 
 def _add_connect(sub) -> None:

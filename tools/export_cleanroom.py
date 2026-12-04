@@ -145,6 +145,9 @@ EXCLUDE_PREFIXES = (
     "docs/cos-extraction-manifest.json",
     "docs/adr/0013-public-export-excludes-cos.md",
     "docs/adr/0015-cos-extraction-and-off-mount-state.md",
+    # Plan 3 de-sharding ADR (2026-11-28): records private brainiac-cos SHAs,
+    # its live import census and local checkout paths.
+    "docs/adr/0016-core-package-desharding.md",
 )
 
 # Suffix excludes (fixed 2026-07-12): session evidence artifacts carry raw

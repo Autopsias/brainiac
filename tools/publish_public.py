@@ -72,6 +72,7 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib as hashlib
 import json
+import importlib
 import os as os
 import re
 import shutil as shutil
@@ -352,7 +353,10 @@ def start_vm_elf_build(version: str) -> "subprocess.Popen | None":
 
 
 def _marketplace_checkout() -> "Path | None":  # the tree `brain update`'s closing doctor scores
-    from brain.doctor_context import marketplace_install_location
+    try:
+        from brain.doctor.context import marketplace_install_location
+    except ImportError:  # an installed engine with the flat layout (0.22.1 and older)
+        marketplace_install_location = importlib.import_module("brain.doctor_context").marketplace_install_location
     return marketplace_install_location(Path.home() / ".claude")
 
 
@@ -379,7 +383,7 @@ def phase_local_deploy(version: str, elf_build: "subprocess.Popen | None" = None
          never dropped.
 
     Skippable like every phase (`--from`/resume semantics unchanged); the
-    session-start `staging:stale` alert (src/brain/alerts.py) is the backstop
+    session-start `staging:stale` alert (src/brain/alerts/__init__.py) is the backstop
     for a run that stops before reaching it.
     """
     if elf_build is not None:

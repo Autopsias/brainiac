@@ -11,7 +11,7 @@ and ``diagnose``.
 shell ``grep`` today: not filtered, not recorded, and reading files the desk
 never sees. Through the broker the same search is both — and ``grep``
 specifically is the verb where that matters most, because the caller chooses
-the pattern (see :func:`brain.mcp_verbs.dispatch_grep`).
+the pattern (see :func:`brain.mcp_tools._verbs.dispatch_grep`).
 
 Each body is a thin call into ``mcp_adapter.dispatch``, which routes to the
 same ``mcp_verbs`` handler the CLI uses and applies ``egress.apply_gate``. The
@@ -32,8 +32,8 @@ from __future__ import annotations
 from typing import Any
 
 from .. import classification as cls
-from ..mcp_adapter import dispatch
-from ..rerank import RERANK_TOP_DEFAULT
+from ._dispatch import dispatch
+from ..retrieval.rerank import RERANK_TOP_DEFAULT
 
 
 def register(server: Any, *, core: Any) -> None:

@@ -26,7 +26,7 @@
 # either copy, so the wiring table's "hard" Claude Code channel was real on one
 # machine only. `brain install-hook` places this file and registers it, and
 # every `brain update` re-places it, which is how a host still carrying the
-# inline copy gets fixed. See src/brain/session_hook.py.
+# inline copy gets fixed. See src/brain/hooks/session_hook.py.
 
 # THE ENVIRONMENT IS NOT AN INPUT, `$PATH` INCLUDED (F79). Committed project
 # settings define the environment a hook inherits, so a repo could put its own

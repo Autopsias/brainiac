@@ -1,7 +1,7 @@
 """The capture-inbox collision-safe staging primitive (closed-stacks S04, DESK-04).
 
 Split out of :mod:`brain.core._capture` for the same reason
-:mod:`brain.mcp_housekeeping_verbs` was split out of :mod:`brain.mcp_verbs`: a
+:mod:`brain.mcp_tools._housekeeping_verbs` was split out of :mod:`brain.mcp_tools._verbs`: a
 single function with its own docstring belongs on its own, once the file it
 was living in sits at the file-size ratchet ceiling. At module scope this
 imports only the stdlib plus the two small helpers it needs from
@@ -53,7 +53,7 @@ def stage_draft_unique(inbox: Path, note_id: str, staged: str) -> Path:
     data = staged.encode("utf-8")
     # Lazy: draft_drain is loaded through core._shared, so a module-scope import
     # here would be a cycle. Read at call time so one cap governs both ends.
-    from .. import draft_drain
+    from ..drafts import drain as draft_drain
 
     cap = draft_drain.MAX_DRAFT_BYTES
     if len(data) > cap:

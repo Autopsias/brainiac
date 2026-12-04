@@ -90,8 +90,8 @@ def main() -> int:
 
     sys.path.insert(0, args.source_root)
     from brain.index import BrainIndex, rerank_gate_enabled
-    from brain.vectors import get_backend
-    from brain.embed import get_embedder
+    from brain.retrieval.vectors import get_backend
+    from brain.retrieval.embed import get_embedder
 
     vault_root = str(Path(args.vault).resolve())
     idx = BrainIndex(

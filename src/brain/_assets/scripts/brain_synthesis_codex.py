@@ -8,6 +8,7 @@ returns structured proposals only. The host alone reads and commits notes.
 import argparse
 import datetime as dt
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -17,16 +18,29 @@ import subprocess
 import tempfile
 import time
 
-from brain import classification, maintain_state_store
+from brain import classification
 from brain.core import BrainCore
 from brain.audit import resolve_signing_key
-from brain.draft_drain import sanitize_untrusted_note
-from brain.invariant_coverage import link_lane_candidates
+try:
+    from brain.drafts.drain import sanitize_untrusted_note
+except ImportError:  # an installed engine with the flat layout (0.22.1 and older)
+    sanitize_untrusted_note = importlib.import_module("brain.draft_drain").sanitize_untrusted_note
 from brain.lock import vault_writer_lock, WriterLockBusy
 try:
-    from brain.maintenance_watchdog import SYNTHESIS_OUTCOMES
-except ImportError:  # an installed engine older than the closed list
-    SYNTHESIS_OUTCOMES = ("ok", "session-failed", "writer-busy-skip")
+    from brain.invariants.coverage import link_lane_candidates
+except ImportError:  # an installed engine with the flat layout (0.22.1 and older)
+    link_lane_candidates = importlib.import_module("brain.invariant_coverage").link_lane_candidates
+try:
+    from brain.maintenance import state_store as maintain_state_store
+except ImportError:  # an installed engine with the flat layout (0.22.1 and older)
+    maintain_state_store = importlib.import_module("brain.maintain_state_store")
+try:
+    from brain.maintenance.watchdog import SYNTHESIS_OUTCOMES
+except ImportError:
+    try:
+        SYNTHESIS_OUTCOMES = importlib.import_module("brain.maintenance_watchdog").SYNTHESIS_OUTCOMES
+    except (ImportError, AttributeError):  # an installed engine older than the closed list
+        SYNTHESIS_OUTCOMES = ("ok", "session-failed", "writer-busy-skip")
 
 SCHEMA = {
     "type": "object", "additionalProperties": False,
@@ -149,7 +163,8 @@ def make_packet(args, core):
                           "body": note["body"][:2500], "truncated": len(note["body"]) > 2500})
         if len(knowledge) >= 12:
             break
-    state = maintain_state_store.load(args.vault)  # host-private; the mount copy is VM-writable
+    # host-private; the mount copy is VM-writable. The ignore covers ty reading the old-path shim.
+    state = maintain_state_store.load(args.vault)  # ty: ignore[unresolved-attribute]
     # Diagnostics expose cadence/status, not arbitrary strings from host stores.
     diagnostics = {key: {k: value.get(k) for k in ("last_run", "last_success", "date", "rc", "status", "failed", "consecutive_failures")}
                    for key, value in state.items() if isinstance(value, dict)}

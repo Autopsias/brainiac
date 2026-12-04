@@ -1,41 +1,42 @@
-"""Expose BrainCore maintenance-fold mixins.
+"""Expose the BrainCore maintenance-fold services.
 
 The COS folds (``.cos``) are not re-exported: ``brain.core`` mixes them in
 only when COS is installed (ADR 0013).
 """
 
 from .context import MaintenanceRun
-from .daily import DailyFoldsMixin
-from .deliverables import DeliverablesFoldsMixin
-from .graph import GraphFoldsMixin
-from .golden import GoldenFoldsMixin
-from .intake import IntakeFoldsMixin
-from .invariants import InvariantFoldsMixin
-from .organization import OrganizationFoldsMixin
-from .orchestrator import MaintenanceOrchestratorMixin
-from .preflight import PreflightFoldsMixin
-from .publish import PublishFoldsMixin
-from .remediation import RemediationFoldsMixin
-from .reporting import ReportingFoldsMixin
-from .retention import RetentionFoldsMixin
-from .watchdogs import WatchdogFoldsMixin
-from .weekly import WeeklyFoldsMixin
+from .daily import DailyFoldsService
+from .deliverables import DeliverablesFoldsService
+from .graph import GraphFoldsService
+from .golden import GoldenFoldsService
+from .intake import IntakeFoldsMixin, IntakeFoldsService
+from .invariants import InvariantFoldsService
+from .organization import OrganizationFoldsService
+from .orchestrator import MaintenanceOrchestratorService
+from .preflight import PreflightFoldsService
+from .publish import PublishFoldsService
+from .remediation import RemediationFoldsService
+from .reporting import ReportingFoldsService
+from .retention import RetentionFoldsService
+from .watchdogs import WatchdogFoldsService
+from .weekly import WeeklyFoldsService
 
 __all__ = [
-    "DailyFoldsMixin",
-    "DeliverablesFoldsMixin",
-    "GraphFoldsMixin",
-    "GoldenFoldsMixin",
+    "DailyFoldsService",
+    "DeliverablesFoldsService",
+    "GraphFoldsService",
+    "GoldenFoldsService",
     "IntakeFoldsMixin",
-    "InvariantFoldsMixin",
+    "IntakeFoldsService",
+    "InvariantFoldsService",
     "MaintenanceRun",
-    "OrganizationFoldsMixin",
-    "MaintenanceOrchestratorMixin",
-    "PreflightFoldsMixin",
-    "PublishFoldsMixin",
-    "RemediationFoldsMixin",
-    "ReportingFoldsMixin",
-    "RetentionFoldsMixin",
-    "WatchdogFoldsMixin",
-    "WeeklyFoldsMixin",
+    "OrganizationFoldsService",
+    "MaintenanceOrchestratorService",
+    "PreflightFoldsService",
+    "PublishFoldsService",
+    "RemediationFoldsService",
+    "ReportingFoldsService",
+    "RetentionFoldsService",
+    "WatchdogFoldsService",
+    "WeeklyFoldsService",
 ]

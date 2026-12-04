@@ -6,10 +6,13 @@ from pathlib import Path
 from typing import Any
 
 from .context import MaintenanceRun
-from .. import exceptions_page, maintenance, remediation_questions, remediation_routing
+from ..exceptions import page as exceptions_page
+from .. import maintenance
+from ..remediation import questions as remediation_questions, routing as remediation_routing
+from .._support.core_protocols import CoreBound
 
 
-class ReportingFoldsMixin:
+class ReportingFoldsService(CoreBound):
     """Provide health-history, update, and state-finalization folds."""
 
     def _publish_exceptions_to_workspaces(self) -> None:
@@ -27,13 +30,13 @@ class ReportingFoldsMixin:
         (``doctor_wiring._registry_path``'s documented class of bug)."""
         import os
 
-        from .. import exceptions_verify as _exc_verify
-        from ..pathkey import real_key
-        from ..workspaces import list_entries
+        from ..security import exceptions_verify as _exc_verify
+        from ..runtime.pathkey import real_key
+        from ..setup.workspaces import list_entries
 
         registry_path = (Path(os.environ.get("BRAINIAC_HOME", Path.home() / ".brainiac"))
                          / "workspaces.json")
-        vault = Path(self.vault)
+        vault = Path(self._host.vault)
         vault_key = real_key(str(vault))
         for entry in list_entries(registry_path=registry_path, target="cowork-vm"):
             if real_key(str(entry.get("vault_path") or "")) != vault_key:
@@ -49,13 +52,13 @@ class ReportingFoldsMixin:
         notifications: list[str] = []
         try:
             health_record = maintenance.collect_health_metrics(
-                self,
+                self._host,
                 outcomes=run.outcomes(),
                 results=run.results,
                 run_id=maintenance.new_health_run_id(),
             )
             if not run.dry_run:
-                maintenance.append_health_record(Path(self.vault), health_record)
+                maintenance.append_health_record(Path(self._host.vault), health_record)
         except Exception as exc:
             run.blocked.append(
                 maintenance.blocked_item(
@@ -65,8 +68,8 @@ class ReportingFoldsMixin:
                 )
             )
         if not run.dry_run:
-            trend_findings = self._read_health_trend(run)
-            notifications = self._fire_health_notifications(run, trend_findings)
+            trend_findings = self._host._read_health_trend(run)
+            notifications = self._host._fire_health_notifications(run, trend_findings)
         run.results["health_history"] = health_record
         run.results["health_trend"] = trend_findings
         run.results["notifications"] = notifications
@@ -74,8 +77,8 @@ class ReportingFoldsMixin:
     def _read_health_trend(self, run: MaintenanceRun) -> list[dict[str, Any]]:
         """Read best-effort health trends from dense and sparse histories."""
         try:
-            history = maintenance.read_health_history(Path(self.vault))
-            sparse_history = maintenance.read_sparse_history(Path(self.vault))
+            history = maintenance.read_health_history(Path(self._host.vault))
+            sparse_history = maintenance.read_sparse_history(Path(self._host.vault))
             return maintenance.health_trend(
                 history, run.date, sparse_history=sparse_history
             )
@@ -96,7 +99,7 @@ class ReportingFoldsMixin:
         findings it has always produced, never as suppression evidence."""
         try:
             router = remediation_routing.router_for(
-                self, run.date,
+                self._host, run.date,
                 targets=remediation_routing.target_signatures(run.results),
                 # EXC-01: what each owner-class finding is ABOUT. `subjects`
                 # keys a singleton question on the population the detector
@@ -110,7 +113,7 @@ class ReportingFoldsMixin:
             router = None
         try:
             candidates = maintenance.pending_notifications(
-                Path(self.vault),
+                Path(self._host.vault),
                 run.outcomes(),
                 trend_findings,
                 run.date,
@@ -118,7 +121,7 @@ class ReportingFoldsMixin:
                 router=router,
             )
             return maintenance.fire_and_mark_notifications(
-                Path(self.vault), candidates, run.date
+                Path(self._host.vault), candidates, run.date
             )
         except Exception:  # noqa: BLE001
             return []
@@ -126,14 +129,14 @@ class ReportingFoldsMixin:
     def finalize_maintenance_fold(self, run: MaintenanceRun) -> dict[str, Any]:
         """Persist the authoritative state then render the public run result."""
         if not run.dry_run:
-            self.auto_update_fold(run)
+            self._host.auto_update_fold(run)
             try:
-                self._rotate_hot_md(run.date)
+                self._host._rotate_hot_md(run.date)
             except Exception:  # noqa: BLE001
                 pass
-            self._save_maintain_state(run.state)
+            self._host._save_maintain_state(run.state)
             try:
-                self.health_report(today=run.date)
+                self._host.health_report(today=run.date)
             except Exception:  # noqa: BLE001
                 pass
             # EXC-02: the exceptions page reads the owner queue + the
@@ -143,7 +146,7 @@ class ReportingFoldsMixin:
             # never fail the maintain run.
             try:
                 run.results["exceptions_page"] = exceptions_page.generate(
-                    self, today=run.date)
+                    self._host, today=run.date)
             except Exception:  # noqa: BLE001
                 pass
             else:
@@ -154,7 +157,7 @@ class ReportingFoldsMixin:
                 # off-mount vault). Same best-effort posture — a publish
                 # failure must never fail the maintain run.
                 try:
-                    self._publish_exceptions_to_workspaces()
+                    self._host._publish_exceptions_to_workspaces()
                 except Exception:  # noqa: BLE001
                     pass
         return {
@@ -170,7 +173,7 @@ class ReportingFoldsMixin:
     def auto_update_fold(self, run: MaintenanceRun) -> None:
         """Apply the scheduled engine update without failing maintenance."""
         try:
-            result = self._maybe_auto_update(run.date)
+            result = self._host._maybe_auto_update(run.date)
             run.results["auto_update"] = result
             if result.get("auto_update") == "applied":
                 run.auto_fixed.append(
@@ -185,7 +188,7 @@ class ReportingFoldsMixin:
                 # whole record; `brain alerts`' `update_alerts()` no longer
                 # surfaces this status at all (the dead banner it used to
                 # repeat for up to 7 days is deleted, not just quieted here).
-                self._append_hot_once(
+                self._host._append_hot_once(
                     f"maintain:auto-update:{run.date.isoformat()}",
                     f"## {run.date.isoformat()} — auto-update\n"
                     f"- **Applied:** engine auto-updated to "

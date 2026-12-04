@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 
 from .. import classification as cls
-from .. import cli as shared
+from . import _common as shared
 
 _emit = shared._emit
 _filter_dicts = shared._filter_dicts
@@ -113,7 +113,7 @@ def _run_write(args, ctx) -> int:
         # Signing attests that these are the bytes; it does not attest that the
         # author was trusted. Everything the audited draft path checks before it
         # signs, this checks too — one implementation, in draft_drain.
-        from ..draft_drain import UntrustedAuthorRefusal, sanitize_untrusted_note
+        from ..drafts.drain import UntrustedAuthorRefusal, sanitize_untrusted_note
 
         try:
             content = sanitize_untrusted_note(
@@ -221,7 +221,7 @@ def _run_vm_egress_tier(args, ctx) -> int:
 def _rerule_legacy_pins(args, ctx, res: dict) -> dict:
     """M-7 left a re-ruling queue with nothing able to write to it. This is the
     owner-driven writer; it reports first and only acts on --yes."""
-    from brain import audit_drift
+    from brain.auditing import drift as audit_drift
 
     return audit_drift.rerule_legacy_pins(
         ctx.core.vault, res.get("content_drift") or [],

@@ -88,7 +88,11 @@ def _function_words() -> frozenset[str]:
     short English articles/prepositions the census deliberately omits (it is a
     language-ID census, not a stopword list, so it only carries DISCRIMINATIVE
     words)."""
-    from brain.language import load_profiles
+    try:
+        from brain.retrieval.language import load_profiles
+    except ImportError:  # an installed engine with the flat layout (0.22.1 and older)
+        from importlib import import_module
+        load_profiles = import_module("brain.language").load_profiles
 
     words = {w for spec in load_profiles().values() for w in spec["stopwords"]}
     words |= {"a", "at", "or", "not", "its", "it", "if", "so", "no", "but",

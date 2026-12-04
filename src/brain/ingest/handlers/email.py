@@ -14,11 +14,11 @@ import email.policy
 import email.utils
 import html.parser
 import re
-from email.message import Message
+from email.message import EmailMessage, Message
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
-from . import concealment
+from ...security import concealment
 from .base import ExtractResult, Handler, density_gate, strip_control_chars
 
 logger = logging.getLogger(__name__)
@@ -128,7 +128,7 @@ def _conversation_id(msg: "email.message.Message") -> Optional[str]:
 
 
 def _extract_body(
-    msg: "email.message.Message", seen: Any = None,
+    msg: EmailMessage, seen: Any = None,
 ) -> tuple[str, list[str], list[dict[str, Any]] | None, str]:
     """The body text, warnings, any CONCEALED runs, and the body's SOURCE name.
 
@@ -170,7 +170,7 @@ def _extract_body(
             return (text_part.get_content().strip(), warnings, concealed,
                     "email:body_plain")
         except Exception:  # coverage-audit: the same part, decoded by hand; email:body_plain is uncovered regardless
-            payload = text_part.get_payload(decode=True) or b""
+            payload = cast(bytes, text_part.get_payload(decode=True) or b"")
             charset = text_part.get_content_charset() or "utf-8"
             return (payload.decode(charset, errors="replace").strip(),
                     warnings, concealed, "email:body_plain")
@@ -179,7 +179,7 @@ def _extract_body(
         try:
             raw_html = html_part.get_content()
         except Exception:  # coverage-audit: the same bytes, decoded by hand, and the walk below reads that same string
-            payload = html_part.get_payload(decode=True) or b""
+            payload = cast(bytes, html_part.get_payload(decode=True) or b"")
             charset = html_part.get_content_charset() or "utf-8"
             raw_html = payload.decode(charset, errors="replace")
         warnings.append("html_only_fallback: no text/plain part, stripped HTML")
@@ -197,7 +197,7 @@ def _extract_body(
     return "", warnings, concealed, ""
 
 
-def _read_message(path: Path) -> Message | ExtractResult:
+def _read_message(path: Path) -> EmailMessage | ExtractResult:
     try:
         size = path.stat().st_size
     except OSError:  # coverage-audit: an unreadable size falls through to the gates below
@@ -224,7 +224,7 @@ def _read_message(path: Path) -> Message | ExtractResult:
 
 
 def _attachment_payloads(
-    msg: Message,
+    msg: EmailMessage,
     warnings: list[str],
 ) -> tuple[list[dict[str, Any]], list[tuple[str, str, int]]]:
     try:
@@ -254,9 +254,9 @@ def _attachment_payloads(
     return nested, metadata
 
 
-def _decode_attachment(part: Message, name: str, warnings: list[str]) -> bytes | None:
+def _decode_attachment(part: EmailMessage, name: str, warnings: list[str]) -> bytes | None:
     try:
-        return part.get_payload(decode=True) or b""
+        return cast(bytes, part.get_payload(decode=True) or b"")
     except Exception as exc:  # coverage-audit: warns; the manifest line is admitted and checked like any other
         warnings.append(f"attachment_decode_failed:{name}:{type(exc).__name__}")
         return None

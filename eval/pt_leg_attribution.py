@@ -43,9 +43,9 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
-    from brain.embed import get_embedder
+    from brain.retrieval.embed import get_embedder
     from brain.index import BrainIndex
-    from brain.vectors import get_backend
+    from brain.retrieval.vectors import get_backend
 
     vault = Path(args.vault).resolve()
     index = BrainIndex(db_path=Path(args.index_db).resolve(),

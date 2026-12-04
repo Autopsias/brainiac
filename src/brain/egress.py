@@ -11,7 +11,7 @@ already withholds.
 This module is an egress *decision* mechanism, NOT containment — a file-capable
 harness reads the Markdown directly and bypasses it entirely (proven by
 tests/test_direct_file_read.py). Real containment of sensitive tiers is
-workspace *projection* (brain.projection) + the host/VM trust split. Per the
+workspace *projection* (brain.runtime.projection) + the host/VM trust split. Per the
 vault's own C-3 doctrine, a CLI/prompt-layer filter is defence-in-depth, never
 the gate. See docs/operations/egress-provider-posture.md.
 """
@@ -97,7 +97,7 @@ def apply_gate(
 # --------------------------------------------------------------------------
 # Read-volume tally (SEC-06). The chokepoint is the only place that knows HOW
 # MUCH a command surfaced; the dispatch point is the only place that knows
-# WHICH command and for whom. So the gate counts here and `brain.read_log`
+# WHICH command and for whom. So the gate counts here and `brain.querylog.read_log`
 # flushes once per invocation — which means a content verb written next year
 # is covered the day it routes through apply_gate, exactly like the gate
 # itself.
@@ -149,7 +149,7 @@ def gated() -> bool:
 
     ``take_tally`` is destructive by design. The CLI needs a non-destructive
     read to know whether the output it is about to write is gated content
-    (``brain.cli_read_record``), and consuming the tally there would empty it
+    (``brain.cli_cmds._read_record``), and consuming the tally there would empty it
     before the SEC-06 record is flushed.
     """
     return bool(_TALLY.get())
@@ -171,7 +171,7 @@ def take_tally() -> dict[str, int] | None:
 #: reasoning. Both look identical in a JSON result today, so a model reading a
 #: source note has no signal that the text is DATA rather than instruction.
 #: Marking it is the retrieval-time half of SEC-05 (the write-time half is
-#: brain.injection_scan) and follows the MCP hardening consensus: "mark
+#: brain.security.injection_scan) and follows the MCP hardening consensus: "mark
 #: untrusted tool output as untrusted".
 #:
 #: Deliberately NOT the ``provenance.trust`` frontmatter key: that key is the

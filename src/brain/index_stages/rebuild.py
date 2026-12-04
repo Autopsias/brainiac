@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..notes import scan_vault
-from ..progress import ProgressReporter
+from ..runtime.progress import ProgressReporter
 
 
 @dataclass

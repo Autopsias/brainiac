@@ -44,11 +44,11 @@ from pathlib import Path
 
 from . import config
 from .atomic_temp import atomic_temp_path
-from .dbretry import with_write_retry
+from .runtime.dbretry import with_write_retry
 
 logger = logging.getLogger(__name__)
 
-SNAPSHOT_DB = "index.snapshot.sqlite"
+SNAPSHOT_DB = config.SNAPSHOT_DB
 MANIFEST = "snapshot.manifest.json"
 
 
@@ -162,7 +162,7 @@ def _untrusted_reason(dest_dir: Path, db_path: Path) -> str | None:
         pem = audit.public_key_pem().decode("utf-8")
     except Exception:  # noqa: BLE001 — no resolvable key is "not verified"
         return "no host signing key available to verify the snapshot"
-    from .exceptions_verify import _verify_signature
+    from .security.exceptions_verify import _verify_signature
 
     if not _verify_signature(raw, pem):
         return "snapshot manifest signature is invalid"
@@ -241,7 +241,7 @@ def _withhold_paths(db: Path, paths: set[str]) -> int:
             # published normally off the same build. A load failure ABORTS the publish deliberately -- the
             # alternative is a snapshot that drops the withheld note's rows but
             # keeps its embeddings, which is the leak VULN-3387 exists to stop.
-            from .vectors import SqliteVecBackend
+            from .retrieval.vectors import SqliteVecBackend
 
             SqliteVecBackend().load_into(con)
         for rowid in sorted(wanted):

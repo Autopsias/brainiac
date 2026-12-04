@@ -18,9 +18,9 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
 from brain import egress  # noqa: E402
-from brain.embed import get_embedder  # noqa: E402
+from brain.retrieval.embed import get_embedder  # noqa: E402
 from brain.index import BrainIndex, _ExactLeg  # noqa: E402
-from brain.vectors import get_backend  # noqa: E402
+from brain.retrieval.vectors import get_backend  # noqa: E402
 
 FIXTURE = REPO / "tests" / "fixtures" / "named_entity_vault"
 

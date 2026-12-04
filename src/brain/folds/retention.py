@@ -5,11 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from .context import MaintenanceRun
-from .. import (deliverables_ledger, deliverables_previous,
-                deliverables_shelf, maintenance, querylog)
+from ..deliverables import (
+    ledger as deliverables_ledger,
+    previous as deliverables_previous,
+    shelf as deliverables_shelf,
+)
+from .. import maintenance, querylog
+from .._support.core_protocols import CoreBound
 
 
-class RetentionFoldsMixin:
+class RetentionFoldsService(CoreBound):
     """Provide daily host-private retention folds."""
 
     def retention_schedule_fold(self, run: MaintenanceRun) -> None:
@@ -18,17 +23,17 @@ class RetentionFoldsMixin:
         marker = marker if isinstance(marker, dict) else {}
         if marker.get("last_run") == run.date.isoformat():
             return
-        self.duplicate_retention_fold(run)
-        self.query_capture_retention_fold(run)
+        self._host.duplicate_retention_fold(run)
+        self._host.query_capture_retention_fold(run)
         from .. import host_hooks as _host_hooks
 
         hooks = _host_hooks.providers_with(
-            _host_hooks.load_core_hooks(self), "retention_folds",
+            _host_hooks.load_core_hooks(self._host), "retention_folds",
         )
         if hooks:
             for provider in hooks:
                 try:
-                    _host_hooks.call_hook_method(provider, "retention_folds", self, run)
+                    _host_hooks.call_hook_method(provider, "retention_folds", self._host, run)
                 except Exception as exc:  # noqa: BLE001 — plugin isolation rule
                     run.blocked.append(
                         maintenance.blocked_item(
@@ -37,12 +42,12 @@ class RetentionFoldsMixin:
                             "inspect hook plugin and re-run maintain",
                         )
                     )
-        self.deliverables_previous_retention_fold(run)
+        self._host.deliverables_previous_retention_fold(run)
 
     def duplicate_retention_fold(self, run: MaintenanceRun) -> None:
         """Prune only provenance-verified aged duplicates."""
         try:
-            result = maintenance.retention_fold(Path(self.vault), run.date)
+            result = maintenance.retention_fold(Path(self._host.vault), run.date)
             run.results["retention"] = result
             if not run.dry_run:
                 run.state["_retention"] = {"last_run": run.date.isoformat()}
@@ -50,12 +55,12 @@ class RetentionFoldsMixin:
                 run.auto_fixed.append(
                     maintenance.auto_fixed_item(
                         "duplicate-retention",
-                        str(Path(self.vault) / "inbox" / "_duplicate"),
+                        str(Path(self._host.vault) / "inbox" / "_duplicate"),
                         f"pruned {len(result['pruned'])} duplicate(s) older than "
                         f"{result['retention_days']}d (provenance-verified)",
                     )
                 )
-            self._record_retention_skips(run, result["skipped"])
+            self._host._record_retention_skips(run, result["skipped"])
         except Exception as exc:
             run.blocked.append(
                 maintenance.blocked_item(
@@ -73,7 +78,7 @@ class RetentionFoldsMixin:
         filesystem_skips = [
             item for item in skipped if item.get("kind") in {"delete", "stat"}
         ]
-        location = str(Path(self.vault) / "inbox" / "_duplicate")
+        location = str(Path(self._host.vault) / "inbox" / "_duplicate")
         if provenance_skips:
             run.action_required.append(
                 maintenance.action_required_item(
@@ -101,7 +106,7 @@ class RetentionFoldsMixin:
         """Unlink only whole expired host query-ledger month files."""
         try:
             result = querylog.prune_expired_months(
-                self.vault, role=self.role, today=run.date
+                self._host.vault, role=self._host.role, today=run.date
             )
             run.results["query_capture_retention"] = result
             if result.get("pruned"):
@@ -134,11 +139,11 @@ class RetentionFoldsMixin:
         deleted from the vault the retired copy can be the last surviving
         bytes. Deleting a possibly-sole copy is reserved for the owner.
         """
-        self._require_host("prune the deliverables shelf's _previous/ bin")
+        self._host._require_host("prune the deliverables shelf's _previous/ bin")
         if run.dry_run:
             return
         try:
-            result = deliverables_previous.prune(self.vault)
+            result = deliverables_previous.prune(self._host.vault)
         except Exception as exc:  # noqa: BLE001 — never fail a maintain run
             run.blocked.append(maintenance.blocked_item(
                 f"deliverables _previous retention fold failed: "

@@ -64,7 +64,8 @@ import os
 from typing import Any
 
 from ..classification import TIERS, normalize as tier_of, rank as tier_rank
-from ..invariants import (
+from .._support.family_floor import _floor_bytes as _floor_bytes
+from .crosstier import (
     CROSS_TIER_CANDIDATE,
     CROSS_TIER_MIN_TOKENS,
     CROSS_TIER_SAME_DOC,
@@ -73,8 +74,10 @@ from ..invariants import (
     _ct_sketch,
     _ct_tokens,
     _jaccard,
-    link_coverage_exclusion,
     screen_gate,
+)
+from .source_types import (
+    link_coverage_exclusion,
 )
 
 DISABLED_ENV = "BRAIN_INGEST_TIER_GUARD_DISABLED"
@@ -90,13 +93,12 @@ DISABLED_ENV = "BRAIN_INGEST_TIER_GUARD_DISABLED"
 #: so the alternative remedy — find them and lower them through the audited
 #: path — stays available either way.
 DECIDED_ONLY_ENV = "BRAIN_INGEST_TIER_GUARD_DECIDED_ONLY"
-#: The leg a top-tier overlay keyword raises on — see `_keyword_verdict`.
-KEYWORD_LEG = "overlay_keyword"
 # The guard's vocabulary and its two records live in a sibling so this module
 # stays under the size limit; re-exported so every existing
 # `tierguard.UNAVAILABLE` / `.Verdict` / `.LegCounts` caller is unchanged.
 from .tierguard_verdict import (  # noqa: E402
     CLEAR as CLEAR,
+    KEYWORD_LEG as KEYWORD_LEG,
     GUARD_KEY as GUARD_KEY,
     GUARD_LEG_KEY as GUARD_LEG_KEY,
     GUARD_REASON_KEY as GUARD_REASON_KEY,
@@ -120,12 +122,6 @@ def _floor() -> int:
     from ..index import _family_min_body
 
     return _family_min_body()
-
-
-def _floor_bytes(body: str) -> int:
-    from ..maintenance import _floor_bytes as fb
-
-    return fb(body)
 
 
 def _match_key(match: tuple[int, str, str, float]) -> tuple[int, bool, float]:
@@ -251,7 +247,7 @@ class CrossTierGuard:
     def verdict(self, body: str, tier: str) -> Verdict:
         """Return the high-water admission tier for ``body``."""
         base = tier_of(tier)
-        self._unreadable = ""
+        self._unreadable = str()  # str(), not "": the scan below refills it
         keyword = self._keyword_verdict(body, base)
         if keyword is not None:
             return keyword
@@ -378,7 +374,7 @@ class CrossTierGuard:
         self,
         note_id: str,
         words: set[str],
-        shingles: set[tuple[str, ...]],
+        shingles: set[str],
         decided_only: bool,
     ) -> tuple[str, float] | None:
         """Measure the exact shared-substance and same-document legs."""

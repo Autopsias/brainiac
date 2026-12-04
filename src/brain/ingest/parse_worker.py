@@ -22,10 +22,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .._support.isolated_boot import LOAD_BRAIN
 from .handlers.base import ExtractResult
 
-_BOOT = (
-    "import sys; sys.path.insert(0, sys.argv[1]); "
+_BOOT = LOAD_BRAIN + (
     "from brain.ingest.parse_worker import _child; _child(*sys.argv[2:])"
 )
 

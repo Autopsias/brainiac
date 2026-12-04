@@ -61,3 +61,41 @@ jobs:
 
       - name: Lint
         run: ruff check .
+
+  architecture:
+    # ADR-0016 end state, enforced whole-project: zero import cycles (module and
+    # package level), zero `import *`, zero sys.path lines, and fewer than 20
+    # recorded src/brain/ type diagnostics (it reads .type-exceptions; ty itself
+    # runs in quality-ratchet.yml). The checker is stdlib-only: no install.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Prove the check can still fail
+        # Plant a two-module import cycle and an `import *` outside the repo and
+        # assert the checker reports both before trusting the all-clear below.
+        run: |
+          set -euo pipefail
+          plant=$(mktemp -d)
+          mkdir -p "$plant/src/brain"
+          : > "$plant/src/brain/__init__.py"
+          printf 'from . import b\n' > "$plant/src/brain/a.py"
+          printf 'from . import a\n' > "$plant/src/brain/b.py"
+          printf 'from os import *\n' > "$plant/src/brain/c.py"
+          if out=$(python tools/check_architecture_invariants.py --root "$plant" --final --require-zero-sys-path); then
+            echo "checker passed a planted cycle"; exit 1
+          fi
+          grep -F "module_cycles=1 (must be 0)" <<<"$out"
+          grep -F "star_import_sites=1 (must be 0)" <<<"$out"
+
+      - name: Architecture invariants
+        run: python tools/check_architecture_invariants.py --final --require-zero-sys-path --max-type-diagnostics 19

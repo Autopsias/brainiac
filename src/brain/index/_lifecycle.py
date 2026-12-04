@@ -1,10 +1,19 @@
 """Index rebuild lifecycle methods."""
 from __future__ import annotations
 
-from ._shared import *  # noqa: F401,F403
+import hashlib
+import json
+import os
+import sqlite3
+from pathlib import Path
+from typing import Any, Iterable
+
+from ._settings import INDEX_FORMAT_VERSION, SCHEMA_VERSION
+from ._shared import _NotePlan, _ResumeState
+from .protocols import HostBound
 
 
-class _LifecycleMixin:
+class LifecycleService(HostBound):
     """Index rebuild lifecycle methods."""
 
     def _staging_paths(self) -> tuple[Path, Path]:
@@ -14,8 +23,8 @@ class _LifecycleMixin:
         DB survive on disk, but no SUCCESSOR process could ever find it (its
         own pid differs). A stable name is required for resume to locate
         prior work."""
-        tmp_path = self.db_path.with_name(self.db_path.name + ".rebuild.tmp")
-        manifest_path = self.db_path.with_name(self.db_path.name + ".rebuild.tmp.manifest.json")
+        tmp_path = self._host.db_path.with_name(self._host.db_path.name + ".rebuild.tmp")
+        manifest_path = self._host.db_path.with_name(self._host.db_path.name + ".rebuild.tmp.manifest.json")
         return tmp_path, manifest_path
 
     @staticmethod
@@ -27,7 +36,7 @@ class _LifecycleMixin:
         to a changed vault could skip notes that changed, or miss deletes).
         Built from (path, content_hash) pairs, which ``_plan_note`` already
         computed for every note as part of planning -- no extra scan."""
-        return _LifecycleMixin._vault_fingerprint_projection(
+        return LifecycleService._vault_fingerprint_projection(
             (p.row["path"], p.row["content_hash"]) for p in plans
         )
 
@@ -67,22 +76,22 @@ class _LifecycleMixin:
 
         In-memory DBs (``:memory:``, test-only) build in place — there is
         nothing to swap, and therefore nothing to resume."""
-        self._title_phrase_records_cache = None
-        self._identity_owner_cache.clear()
-        self._title_phrase_match_cache.clear()
-        self._literal_text_cache.clear()
-        if self.db_path == Path(":memory:"):
-            result = self._rebuild_impl(vault, json_mode=json_mode)
-            result["languages"] = self._refresh_language_census()
+        self._host._title_phrase_records_cache = None
+        self._host._identity_owner_cache.clear()
+        self._host._title_phrase_match_cache.clear()
+        self._host._literal_text_cache.clear()
+        if self._host.db_path == Path(":memory:"):
+            result = self._host._rebuild_impl(vault, json_mode=json_mode)
+            result["languages"] = self._host._refresh_language_census()
             return result
 
-        tmp_path, manifest_path = self._staging_paths()
-        orig_db_path = self.db_path
+        tmp_path, manifest_path = self._host._staging_paths()
+        orig_db_path = self._host.db_path
 
-        resume_state = self._try_resume(tmp_path, manifest_path)
+        resume_state = self._host._try_resume(tmp_path, manifest_path)
 
-        self.close()
-        self.db_path = tmp_path
+        self._host.close()
+        self._host.db_path = tmp_path
         try:
             # NOTE: this path is taken even when ``resume_state.finished`` is
             # already true (all batches committed by a prior attempt, but the
@@ -94,25 +103,25 @@ class _LifecycleMixin:
             # them) -- so this is a cheap no-op re-plan, not a re-embed, and
             # we still get fresh re-validation instead of trusting a stale
             # "finished" marker against a vault that may have changed since.
-            result = self._rebuild_impl(vault, resume=resume_state, json_mode=json_mode)
-            self._finalize_rebuild(tmp_path, manifest_path, orig_db_path)
+            result = self._host._rebuild_impl(vault, resume=resume_state, json_mode=json_mode)
+            self._host._finalize_rebuild(tmp_path, manifest_path, orig_db_path)
         except BaseException:
-            preserve = self._partial_is_resumable(tmp_path)
-            self.close()
-            self.db_path = orig_db_path
+            preserve = self._host._partial_is_resumable(tmp_path)
+            self._host.close()
+            self._host.db_path = orig_db_path
             if not preserve:
-                self._discard_staging(tmp_path, manifest_path)
+                self._host._discard_staging(tmp_path, manifest_path)
             raise
-        self.close()
-        self.db_path = orig_db_path
+        self._host.close()
+        self._host.db_path = orig_db_path
         # The just-replaced live DB has no matching sidecars of its own yet
         # (the temp ones were checkpointed away in ``_finalize_rebuild``) —
         # drop any stale leftovers from the PRIOR live DB so the next open
         # starts clean.
         for suffix in ("-wal", "-shm"):
             Path(str(orig_db_path) + suffix).unlink(missing_ok=True)
-        result["db"] = str(self.db_path)
-        result["languages"] = self._refresh_language_census()
+        result["db"] = str(self._host.db_path)
+        result["languages"] = self._host._refresh_language_census()
         return result
 
     def _discard_staging(self, tmp_path: Path, manifest_path: Path) -> None:
@@ -155,23 +164,23 @@ class _LifecycleMixin:
         partial and returns ``None`` -- a clean rebuild from scratch (item
         2/ruling 7: prefer atomic discard over surgical repair)."""
         if not tmp_path.is_file():
-            self._discard_staging(tmp_path, manifest_path)
+            self._host._discard_staging(tmp_path, manifest_path)
             return None
         # Cheap pre-flight via the advisory manifest, BEFORE opening the DB.
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            self._discard_staging(tmp_path, manifest_path)
+            self._host._discard_staging(tmp_path, manifest_path)
             return None
         expected = {
             "schema_version": str(SCHEMA_VERSION),
             "index_format_version": str(INDEX_FORMAT_VERSION),
-            "vector_backend": self.backend.name,
-            "embed_model": self.embedder.model_id,
-            "embed_dim": str(self.embedder.dim),
+            "vector_backend": self._host.backend.name,
+            "embed_model": self._host.embedder.model_id,
+            "embed_dim": str(self._host.embedder.dim),
         }
         if any(manifest.get(k) != v for k, v in expected.items()):
-            self._discard_staging(tmp_path, manifest_path)
+            self._host._discard_staging(tmp_path, manifest_path)
             return None
         # Authoritative check: the meta table INSIDE the staging DB, reopened
         # through SQLite's own WAL recovery (item 3/ruling 3) before we trust
@@ -183,14 +192,14 @@ class _LifecycleMixin:
                 meta = dict(conn.execute("SELECT k, v FROM meta").fetchall())
                 finished_marker = meta.get("finished")
                 if finished_marker not in ("false", "true"):
-                    self._discard_staging(tmp_path, manifest_path)
+                    self._host._discard_staging(tmp_path, manifest_path)
                     return None
                 if any(meta.get(k) != v for k, v in expected.items()):
-                    self._discard_staging(tmp_path, manifest_path)
+                    self._host._discard_staging(tmp_path, manifest_path)
                     return None
                 committed_batches = int(meta.get("committed_batches", "0") or "0")
                 if committed_batches < 1:
-                    self._discard_staging(tmp_path, manifest_path)
+                    self._host._discard_staging(tmp_path, manifest_path)
                     return None
                 committed_notes = int(
                     conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
@@ -203,10 +212,10 @@ class _LifecycleMixin:
             finally:
                 conn.close()
         except sqlite3.Error:
-            self._discard_staging(tmp_path, manifest_path)
+            self._host._discard_staging(tmp_path, manifest_path)
             return None
         if not vault_fingerprint or not notes_per_batch:
-            self._discard_staging(tmp_path, manifest_path)
+            self._host._discard_staging(tmp_path, manifest_path)
             return None
         return _ResumeState(
             committed_batches=committed_batches,
@@ -225,7 +234,7 @@ class _LifecycleMixin:
         -> CONSUME the checkpoint result and refuse the swap unless it fully
         truncated -> fsync the staging DB -> fsync its parent dir ->
         ``os.replace`` -> fsync the parent dir again."""
-        self.close()
+        self._host.close()
         conn = sqlite3.connect(str(tmp_path))
         try:
             conn.execute("PRAGMA journal_mode=WAL")  # reopen through WAL recovery
@@ -283,13 +292,13 @@ class _LifecycleMixin:
         from ..index_stages.rebuild import rebuild_index
 
         return rebuild_index(
-            self,
+            self._host,
             vault,
             resume=resume,
             json_mode=json_mode,
             schema_version=SCHEMA_VERSION,
             format_version=INDEX_FORMAT_VERSION,
-            retry=self._write_retry(),
+            retry=self._host._write_retry(),
         )
 
     def sync(
@@ -307,7 +316,7 @@ class _LifecycleMixin:
         from ..index_stages.sync import sync_index
 
         return sync_index(
-            self, vault, json_mode=json_mode, retry=self._write_retry(),
+            self._host, vault, json_mode=json_mode, retry=self._host._write_retry(),
             signed_hashes=signed_hashes, dispositions=dispositions,
         )
 

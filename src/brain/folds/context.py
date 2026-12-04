@@ -34,7 +34,7 @@ class MaintenanceRun:
         if self.dry_run:
             return
         previous = (
-            self.state.get(branch) if isinstance(self.state.get(branch), dict) else {}
+            _v if isinstance(_v := self.state.get(branch), dict) else {}
         )
         entry = dict(previous)
         entry["last_attempt"] = self.date.isoformat()

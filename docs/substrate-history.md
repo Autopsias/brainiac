@@ -2,7 +2,7 @@
 
 > Historical incident post-mortems, ticket IDs, date-stamped rationales,
 > superseded-option commentary, and measured benchmark deltas archived out of
-> `AGENTS.md` and `src/brain/cli_help.py` (context diet, 2026-11-26) so `AGENTS.md`
+> `AGENTS.md` and `src/brain/cli_cmds/_help.py` (context diet, 2026-11-26) so `AGENTS.md`
 > stays a pure `<= 20 KB` normative contract that fits every harness startup
 > budget without truncation. Active rules live in [`../AGENTS.md`](../AGENTS.md);
 > architectural decisions live in [`adr/`](adr/); closed-plan notes live in
@@ -29,7 +29,7 @@
   `CLAUDE.md` was updated to import `@AGENTS.md` directly (with personal host
   ops notes moved to untracked `~/.brain/host-ops.md`); `AGENTS-core.md` was
   retired to a pointer stub; `.codex/config.toml` restored
-  `project_doc_max_bytes = 32768`; and `src/brain/cli_help.py` was trimmed from
+  `project_doc_max_bytes = 32768`; and `src/brain/cli_cmds/_help.py` was trimmed from
   248 lines to a concise CLI reference.
 
 ---

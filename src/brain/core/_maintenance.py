@@ -1,13 +1,13 @@
 """Maintenance orchestration method for BrainCore."""
 from __future__ import annotations
 
-from ._shared import (
-    Any,
-    MaintenanceOrchestratorMixin,
-)
+from typing import Any
+
+from .._support.core_protocols import CoreBound
+from ._shared import MaintenanceOrchestratorService
 
 
-class _MaintenanceMixin:
+class MaintenanceService(CoreBound):
     """Maintenance orchestration method for BrainCore."""
 
     def maintain(
@@ -22,8 +22,8 @@ class _MaintenanceMixin:
         and the source-level scheduler guard while the implementation lives in
         ``brain.folds``.
         """
-        return MaintenanceOrchestratorMixin.maintain(
-            self, dry_run=dry_run, today=today, min_score=min_score,
+        return MaintenanceOrchestratorService(self._host).maintain(
+            dry_run=dry_run, today=today, min_score=min_score,
             near_dup_k=near_dup_k, graphify_runner=graphify_runner,
             golden_runner=golden_runner,
         )

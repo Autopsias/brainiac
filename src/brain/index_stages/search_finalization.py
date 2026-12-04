@@ -166,7 +166,7 @@ def finalize_order(
     trace: Any | None,
 ) -> list[Any]:
     """Apply pinning, rerank gating, reranking, collision order, then cap."""
-    from ..index import rerank_gate_enabled
+    from .settings import rerank_gate_enabled
 
     hits = materialized.hits
     exact = ranking.candidates.exact

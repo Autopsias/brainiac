@@ -89,7 +89,7 @@ def declared_ids(record: Any) -> tuple[list[str], str]:
     The sidecar still sits in the drop folder — the claim moved only the
     payload — so ``record.path`` finds it. A dropped ``.md`` may declare the
     same thing in its own leading frontmatter."""
-    from . import draft_drain
+    from .drafts import drain as draft_drain
     from . import frontmatter as fm
 
     sidecar = sidecar_for(record.path)
@@ -132,7 +132,7 @@ def note_declaration(record: Any, entry: dict[str, Any]) -> None:
     ids, where = declared_ids(record)
     if not ids:
         return
-    from .ingest import deliverables as DLV
+    from .ingest import deliverables_anchor as DLV
 
     record.drain.report.setdefault(PENDING, []).append({
         "new_id": record.slug, "old_ids": ids, "declared_in": where,
@@ -182,7 +182,7 @@ def _pairs(core: Any, decl: dict[str, Any]) -> list[tuple[str, str]]:
     """The raw pair, plus the ANCHOR pair when the old side is itself a
     drop-lane deliverable — otherwise the shelf keeps showing both versions,
     because the shelf census reads anchors, not raw sources."""
-    from .ingest import deliverables as DLV
+    from .ingest import deliverables_anchor as DLV
 
     out: list[tuple[str, str]] = []
     for old_id in decl["old_ids"]:
@@ -202,7 +202,8 @@ def _vm_may_read(core: Any, note_id: str) -> bool:
     (A-13), so a raised one must not widen what the drop lane may name. The
     ``ClassificationFilter`` is the gate ``egress.apply_gate`` wraps, minus its
     read-record tally, which a drain must not write."""
-    from . import classification, vm_ceiling
+    from . import classification
+    from .security import vm_ceiling
 
     tier = classification.clamp_to(vm_ceiling.resolved_ceiling(core.vault)[0],
                                    classification.VM_DEFAULT_MAX_TIER)
@@ -291,7 +292,7 @@ def findings(ingest_report: dict[str, Any], vault: Path) -> list[dict[str, Any]]
     A COUNT only. This text is persisted into ``.brain/notify-sent/current.json``,
     which a Cowork VM session can read, and a note id here is a document title —
     the same rule the quarantine and declassification banners follow."""
-    from .maintenance_outcomes import action_required_item
+    from ._support.outcome_items import action_required_item
 
     failed = ingest_report.get(FAILED) or []
     if not failed:
@@ -329,7 +330,7 @@ def declared_failed(conn: Any, *, cap: int = 10) -> dict[str, Any]:
         "  OR '[[' || o.id || ']]' = json_extract(n.frontmatter, '$.replaces') "
         "WHERE json_extract(n.frontmatter, '$.replaces') IS NOT NULL "
         "  AND n.is_latest_version != 'false'").fetchall()
-    from .ingest import deliverables as DLV
+    from .ingest import deliverables_anchor as DLV
 
     # A brain-zone old side is retired under the new source's ANCHOR, not the
     # source itself (`_pairs`), and that is a success (review 2026-09-29).
@@ -358,7 +359,7 @@ def related(core: Any, old_id: str, new_id: str) -> str | None:
     the caller asking for the retirement. That is DDP-01's trust guard, and
     without it the guard below is one ``capture`` call away from empty."""
     from . import versionlink as vl
-    from .ingest import deliverables as DLV
+    from .ingest import deliverables_anchor as DLV
 
     def untrusted(meta: dict[str, Any]) -> bool:
         return (str(meta.get("status", "")).strip().casefold() == "draft"
@@ -386,7 +387,7 @@ def dropzone_source(meta: dict[str, Any]) -> bool:
     which a Cowork session can write, so it never relates a pair a caller names.
     ``origin`` and ``provenance.produced_by`` are host-written; the drop lane
     cannot omit either."""
-    from .ingest import deliverables as DLV
+    from .ingest import deliverables_anchor as DLV
 
     return (str(meta.get("origin", "")).startswith("raw/originals/")
             or str(meta.get("provenance.produced_by", "")) == DLV.PRODUCED_BY)

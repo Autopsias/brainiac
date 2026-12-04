@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-from .. import cli as shared
+from . import _common as shared
 
 _emit = shared._emit
 
@@ -91,7 +91,8 @@ def _run_interview(args, ctx) -> int:
     from pathlib import Path                                  # noqa: PLC0415
 
     from .. import interview as _iv                           # noqa: PLC0415
-    from .. import interview_apply as _ia                     # noqa: PLC0415
+    from ..maintenance import interview_apply as _ia  # noqa: PLC0415
+    from ..maintenance.interview_detect import DETECTORS                  # noqa: PLC0415
 
     core = ctx.core
     today = _dt.date.fromisoformat(args.date) if args.date else None
@@ -109,7 +110,7 @@ def _run_interview(args, ctx) -> int:
     if args.apply or args.nightly:
         out["apply"] = _ia.apply_answers(core, today)
     if args.generate or args.nightly:
-        gen = _iv.generate(core, today)
+        gen = _iv.generate(core, today, detectors=DETECTORS)
         out["generate"] = gen
         if args.prompt_out and gen["keys"]:
             rows = [r for r in _iv.open_rows(_iv.read_state(core.vault))

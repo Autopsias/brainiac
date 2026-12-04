@@ -268,9 +268,9 @@ def capture(args) -> dict:
     from capture_run import _fingerprint
     from pt_stratum_diagnosis import _slug, _vault_notes
 
-    from brain.embed import get_embedder
+    from brain.retrieval.embed import get_embedder
     from brain.index import BrainIndex
-    from brain.vectors import get_backend
+    from brain.retrieval.vectors import get_backend
 
     vault = Path(args.vault).resolve()
     notes = _vault_notes(vault)

@@ -1,11 +1,26 @@
 """Index tool-query methods."""
 from __future__ import annotations
 
-from typing import Callable
+import sqlite3
+import time
+from typing import Any, Callable
 
-from ._shared import *  # noqa: F401,F403
-from ._retirement import RETIRED_PREDICATE
-from ..provenance import CONVERSATION_KEY, SENDER_KEY, header_row_fields, parse_index_frontmatter
+from .. import classification as cls_mod
+from ..index_stages.retirement import RETIRED_PREDICATE
+from ..provenance import (
+    CONVERSATION_KEY,
+    SENDER_KEY,
+    header_row_fields,
+    parse_index_frontmatter,
+)
+from ._settings import (
+    MAX_GREP_PATTERN_LEN,
+    GrepPatternError,
+    _boilerplate_patterns,
+    _matches_boilerplate_pattern,
+)
+from ._shared import stored_verdict
+from .protocols import HostBound
 
 #: PV-02: frontmatter keys ``bases_query`` may filter on beyond the fixed
 #: columns. Each maps to a ``json_extract`` over ``notes.frontmatter`` whose
@@ -53,7 +68,7 @@ def _grep_fts_query(pattern: str, terms: list[str], multi: bool, regex: bool) ->
 GREP_TOTAL_BUDGET_S = 20.0
 
 
-class _ToolMixin:
+class ToolService(HostBound):
     """Index tool-query methods."""
 
     def _grep_rows(self, include_retired: bool = False, fts_q: str | None = None) -> list[Any]:
@@ -79,16 +94,16 @@ class _ToolMixin:
         """
         live = "1" if include_retired else f"NOT {RETIRED_PREDICATE}"
         sql = ("SELECT n.id,n.title,n.classification,n.zone,n.path,n.body,"
-               f"{self._concealment_sql()},{self._frontmatter_sql()},"
+               f"{self._host._concealment_sql()},{self._host._frontmatter_sql()},"
                f"n.is_latest_version FROM notes AS n WHERE {live}")
         if fts_q is not None:  # BOUND, never interpolated
             try:
-                return self.conn.execute(  # nosec B608
+                return self._host.conn.execute(  # nosec B608
                     sql + " AND n.rowid IN (SELECT rowid FROM notes_fts"
                     " WHERE notes_fts MATCH ?)", (fts_q,)).fetchall()
             except sqlite3.OperationalError:
                 pass  # no FTS table / unparseable phrase: the full scan is always correct
-        return self.conn.execute(sql).fetchall()  # nosec B608
+        return self._host.conn.execute(sql).fetchall()  # nosec B608
 
     def _grep_snippet(self, line: str, rxs: list[Any], n: int = 160) -> str:
         """The matched line, windowed AROUND the actual match — not just the
@@ -99,7 +114,7 @@ class _ToolMixin:
         s = " ".join(line.split())
         m = None
         for rx in rxs:
-            m = self._grep_bounded_search(rx, s)
+            m = self._host._grep_bounded_search(rx, s)
             if m:
                 break
         if m is None:
@@ -116,19 +131,19 @@ class _ToolMixin:
         matches = []
         for ln in (r[5] or "").splitlines():
             over_budget()
-            if any(self._grep_bounded_search(x, ln) for x in rxs):
+            if any(self._host._grep_bounded_search(x, ln) for x in rxs):
                 matches.append(ln)
         if not matches:
             return None
         distinct = (
-            sum(1 for x in rxs if any(self._grep_bounded_search(x, ln) for ln in matches))
+            sum(1 for x in rxs if any(self._host._grep_bounded_search(x, ln) for ln in matches))
             if multi else 1
         )
         return {
             "id": r[0], "title": r[1], "classification": r[2],
-            "zone": r[3], "path": r[4], "vault_path": self._vault_path(r[4]),
+            "zone": r[3], "path": r[4], "vault_path": self._host._vault_path(r[4]),
             "match_count": len(matches), "terms_matched": distinct,
-            "snippet": self._grep_snippet(matches[0], rxs),
+            "snippet": self._host._grep_snippet(matches[0], rxs),
             "source": "grep",
             "concealment": stored_verdict(r[6]),
             **header_row_fields(r[7]),
@@ -176,13 +191,13 @@ class _ToolMixin:
         # even under MAX_GREP_PATTERN_LEN, e.g. `(a+)+$`). Refuse explicit regex
         # mode outright on the minimal build rather than silently degrading to
         # an unbounded engine (VM-reachable surface).
-        if regex and not self._grep_has_timeout():
+        if regex and not self._host._grep_has_timeout():
             raise GrepPatternError(
                 "grep --regex requires the 'regex' engine (pip install "
                 "'brainiac-cli[index]') for a bounded match timeout; "
                 "the minimal build has no ReDoS-safe regex path"
             )
-        _re = self._grep_engine()  # the timeout-capable `regex` engine when available, else stdlib re
+        _re = self._host._grep_engine()  # the timeout-capable `regex` engine when available, else stdlib re
 
         flags = _re.IGNORECASE if ignore_case else 0
         # Multi-word NATURAL-LANGUAGE handling: a literal full-question pattern
@@ -208,7 +223,7 @@ class _ToolMixin:
             except _re.error:
                 rx = _re.compile(_re.escape(pattern), flags)
             rxs = [rx]
-        rows = self._grep_rows(include_retired, _grep_fts_query(pattern, terms, multi, regex))
+        rows = self._host._grep_rows(include_retired, _grep_fts_query(pattern, terms, multi, regex))
         if max_tier is not None:
             allows = cls_mod.ClassificationFilter(max_tier=max_tier).allows
             rows = [r for r in rows if allows(r[2])]
@@ -222,7 +237,7 @@ class _ToolMixin:
                     "— use a simpler pattern")
 
         for r in rows:
-            hit = self._grep_row_hit(r, rxs, multi, _over_budget)
+            hit = self._host._grep_row_hit(r, rxs, multi, _over_budget)
             if hit is not None:
                 out.append(hit)
         out.sort(key=lambda d: (-d.get("terms_matched", 1), -d["match_count"], d["id"]))
@@ -290,7 +305,7 @@ class _ToolMixin:
                 "an unrecognised key is refused rather than dropped, because a "
                 "dropped filter returns everything and reads as an answer."
             )
-        fm_col = self._frontmatter_sql()
+        fm_col = self._host._frontmatter_sql()
         for key, val in filters.items():
             if key in _FRONTMATTER_FILTERS:
                 # `fm_col` is one of two module literals; the JSON path and the
@@ -317,16 +332,16 @@ class _ToolMixin:
             # filtered or ordered on. `brain integrity --injection` is the
             # surface that reports OVER the verdict; this one carries it.
             "SELECT id,title,classification,zone,path,type,updated,is_latest_version,"
-            f"{self._concealment_sql()}"  # nosec B608 - two module literals only
+            f"{self._host._concealment_sql()}"  # nosec B608 - two module literals only
             " FROM notes AS n"
             + (" WHERE " + " AND ".join(where) if where else "")
             + f" ORDER BY {order_col} DESC, id ASC LIMIT ?"  # nosec B608 - order_col is allowlisted above
         )
         params.append(k)
-        rows = self.conn.execute(sql, params).fetchall()
+        rows = self._host.conn.execute(sql, params).fetchall()
         keys = ["id", "title", "classification", "zone", "path", "type", "updated",
                 "is_latest_version", "concealment"]
-        return [dict(zip(keys, r)) | {"concealment": stored_verdict(r[8]), "vault_path": self._vault_path(r[4])}
+        return [dict(zip(keys, r)) | {"concealment": stored_verdict(r[8]), "vault_path": self._host._vault_path(r[4])}
                 for r in rows]
 
     def graph_expand(
@@ -342,14 +357,14 @@ class _ToolMixin:
         good enough."""
         from ..graph import graph_expand as _expand
 
-        return _expand(self.conn, seeds, depth=depth, k=k, use_ppr=use_ppr,
+        return _expand(self._host.conn, seeds, depth=depth, k=k, use_ppr=use_ppr,
                         extra_edges=extra_edges, max_tier=max_tier)
 
     def get(self, note_id: str) -> dict[str, Any] | None:
-        r = self.conn.execute(  # nosec B608 - two module literals only
+        r = self._host.conn.execute(  # nosec B608 - two module literals only
             "SELECT id,title,type,classification,zone,path,created,updated,sha256,body,"
             "is_latest_version,superseded_by,previous_version,superseded_date,"
-            f"{self._concealment_sql()},{self._frontmatter_sql()}"
+            f"{self._host._concealment_sql()},{self._host._frontmatter_sql()}"
             " FROM notes WHERE id=?",
             (note_id,),
         ).fetchone()
@@ -365,7 +380,7 @@ class _ToolMixin:
         # other key the note carries) reaches a reader of the index alone.
         return dict(zip(keys, r)) | {"concealment": stored_verdict(r[14]),
                                      "frontmatter": parse_index_frontmatter(r[15]),
-                                     "vault_path": self._vault_path(r[5])}
+                                     "vault_path": self._host._vault_path(r[5])}
 
     def recent(
         self, limit: int = 10, *, include_retired: bool = False
@@ -389,9 +404,9 @@ class _ToolMixin:
         dropped."""
         where = "" if include_retired else f"WHERE NOT {RETIRED_PREDICATE} "
         dated = "(n.updated GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*')"
-        rows = self.conn.execute(
+        rows = self._host.conn.execute(
             "SELECT n.id,n.title,n.classification,n.zone,n.path,n.updated,"
-            f"{self._concealment_sql()},{self._frontmatter_sql()} "
+            f"{self._host._concealment_sql()},{self._host._frontmatter_sql()} "
             f"FROM notes AS n {where}"
             f"ORDER BY COALESCE({dated}, 0) DESC, n.updated DESC, n.id ASC LIMIT ?",
             (limit,),
@@ -399,7 +414,7 @@ class _ToolMixin:
         keys = ["id", "title", "classification", "zone", "path", "updated",
                 "concealment"]
         return [dict(zip(keys, r)) | {"concealment": stored_verdict(r[6]),
-                                      "vault_path": self._vault_path(r[4])}
+                                      "vault_path": self._host._vault_path(r[4])}
                 | header_row_fields(r[7])
                 for r in rows]
 
@@ -408,7 +423,7 @@ class _ToolMixin:
         from ..index_stages.near_duplicates import near_duplicates
 
         return near_duplicates(
-            self,
+            self._host,
             min_score=min_score,
             neighbours=k,
             patterns=_boilerplate_patterns(),
@@ -421,7 +436,7 @@ class _ToolMixin:
         DISCOVERY-ONLY, UNFILTERED (the CLI egress-gates before surfacing)."""
         from ..graph import stale_wikilink_targets as _stale
 
-        return _stale(self.conn)
+        return _stale(self._host.conn)
 
     def revisit_sample(self, *, today: Any = None, k: int = 10) -> list[dict[str, Any]]:
         """Staleness revisit sample ranked by age x whole-corpus PageRank
@@ -431,7 +446,7 @@ class _ToolMixin:
 
         from ..graph import revisit_sample as _revisit
 
-        return _revisit(self.conn, today or _dt.date.today(), k=k)
+        return _revisit(self._host.conn, today or _dt.date.today(), k=k)
 
     def unclassified_notes(self, *, k: int = 100) -> list[dict[str, Any]]:
         """Notes whose ``classification`` is missing/empty or not a recognised
@@ -440,7 +455,7 @@ class _ToolMixin:
         row 4). UNFILTERED — note-shaped for the CLI egress gate."""
         from .. import classification as cls
 
-        rows = self.conn.execute(
+        rows = self._host.conn.execute(
             "SELECT id,title,classification,zone,path FROM notes ORDER BY id"
         ).fetchall()
         out = []
@@ -451,18 +466,18 @@ class _ToolMixin:
         return out[:k]
 
     def stats(self) -> dict[str, Any]:
-        c = self.conn
+        c = self._host.conn
         notes = int(c.execute("SELECT COUNT(*) FROM notes").fetchone()[0])
         chunks = int(c.execute("SELECT COUNT(*) FROM chunks").fetchone()[0])
         return {
             "notes": notes,
             "chunks": chunks,
-            "languages": self.language_census(),
-            "schema_version": self.get_meta("schema_version"),
-            "vector_backend": self.get_meta("vector_backend"),
-            "embed_model": self.get_meta("embed_model"),
-            "embed_dim": self.get_meta("embed_dim"),
-            "vault_fingerprint": self.get_meta("vault_fingerprint"),
-            "db": str(self.db_path),
+            "languages": self._host.language_census(),
+            "schema_version": self._host.get_meta("schema_version"),
+            "vector_backend": self._host.get_meta("vector_backend"),
+            "embed_model": self._host.get_meta("embed_model"),
+            "embed_dim": self._host.get_meta("embed_dim"),
+            "vault_fingerprint": self._host.get_meta("vault_fingerprint"),
+            "db": str(self._host.db_path),
         }
 

@@ -1,12 +1,17 @@
 """Health assessment methods for BrainCore."""
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
+
 from ._shared import (
     Any,
     _audit_status_summary,
     config,
     source_repo_root,
 )
+from .._support.core_protocols import CoreBound
 
 
 def _empty_chain_item(core: Any, maint: Any) -> "dict[str, Any] | None":
@@ -51,7 +56,7 @@ def _empty_chain_item(core: Any, maint: Any) -> "dict[str, Any] | None":
         str(log))
     # Carried forward from s04/s10b: without a notify_key this item reaches
     # `run.action_required` (folds/weekly.py) but never `degradation_findings`
-    # (maintenance_notify.py), so it never lands in `notify-sent/current.json`
+    # (maintenance/notify.py), so it never lands in `notify-sent/current.json`
     # and `brain alerts` never sees it — a finding without a channel dies in
     # the log, the same class the quarantine and declassification banners
     # were fixed for.
@@ -72,7 +77,7 @@ def _classify_skip_with_hooks(core: Any, skip: dict[str, Any], hooks: tuple[Any,
     return None
 
 
-class _CoreHealthMixin:
+class CoreHealthService(CoreBound):
     """Health assessment methods for BrainCore."""
 
     def check(self, *, dry_run: bool = False) -> dict[str, Any]:
@@ -81,25 +86,25 @@ class _CoreHealthMixin:
         status only — still a real read against the live index."""
         from .. import maintenance as maint
 
-        self._require_host("run the check ritual")
+        self._host._require_host("run the check ritual")
         auto_fixed: list[dict[str, Any]] = []
         action_required: list[dict[str, Any]] = []
         blocked: list[dict[str, Any]] = []
 
         sync_res: dict[str, Any] | None = None
         if not dry_run:
-            sync_res = self.sync(drain=True, publish=False)
+            sync_res = self._host.sync(drain=True, publish=False)
             added = sync_res.get("added", 0)
             updated = sync_res.get("updated", 0)
             deleted = sync_res.get("deleted", 0)
             if added or updated or deleted:
                 auto_fixed.append(maint.auto_fixed_item(
-                    "sync", str(self.vault),
+                    "sync", str(self._host.vault),
                     f"index reconciled +{added} ~{updated} -{deleted}"))
             drain = sync_res.get("drain", {}) or {}
             if drain.get("promoted"):
                 auto_fixed.append(maint.auto_fixed_item(
-                    "drain", str(self.capture_inbox_dir()),
+                    "drain", str(self._host.capture_inbox_dir()),
                     f"drained {drain['promoted']} pending capture(s)"))
             details = drain.get("details", {})
             skipped_list = details.get("skipped", []) if isinstance(details, dict) else []
@@ -113,9 +118,9 @@ class _CoreHealthMixin:
                 from .. import host_hooks as _host_hooks
 
                 hooks = _host_hooks.providers_with(
-                    _host_hooks.load_core_hooks(self), "classify_draft_skip",
+                    _host_hooks.load_core_hooks(self._host), "classify_draft_skip",
                 )
-                classified = _classify_skip_with_hooks(self, skip, hooks) if hooks else None
+                classified = _classify_skip_with_hooks(self._host, skip, hooks) if hooks else None
                 if classified is not None:
                     action_required.append(classified)
                     continue
@@ -135,7 +140,7 @@ class _CoreHealthMixin:
                          "retried on every drain until it is"),
                         draft_path))
                     continue
-                draft_path = str(self.capture_inbox_dir() / skip.get("draft", ""))
+                draft_path = str(self._host.capture_inbox_dir() / skip.get("draft", ""))
                 if "no-signing-key" in reason:
                     blocked.append(maint.blocked_item(
                         f"capture draft {skip.get('draft')} could not be drained",
@@ -148,7 +153,7 @@ class _CoreHealthMixin:
                         "fix the draft's frontmatter, then re-run check",
                         draft_path))
 
-        status_res = self.status()
+        status_res = self._host.status()
         return {
             "ritual": "check", "dry_run": dry_run,
             "sync": sync_res, "status": status_res,
@@ -160,18 +165,18 @@ class _CoreHealthMixin:
         READ-ONLY — safe to run under a caller's --dry-run posture too."""
         from .. import maintenance as maint
 
-        self._require_host("run the health ritual")
+        self._host._require_host("run the health ritual")
         action_required: list[dict[str, Any]] = []
         blocked: list[dict[str, Any]] = []
 
-        status_res = self.status()
+        status_res = self._host.status()
 
         audit_res: dict[str, Any] | None = None
         try:
-            audit_res = self.verify_audit()
+            audit_res = self._host.verify_audit()
             status = audit_res.get("status")
             if status == "empty":
-                empty_item = _empty_chain_item(self, maint)
+                empty_item = _empty_chain_item(self._host, maint)
                 if empty_item is not None:
                     action_required.append(empty_item)
             elif status != "ok":
@@ -180,7 +185,7 @@ class _CoreHealthMixin:
                     "chain tamper/break needs human judgment, never auto-repaired",
                     "inspect the chain errors; re-link from the last-good entry "
                     "(content drift: `brain verify-audit --check-content --json`)",
-                    str(self.audit.log_path) if self.audit else "audit chain"))
+                    str(self._host.audit.log_path) if self._host.audit else "audit chain"))
         except Exception as exc:
             blocked.append(maint.blocked_item(
                 "could not verify the audit chain",
@@ -190,7 +195,7 @@ class _CoreHealthMixin:
         selftest: dict[str, Any] = {"probe_ok": False}
         live = status_res.get("live_embedder", {})
         try:
-            hits = self.hybrid_search("brain", k=1)
+            hits = self._host.hybrid_search("brain", k=1)
             ix = status_res.get("index", {})
             selftest = {
                 "probe_ok": True, "result_count": len(hits),
@@ -240,23 +245,21 @@ class _CoreHealthMixin:
         fsync_path = repo_root / "tools" / "framework_sync.py"
         if not fsync_path.is_file():
             return None
-        import sys as _sys
-        tools_dir = str(repo_root / "tools")
-        inserted = tools_dir not in _sys.path
-        if inserted:
-            _sys.path.insert(0, tools_dir)
+        # A child process, not an import: the helper needs dev-only packaging
+        # scripts that never ship in the wheel.
         try:
-            import framework_sync as fsync  # ty: ignore[unresolved-import]
-            report = fsync.audit()
+            proc = subprocess.run(
+                [sys.executable, str(fsync_path), "--json"], cwd=str(repo_root),
+                capture_output=True, text=True, check=False, timeout=120)
+            if proc.returncode not in (0, 1):  # 0 clean, 1 drift
+                raise RuntimeError(f"exit {proc.returncode}: {proc.stderr.strip()[-300:]}")
+            report = json.loads(proc.stdout)
         except Exception as exc:
             return maint.action_required_item(
                 f"framework-sync drift audit raised: {type(exc).__name__}: {exc}",
                 "could not compare .claude/skills/ against its mirrors",
                 "inspect tools/framework_sync.py, then re-run health",
                 str(fsync_path))
-        finally:
-            if inserted and tools_dir in _sys.path:
-                _sys.path.remove(tools_dir)
         return maint.framework_sync_finding(report)
     def curate(
         self, *, dry_run: bool = False, k: int = 50, today: Any = None,
@@ -273,23 +276,23 @@ class _CoreHealthMixin:
         egress-gates every one before surfacing."""
         from .. import maintenance as maint
 
-        self._require_host("run the curate ritual")
+        self._host._require_host("run the curate ritual")
         auto_fixed: list[dict[str, Any]] = []
 
         sync_res: dict[str, Any] | None = None
         if not dry_run:
-            sync_res = self.sync(drain=False)
+            sync_res = self._host.sync(drain=False)
             added = sync_res.get("added", 0)
             updated = sync_res.get("updated", 0)
             deleted = sync_res.get("deleted", 0)
             if added or updated or deleted:
                 auto_fixed.append(maint.auto_fixed_item(
-                    "sync", str(self.vault),
+                    "sync", str(self._host.vault),
                     f"refresh-index +{added} ~{updated} -{deleted}"))
 
-        unclassified = self.index.unclassified_notes(k=k)
-        stale_links = self.index.stale_wikilink_targets()
-        revisit_sample = self.index.revisit_sample(today=today, k=10)
+        unclassified = self._host.index.unclassified_notes(k=k)
+        stale_links = self._host.index.stale_wikilink_targets()
+        revisit_sample = self._host.index.revisit_sample(today=today, k=10)
         return {
             "ritual": "curate", "dry_run": dry_run, "sync": sync_res,
             "unclassified_notes": unclassified,  # UNFILTERED
@@ -312,12 +315,12 @@ class _CoreHealthMixin:
         before surfacing (G1's explicit requirement)."""
         from .. import maintenance as maint
 
-        self._require_host("run the integrity ritual")
+        self._host._require_host("run the integrity ritual")
         blocked: list[dict[str, Any]] = []
 
         audit_res: dict[str, Any] | None = None
         try:
-            audit_res = self.verify_audit()
+            audit_res = self._host.verify_audit()
         except Exception as exc:
             blocked.append(maint.blocked_item(
                 "could not verify the audit chain",
@@ -327,14 +330,14 @@ class _CoreHealthMixin:
         audit_issue: dict[str, Any] | None = None
         _status = audit_res.get("status") if audit_res else None
         if _status == "empty":
-            audit_issue = _empty_chain_item(self, maint)
+            audit_issue = _empty_chain_item(self._host, maint)
         elif audit_res and _status != "ok":
             audit_issue = maint.action_required_item(
                 _audit_status_summary(audit_res),
                 "chain tamper/break needs human judgment, never auto-repaired",
                 "inspect the chain errors; re-link from the last-good entry "
                 "(content drift: `brain verify-audit --check-content --json`)",
-                str(self.audit.log_path) if self.audit else "audit chain")
+                str(self._host.audit.log_path) if self._host.audit else "audit chain")
 
         # M-2: `verify()` above only checks linkage + signatures over the
         # entries PRESENT in the log — deleting the tail (never re-signing)
@@ -354,10 +357,10 @@ class _CoreHealthMixin:
                 "run `brain anchor --anchor-dir <off-host-dir>` on a "
                 "schedule, then set BRAIN_ANCHOR_DIR so integrity/maintain "
                 "can check it",
-                str(self.audit.log_path) if self.audit else "audit chain")
+                str(self._host.audit.log_path) if self._host.audit else "audit chain")
         else:
             try:
-                anchor_res = self.verify_anchor(adir)
+                anchor_res = self._host.verify_anchor(adir)
             except Exception as exc:
                 blocked.append(maint.blocked_item(
                     "could not verify the off-host anchor",
@@ -375,7 +378,7 @@ class _CoreHealthMixin:
                         anchor_res.get("anchor_log", str(adir)))
 
         try:
-            pairs = self.index.near_dup(min_score=min_score, k=k)
+            pairs = self._host.index.near_dup(min_score=min_score, k=k)
         except Exception as exc:
             pairs = []
             blocked.append(maint.blocked_item(
@@ -390,7 +393,7 @@ class _CoreHealthMixin:
         # here is what arms them. UNFILTERED like `near_dup_pairs`: a finding
         # NAMES a note, so every SURFACING caller egress-gates it. `cover` is
         # the V11 coverage census — counts only, so IT is not gated.
-        rows, reads, cover = self._injection_and_reads(scan_injection, blocked)
+        rows, reads, cover = self._host._injection_and_reads(scan_injection, blocked)
 
         return {
             "ritual": "integrity", "min_score": min_score,
@@ -414,23 +417,23 @@ class _CoreHealthMixin:
         could never report a note stamped `off` or `unknown` (its hidden
         count is 0 by construction, so the `clean` skip drops it), which is
         what made the key write-only (V11, 2026-09-02)."""
-        from .. import injection_scan as _isc
+        from ..security import injection_scan as _isc
         from .. import maintenance as maint
-        from .. import read_log as _rl
+        from ..querylog import read_log as _rl
 
         rows: list[dict[str, Any]] = []
         coverage: dict[str, int] | None = None
         if scan_injection:
             try:
-                rows = _isc.scan_corpus(self.vault)
-                coverage = _isc.scan_coverage(self.vault)
+                rows = _isc.scan_corpus(self._host.vault)
+                coverage = _isc.scan_coverage(self._host.vault)
             except Exception as exc:
                 blocked.append(maint.blocked_item(
                     "concealed-instruction scan raised",
                     f"{type(exc).__name__}: {exc}",
-                    "investigate brain.injection_scan, then re-run integrity"))
+                    "investigate brain.security.injection_scan, then re-run integrity"))
         try:
-            reads = _rl.status(self.vault)
+            reads = _rl.status(self._host.vault)
         except Exception:  # fail-open: reported as available: False with a reason
             reads = {"available": False, "reason": "read-log unreadable"}
         return rows, reads, coverage
@@ -440,10 +443,10 @@ class _CoreHealthMixin:
         promotion itself stays a P-10 human gate). Candidates: ``raw/`` zone
         sources not yet promoted into a typed ``brain/`` note. UNFILTERED — the
         CLI egress-gates the candidate list before surfacing."""
-        self._require_host("run the promote-scan ritual")
-        candidates = self.index.bases_query({"zone": "raw"}, k=k)
+        self._host._require_host("run the promote-scan ritual")
+        candidates = self._host.index.bases_query({"zone": "raw"}, k=k)
         return {
             "ritual": "promote-scan",
             "candidates": candidates,  # UNFILTERED
-            "pending_drafts": self._count_pending_drafts(),
+            "pending_drafts": self._host._count_pending_drafts(),
         }

@@ -7,6 +7,11 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.22.4] — 2026-12-04
+### Fixed
+- **Answered cross-tier pairs no longer warn.** The corpus-invariants watchdog counted every pair, so `brain doctor` and the weekly summary kept reporting pairs the owner had answered "not a duplicate". Those pairs now leave the counts and are reported as "answered". An answered raise that is still cross-tier, and any pair with a missing label, stay counted.
+- **Two engine updates can no longer run at once.** A manual `brain update` (a release deploy runs one) took no lock, so it could install while the hourly auto-update installed, and the engine ended up mixed and unable to import. Every update now takes `~/.brainiac/update.lock`: a manual one waits up to 30 minutes, the hourly one defers.
+
 ## [0.22.3] — 2026-12-03
 ### Fixed
 - **A `brain-mcp` server no longer grows to about 4 GB.** Its first search loaded the embedder and the reranker into the server, which lives as long as the Claude desktop app, and macOS never gave that memory back (398 MB to 4,205 MB in one call). The models now run in a child process that exits after `BRAIN_WARM_ENGINE_IDLE_S` (default 120) idle seconds; the server stays at 100-180 MB. The first search after an idle period loads the models again. The CLI and the warm engine are unchanged.

@@ -20,6 +20,7 @@ from .shared import _floor_bytes
 
 def cross_tier_duplicates(
     conn: Any, *, cap: int = 10, detail: bool = False,
+    settled: frozenset[str] | set[str] = frozenset(),
 ) -> dict[str, Any]:
     """Documents that exist twice at DIFFERENT classifications, found by
     content (metric 5, and its undecided half metric 6).
@@ -27,8 +28,11 @@ def cross_tier_duplicates(
     Returns three numbers that are never collapsed into one:
     ``value`` (decided conflicts), ``candidates`` (undecided), and
     ``coverage`` (the fraction of the exposure population this detector can
-    fingerprint at all, with ``population`` as its stated denominator)."""
-    return _cross_tier_duplicates_impl(conn, cap=cap, detail=detail)
+    fingerprint at all, with ``population`` as its stated denominator).
+
+    ``settled`` pair keys (the owner answered "not a duplicate") leave both
+    counts and are reported as ``answered`` / ``answered_candidates``."""
+    return _cross_tier_duplicates_impl(conn, cap=cap, detail=detail, settled=settled)
 
 
 #: One scanned document: ``(id, normalized tier, RAW classification, sketch)``.
@@ -155,6 +159,21 @@ def _classify_cross_tier_matches(
     return conflicts, unclassified
 
 
+def _drop_settled(
+    records: list[dict[str, Any]], settled: frozenset[str] | set[str],
+) -> list[dict[str, Any]]:
+    """``records`` minus the settled pairs. A pair with a missing label stays:
+    no answer covers a note that asserts no classification."""
+    if not settled:
+        return records
+    from ..remediation.answers import unanswerable_pair
+    from ..remediation.exceptions_store import pair_key
+
+    return [r for r in records
+            if pair_key(r["a"], r["b"]) not in settled
+            or unanswerable_pair(r["a_tier"], r["b_tier"])]
+
+
 def _format_cross_tier_sample(record: dict[str, Any], key: str) -> str:
     """Display only — through the SAME renderer the owner-question lane uses.
 
@@ -177,17 +196,20 @@ def _format_cross_tier_sample(record: dict[str, Any], key: str) -> str:
 
 
 def _cross_tier_duplicates_impl(
-    conn: Any, *, cap: int, detail: bool,
+    conn: Any, *, cap: int, detail: bool, settled: frozenset[str] | set[str],
 ) -> dict[str, Any]:
     floor = _family_min_body()
     docs, stats = _load_cross_tier_docs(conn, floor)
     survivors = _find_cross_tier_survivors(docs)
     tokens_by_id = _load_cross_tier_tokens(conn, docs, survivors)
-    conflicts, unclassified = _classify_cross_tier_matches(docs, survivors, tokens_by_id)
+    found, undecided = _classify_cross_tier_matches(docs, survivors, tokens_by_id)
+    conflicts, unclassified = _drop_settled(found, settled), _drop_settled(undecided, settled)
     population = stats["population"]
     out: dict[str, Any] = {
         "value": len(conflicts),
         "candidates": len(unclassified),
+        "answered": len(found) - len(conflicts),
+        "answered_candidates": len(undecided) - len(unclassified),
         "population": population,
         "comparable": len(docs),
         "coverage": round(len(docs) / population, 4) if population else None,

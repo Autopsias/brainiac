@@ -97,6 +97,7 @@ from .reachability import REACHABILITY_GLOB_ENV as REACHABILITY_GLOB_ENV, unreac
 from ..ingest.guard_census import ingest_guard as ingest_guard
 from ..remediation.subfloor import subfloor_families as subfloor_families
 from ..remediation.unsigned_notes import unsigned_notes
+from ..remediation.exceptions_store import settled_pair_keys
 from .deliverables import computers as _deliverable_computers, DELIVERABLE_METRICS
 
 # The metric names, in report order. Every consumer (state, health
@@ -130,7 +131,8 @@ def corpus_invariants(conn: Any, vault: Path, *, cap: int = SAMPLE_CAP,
     def _duplicates() -> dict[str, Any]:
         if "dup" not in memo:
             try:
-                memo["dup"] = cross_tier_duplicates(conn, cap=cap)
+                memo["dup"] = cross_tier_duplicates(
+                    conn, cap=cap, settled=settled_pair_keys(vault))
             except Exception as exc:  # noqa: BLE001 — surfaced on BOTH halves
                 memo["dup"] = {"value": None, "error": f"{type(exc).__name__}: {exc}"}
         return memo["dup"]

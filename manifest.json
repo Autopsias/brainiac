@@ -702,6 +702,7 @@
     "src/brain/update/channels.py",
     "src/brain/update/engine_only.py",
     "src/brain/update/flow.py",
+    "src/brain/update/host_lock.py",
     "src/brain/update/model.py",
     "src/brain/update/plugins.py",
     "src/brain/update/pycache_cleanup.py",
@@ -782,5 +783,5 @@
     "vault/raw/2026-06-27-arctic-vs-e5-benchmark.md",
     "vault/raw/README.md"
   ],
-  "count": 781
+  "count": 782
 }

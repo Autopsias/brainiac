@@ -421,8 +421,9 @@ def phase_local_deploy(version: str, elf_build: "subprocess.Popen | None" = None
     packager = market / "tools" / "package_clients.py" if market else None
     if packager and packager.is_file() and market.resolve() != REPO_ROOT.resolve():
         _need(_run([sys.executable, str(packager)], cwd=market, timeout=600), f"packaging {market}")
+    # 3600: `brain update` first waits (up to 30 min) for an hourly auto-update.
     proc = _run([sys.executable, "-m", "brain", "update", "--json"],
-                cwd=REPO_ROOT, timeout=1800,
+                cwd=REPO_ROOT, timeout=3600,
                 env={**os.environ, "BRAINIAC_ENGINE_SRC": str(REPO_ROOT)})
     tail = proc.stdout[proc.stdout.index("{"):] if "{" in proc.stdout else ""
     try:

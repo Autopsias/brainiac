@@ -74,6 +74,7 @@ def cross_tier_candidates_entry(dup: dict[str, Any]) -> dict[str, Any]:
         return {"value": None, "error": dup["error"]}
     return {
         "value": dup.get("candidates"),
+        "answered": dup.get("answered_candidates", 0),
         "population": dup.get("population"),
         "comparable": dup.get("comparable"),
         "coverage": dup.get("coverage"),

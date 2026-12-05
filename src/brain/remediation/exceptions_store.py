@@ -192,6 +192,14 @@ def decided_pair_keys(vault: str | os.PathLike[str]) -> set[str]:
             if row.get("state") == ANSWERED_STATE and row.get("pair_key")}
 
 
+def settled_pair_keys(vault: str | os.PathLike[str]) -> set[str]:
+    """Pairs the owner answered "not a duplicate". An answered RAISE is not
+    here: if such a pair is still cross-tier, the exposure is open again."""
+    return {str(row.get("pair_key")) for row in ledger(vault)
+            if row.get("state") == ANSWERED_STATE
+            and row.get("verdict") == "settled" and row.get("pair_key")}
+
+
 def _record(vault: str | os.PathLike[str], pair: str, state: str, **extra: Any) -> None:
     _append(exceptions_dir(vault) / LEDGER_FILENAME, vault,
             {"pair_key": pair, "state": state, **extra})

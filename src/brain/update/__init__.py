@@ -32,6 +32,7 @@ from typing import Any, Callable, Optional
 
 
 from ..runtime.reexec import reexec_after_engine_move  # noqa: F401
+from .host_lock import run_exclusive
 from ..doctor.vmstaging import stage_vm_binaries, vm_binaries_verdict
 from ..setup.claude_cli import resolve_claude_bin as resolve_claude_bin
 from ..doctor import (
@@ -288,19 +289,22 @@ def run_update(
     )
     if os.environ.get('BRAIN_UPDATE_ENGINE_ONLY') == '1':
         from .engine_only import run_engine_only_flow
-        return run_engine_only_flow(engine_src=resolved_engine_src, brainiac_home=brainiac_home,
-                                    claude_home=claude_home, run=run, dry_run=dry_run,
-                                    callbacks=callbacks)
-    return run_update_flow(
-        marketplace_name=marketplace_name,
-        engine_src=resolved_engine_src,
-        brainiac_home=brainiac_home,
-        claude_home=claude_home,
-        run=run,
-        skip_capability_probe=skip_capability_probe,
-        dry_run=dry_run,
-        callbacks=callbacks,
-    )
+        flow = functools.partial(
+            run_engine_only_flow, engine_src=resolved_engine_src, brainiac_home=brainiac_home,
+            claude_home=claude_home, run=run, dry_run=dry_run, callbacks=callbacks)
+    else:
+        flow = functools.partial(
+            run_update_flow,
+            marketplace_name=marketplace_name,
+            engine_src=resolved_engine_src,
+            brainiac_home=brainiac_home,
+            claude_home=claude_home,
+            run=run,
+            skip_capability_probe=skip_capability_probe,
+            dry_run=dry_run,
+            callbacks=callbacks,
+        )
+    return flow() if dry_run else run_exclusive(brainiac_home, flow)
 
 
 # The plugin-channel steps live in update/plugins.py and the dist/model staging

@@ -239,6 +239,8 @@ def _cross_tier_extra(name: str, metric: dict[str, Any], inv_module: Any) -> str
                   f"{brief_mod._esc(metric.get('subfloor', '?'))} sub-floor, "
                   f"{brief_mod._esc(metric.get('retained_superseded', 0))} superseded "
                   f"retained, {brief_mod._esc(skipped)} excluded by design")
+    if metric.get("answered"):
+        extra += f", {brief_mod._esc(metric['answered'])} answered 'not a duplicate' (not counted)"
     return extra
 
 

@@ -10,17 +10,8 @@ from .security import attestation
 from . import config
 from . import update as brain_update
 from .lock import WriterLockBusy, vault_writer_lock, writer_lock
+from .update.host_lock import UPDATE_LOCK_FILENAME
 from ._support.core_protocols import CoreBound
-
-#: The host-global update lock (FIX-04, HARDENED:adv-2026-08-20). Update is
-#: ONE engine install shared by every vault on this host, so two vaults'
-#: hourly maintain runs deciding "available" at the same moment must not both
-#: invoke ``run_update()`` — the per-vault ``vault_writer_lock`` below only
-#: ever excludes THIS vault's own index writer, never another vault's
-#: maintain run. Held only around the retry-decide-and-apply section, never
-#: around the whole ``_maybe_auto_update`` call.
-UPDATE_LOCK_FILENAME = "update.lock"
-
 
 def _auto_update_gate() -> dict[str, Any] | None:
     """Return a disabled result unless scheduled auto-update is explicitly armed."""
@@ -270,8 +261,9 @@ class UpdateOpsService(CoreBound):
         )
         if deferred is not None:
             return deferred
-        # Host-global: two vaults' hourly maintain runs must not both apply an
-        # update at once. Busy defers exactly like a busy per-vault writer.
+        # Host-global (FIX-04): `run_update` takes this lock itself and waits;
+        # the unattended path takes it first so that busy DEFERS instead, like a
+        # busy per-vault writer.
         try:
             with writer_lock(brainiac_home / UPDATE_LOCK_FILENAME,
                              verb="update-retry", timeout=0.1):

@@ -7,6 +7,10 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.23.1] — 2026-12-06
+### Fixed
+- **Writing a note works on Windows again.** Every note write died with `module 'os' has no attribute 'fchmod'` on Windows, because the atomic write called `os.fchmod` for a 0o644 file. Earlier releases had the same fault. The new key store smoke job on Windows found it. The call is now skipped where the OS has no `fchmod`.
+
 ## [0.23.0] — 2026-12-06
 ### Added
 - **The audit signing key and the backup encryption key live in an owner-only key file, on every operating system (ADR-0017, SPEC R20).** Before, Brainiac read both keys from the macOS Keychain or the Windows Credential Manager, and Linux had no store. Now `<app-data folder>/keys/` holds `audit-signing-key.pem` and `encryption-key.b64` with owner-only permissions. A key already in the OS store is imported once, and `brain doctor` reports key custody. Managed mode reads the file and still ignores the environment and the key command. The environment and key-command sources keep working.

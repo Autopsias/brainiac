@@ -73,7 +73,7 @@ def _write_atomic_durable(
                               f"({len(view)} bytes left)")
             view = view[n:]
         os.fsync(fd)
-        if mode != 0o600:
+        if mode != 0o600 and hasattr(os, "fchmod"):   # Windows has no fchmod; its mode bits mean nothing
             os.fchmod(fd, mode)           # on the FD — the name is never re-resolved
         os.close(fd)
         closed = True

@@ -21,14 +21,10 @@
 # Logs:         $BRAIN_LOG_DIR/brief-YYYY-MM-DD.log  (30-day rotation)
 # Uninstall:    see scripts/install-brief-mac.sh or install-brief-windows.ps1
 #
-# Security note: the audit signing key is resolved AT RUNTIME by
-# resolve_signing_key() (env BRAIN_AUDIT_KEY_PEM -> keychain fallthrough).
-# The key is NEVER stored in this file, and on macOS it is no longer baked
-# into the launchd plist either — the drain reads the Keychain when it runs
-# (fails closed if locked/absent). BRAIN_AUDIT_KEY_PEM in the plist env is
-# only populated when the operator explicitly injected it at install time.
-# Windows: same — the task action carries no key; brain resolves it from the
-# Credential Manager (keyring) at runtime.
+# Security note: the audit signing key is resolved AT RUNTIME from the
+# owner-only key file (ADR-0017). It is never stored in this file, the launchd
+# plist or the Windows task action; a missing or refused key fails closed.
+# Check it with `brain keystore status`.
 #
 # Threat model: see docs/operations/s09-evidence.md § Scheduled-task threat model.
 #

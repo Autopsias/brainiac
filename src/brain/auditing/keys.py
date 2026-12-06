@@ -1,4 +1,4 @@
-"""Chain format constants, key custody and the append lock (below ``chain``).
+"""Signing-key custody (below ``chain``; format and lock live in ``primitives``).
 
 ``brain.audit`` re-exports every name here and documents the key resolution
 order. ``AuditChain`` resolves its signing key HERE, so a test that fakes the
@@ -7,114 +7,56 @@ key for an append must patch this module.
 from __future__ import annotations
 
 import contextlib
-import importlib
-import hashlib
-import json
 import logging
 import os
 import re
-import shutil
 import subprocess
-import sys
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Generator, Optional
+from typing import Callable, Generator, Optional
 
 from .. import config as _config
+from .._support.key_support import (
+    AuditError as AuditError,
+    KeyUnavailable as KeyUnavailable,
+)
+from .._support import keystore as _keystore
+from . import key_import as _key_import
+from .primitives import (  # noqa: F401  (re-export)
+    JSONL_FORMAT as JSONL_FORMAT,
+    NULL_PREV_HASH as NULL_PREV_HASH,
+    _OPTIONAL_KEYS as _OPTIONAL_KEYS,
+    _REQUIRED_KEYS as _REQUIRED_KEYS,
+    _canonical as _canonical,
+    _exclusive_lock as _exclusive_lock,
+    _public_pem_of as _public_pem_of,
+    _require_crypto as _require_crypto,
+    _sha256 as _sha256,
+)
 
 # The facade's logger name, so log routing is unchanged by the split.
 logger = logging.getLogger("brain.audit")
 
-JSONL_FORMAT = "brain-audit-chain-jsonl-v1"
-
-NULL_PREV_HASH = "0" * 64
-
-_REQUIRED_KEYS = frozenset({"format", "ts", "verb", "path", "reason", "prev_hash", "sig"})
-
-# Optional signed fields — allowed but not mandatory, so audit logs written
-# before this field existed still verify. `content_sha256` binds the exact
-# bytes written into the signature, making a post-commit edit of the note
-# detectable (AuditChain.content_drift). Backward-compatible by design.
-_OPTIONAL_KEYS = frozenset({"content_sha256"})
-
 KEYCHAIN_SERVICE_DEFAULT = "profile-a-brain-audit-key"
 
 
-class AuditError(RuntimeError):
-    pass
-
-
-class KeyUnavailable(AuditError):
-    """No signing key resolved from any OS-secret-store path. Fail closed."""
-
 # --------------------------------------------------------------------------
-# crypto
-# --------------------------------------------------------------------------
-def _require_crypto():
-    try:
-        from cryptography.hazmat.primitives.asymmetric import ed25519  # noqa: F401
-    except ImportError as exc:  # pragma: no cover
-        raise AuditError(
-            "'cryptography' is required for the audit chain "
-            "(pip install 'brainiac-cli[audit]')"
-        ) from exc
-
-
-def _sha256(text: str) -> str:
-    # `surrogateescape` ON THE WAY OUT, to match how the log is read IN.
-    # `AuditChain._lines()` decodes the log with `surrogateescape` so an
-    # undecodable byte becomes a lone surrogate instead of raising, and its
-    # docstring promises such a record surfaces as `not_canonical` /
-    # `parse_failure` rather than taking down the verification. A plain
-    # `.encode("utf-8")` here broke that promise: `verify()` ends each record
-    # with `prev_hash = _sha256(s)`, so ONE 0xff byte anywhere in the chain
-    # raised UnicodeEncodeError and aborted the whole pass, and the crash
-    # reached `brain verify-audit` and the doctor rows (found by the s08
-    # review, 2026-09-04, reproduced by appending {"corrupt":"\xff"} to a log).
-    # Round-tripping instead hashes exactly the bytes on disk, which is what a
-    # chain hash is for. Measured byte-identical to the old call for 2000/2000
-    # ordinary strings — a string with no surrogates encodes the same either
-    # way, so no existing hash moves.
-    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
-
-
-def _canonical(obj: dict) -> str:
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-
-# --------------------------------------------------------------------------
-# key custody — OS secret store, NO file fallback
+# key custody — env, command, key file, one-time OS-store import (ADR-0017)
 # --------------------------------------------------------------------------
 def _pem_from_keychain(service: str, account: str) -> Optional[bytes]:
-    if sys.platform != "darwin" or not shutil.which("security"):
+    out = _keystore.legacy_keychain(service, account)
+    if out is None:
         return None
-    try:
-        out = subprocess.run(
-            ["security", "find-generic-password", "-s", service, "-a", account, "-w"],
-            capture_output=True, timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if out.returncode != 0:
-        return None
-    text = out.stdout.decode("utf-8", "replace").strip()
+    text = out.decode("utf-8", "replace").strip()
     if "BEGIN" not in text and text and re.fullmatch(r"[0-9A-Fa-f]+", text):
         try:
             return bytes.fromhex(text)
         except ValueError:
-            return out.stdout
-    return out.stdout
+            return out
+    return out
 
 
-def _pem_from_credential_manager(service: str, account: str) -> Optional[bytes]:
-    # Windows Credential Manager via the optional `keyring` package.
-    if not sys.platform.startswith("win"):
-        return None
-    try:
-        import keyring  # type: ignore
-
-        secret = keyring.get_password(service, account)
-        return secret.encode("utf-8") if secret else None
-    except Exception:  # fail-open: keyring is optional; None means no key from this source
-        return None
+_pem_from_credential_manager = _keystore.legacy_credential_manager
 
 
 def _pem_from_cmd(cmd: str) -> bytes:
@@ -127,7 +69,8 @@ def _pem_from_cmd(cmd: str) -> bytes:
         # input; see the NOTE above and docs/SECURITY_NOTES.md.
         out = subprocess.run(cmd, shell=True, capture_output=True, timeout=20)  # noqa: S602  # nosemgrep: python.lang.security.audit.subprocess-shell-true.subprocess-shell-true
     except (OSError, subprocess.SubprocessError) as exc:
-        raise KeyUnavailable(f"BRAIN_AUDIT_KEY_CMD failed to run: {exc}") from exc
+        # never the exception text: a timeout carries the whole command, key and all
+        raise KeyUnavailable(f"BRAIN_AUDIT_KEY_CMD failed to run ({type(exc).__name__})") from None
     if out.returncode != 0 or not out.stdout.strip():
         raise KeyUnavailable(
             f"BRAIN_AUDIT_KEY_CMD failed (exit {out.returncode})"
@@ -135,55 +78,53 @@ def _pem_from_cmd(cmd: str) -> bytes:
     return out.stdout
 
 
-def resolve_signing_key():
-    """Resolve the Ed25519 private key from the OS secret store. Fail closed.
+class NoKeyFound(KeyUnavailable):
+    """No source holds a signing key (the one case where provision may mint)."""
 
-    Returns (private_key_obj, source_label). Raises KeyUnavailable if nothing
-    resolves — there is intentionally NO bare-key-file fallback.
-    """
-    _require_crypto()
-    from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
-    service = os.environ.get("BRAIN_AUDIT_KEYCHAIN_SERVICE", KEYCHAIN_SERVICE_DEFAULT)
-    account = (
-        os.environ.get("BRAIN_AUDIT_KEYCHAIN_ACCOUNT")
-        or os.environ.get("USER")
-        or os.environ.get("USERNAME")
-        or "default"
-    )
+# Where the audit log of the current caller is; asked only when a key is written.
+# A caller that names none holds the $BRAIN_VAULT or ./vault log (§4.8).
+_CALLER: ContextVar[Callable[[], Optional[Path]]] = ContextVar(
+    "brain_key_caller", default=lambda: _key_import.vault_audit_log(None))
 
-    pem: Optional[bytes] = None
-    source: Optional[str] = None
 
-    # Managed endpoints ignore ad-hoc env/shell key custody — only the OS
-    # keystore below is trusted (no PEM in a process env, no shell pipeline).
-    allow_env_custody = not _config.is_managed()
+@contextlib.contextmanager
+def _caller(own_log: Callable[[], Optional[Path]]) -> Generator[None, None, None]:
+    token = _CALLER.set(own_log)
+    try:
+        yield
+    finally:
+        _CALLER.reset(token)
 
-    env_pem = os.environ.get("BRAIN_AUDIT_KEY_PEM") if allow_env_custody else None
-    if env_pem:
-        pem, source = env_pem.encode("utf-8"), "env:BRAIN_AUDIT_KEY_PEM"
 
-    if pem is None and allow_env_custody and os.environ.get("BRAIN_AUDIT_KEY_CMD"):
-        pem, source = _pem_from_cmd(os.environ["BRAIN_AUDIT_KEY_CMD"]), "env:BRAIN_AUDIT_KEY_CMD"
+def caller_context(*, log_path: Path) -> contextlib.AbstractContextManager[None]:
+    """The caller holds this audit log; it joins the chain set (§4.8)."""
+    return _caller(lambda: Path(log_path).absolute())
 
-    if pem is None:
-        kc = _pem_from_keychain(service, account)
-        if kc:
-            pem, source = kc, f"keychain:{service}"
 
-    if pem is None:
-        cm = _pem_from_credential_manager(service, account)
-        if cm:
-            pem, source = cm, f"credential-manager:{service}"
+def vault_context(vault) -> contextlib.AbstractContextManager[None]:
+    """The caller selected this vault (``None``: ``$BRAIN_VAULT`` or ``./vault``)."""
+    return _caller(lambda: _key_import.vault_audit_log(vault))
 
-    if pem is None:
+
+@contextlib.contextmanager
+def _as_key_error() -> Generator[None, None, None]:
+    """Callers of the import and provision path catch KeyUnavailable, not OSError."""
+    try:
+        yield
+    except OSError as exc:
         raise KeyUnavailable(
-            "No audit signing key resolved. Tried, in order: $BRAIN_AUDIT_KEY_PEM, "
-            "$BRAIN_AUDIT_KEY_CMD, macOS Keychain, Windows Credential Manager. "
-            "There is NO file fallback by design — the write path fails closed. "
-            "Store the key in the OS secret store (or inject the PEM for unattended runs)."
-        )
+            f"cannot write the signing key: {exc.filename or _keystore.key_dir()}: {exc}") from exc
+
+
+def note_key_use(source: str) -> None:
+    """Record a successful signing operation (§4.11)."""
+    _keystore.record_key_use("signing", source)
+
+
+def _load_private_key(pem: bytes, source: str):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
     try:
         key = load_pem_private_key(pem, password=None)
@@ -196,71 +137,75 @@ def resolve_signing_key():
         raise KeyUnavailable(
             f"resolved key [{source}] is {type(key).__name__}, expected Ed25519PrivateKey"
         )
+    return key
+
+
+def _legacy_import() -> Optional[bytes]:
+    """Read the old OS store (only reached with no key file) and import it."""
+    identity = _keystore.legacy_identity("signing")
+    service, account = identity["service"], identity["account"]
+    for read, label in ((_pem_from_keychain, "keychain"),
+                        (_pem_from_credential_manager, "credential-manager")):
+        pem = read(service, account)
+        if pem:
+            key = _load_private_key(pem, f"{label}:{service}")
+            with _as_key_error():
+                return _key_import.import_signing(pem, key, identity, _CALLER.get()())
+    return None
+
+
+def _key_from_store():
+    """The key file (importing it first if needed). A present file is final."""
+    pem = _keystore.read_key("signing")
+    if pem is None:
+        pem = _legacy_import()
+    else:
+        mismatch = _keystore.identity_mismatch("signing")
+        if mismatch:
+            raise _keystore.KeystoreError(
+                f"{_keystore.key_path('signing')} was imported from service/account "
+                f"{mismatch[0]['service']}/{mismatch[0]['account']}, but "
+                "$BRAIN_AUDIT_KEYCHAIN_SERVICE/_ACCOUNT now name another. Fix the variables.")
+    if pem is None:
+        raise NoKeyFound(
+            "No audit signing key resolved. Tried, in order: $BRAIN_AUDIT_KEY_PEM, "
+            f"$BRAIN_AUDIT_KEY_CMD, the key file {_keystore.key_path('signing')}, macOS "
+            "Keychain, Windows Credential Manager. The write path fails closed. Run "
+            "`brain audit-key` on a new host, or restore the key file."
+        )
+    source = _keystore.source_label("signing")
+    key = _load_private_key(pem, source)
+    _key_import.recover_pending(key)
     return key, source
 
 
-@contextlib.contextmanager
-def _exclusive_lock(log_path: Path) -> Generator[None, None, None]:
-    """Cross-process exclusive lock for the append read-modify-write (F-07).
+def resolve_signing_key():
+    """Resolve the Ed25519 private key. Fail closed.
 
-    Without this, two concurrent writers can both read the same last entry and
-    emit two entries with an identical prev_hash, breaking the chain (the exact
-    race that hit the owner vault on 2026-06-21). Holds a lock on a sidecar
-    ``<log>.lock`` for the whole compute-prev-hash + append section.
-
-    Best-effort on exotic platforms with neither fcntl nor msvcrt (documented),
-    but covered on macOS/Linux (host) and Windows.
+    Returns (private_key_obj, source_label): env PEM, key command (both ignored
+    in managed mode), key file, one-time legacy import. Raises KeyUnavailable if
+    nothing resolves. It never mints a key.
     """
-    lock_path = log_path.with_name(log_path.name + ".lock")
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    # Owner-only and never through a symlink, same as the log it guards
-    # (M-7, low finding "audit files are world-readable"). Not O_TRUNC:
-    # nothing is ever written here, the file exists only to be flocked, and
-    # truncating through a planted name is exactly what O_NOFOLLOW is for.
-    flags = os.O_RDWR | os.O_CREAT
-    for name in ("O_CLOEXEC", "O_NOFOLLOW", "O_NOINHERIT", "O_BINARY"):
-        flags |= getattr(os, name, 0)
-    fd = os.open(str(lock_path), flags, _config.SECURE_FILE_MODE)
+    _require_crypto()
+    # Managed endpoints ignore ad-hoc env/shell key custody.
+    if not _config.is_managed():
+        env_pem = os.environ.get("BRAIN_AUDIT_KEY_PEM")
+        if env_pem:
+            source = "env:BRAIN_AUDIT_KEY_PEM"
+            return _load_private_key(env_pem.encode("utf-8"), source), source
+        if os.environ.get("BRAIN_AUDIT_KEY_CMD"):
+            source = "env:BRAIN_AUDIT_KEY_CMD"
+            return _load_private_key(_pem_from_cmd(os.environ["BRAIN_AUDIT_KEY_CMD"]), source), source
+    return _key_from_store()
+
+
+def mint_key_file(pem: bytes) -> dict:
+    """Provision's write: ``created``, ``present`` or ``refused``."""
+    key = _load_private_key(pem, "new")
     try:
-        os.fchmod(fd, _config.SECURE_FILE_MODE)
-    except (OSError, AttributeError):
-        pass  # Windows / exotic fs: the mode bits are best-effort there
-    locked_with = None
-    try:
-        try:
-            import fcntl
-
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            locked_with = "fcntl"
-        except ImportError:
-            try:
-                msvcrt: Any = importlib.import_module("msvcrt")  # Windows-only module
-
-                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-                locked_with = "msvcrt"
-            except Exception:  # fail-open: best-effort lock; locked_with=None records that none was taken
-                logger.warning("audit lock not taken (msvcrt locking failed); writing unlocked", exc_info=True)
-                locked_with = None  # best-effort fallback
-        yield
-    finally:
-        if locked_with == "fcntl":
-            import fcntl
-
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        elif locked_with == "msvcrt":
-            try:
-                msvcrt: Any = importlib.import_module("msvcrt")
-
-                os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-            except Exception:  # fail-open: unlock failure is harmless, the fd is closed next
-                pass
-        os.close(fd)
-
-
-def _public_pem_of(key) -> bytes:
-    from cryptography.hazmat.primitives import serialization
-
-    return key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
+        with _as_key_error():
+            created = _key_import.provision(pem, key.public_key(), _CALLER.get()())
+    except KeyUnavailable as exc:
+        return {"status": "refused", "reason": str(exc)}
+    source = _keystore.source_label("signing")
+    return {"status": "created" if created else "present", "source": source}

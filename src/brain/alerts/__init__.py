@@ -172,6 +172,18 @@ def wiring_alerts() -> list[dict[str, str]]:
 
 
 # ---------------------------------------------------------------------------
+def keystore_alerts() -> list[dict[str, str]]:
+    """One line when a job would fail closed on its key (ADR-0017): file reads only."""
+    from .._support import keystore
+
+    found = keystore.record_findings()
+    if not found:
+        return []
+    names = ", ".join(sorted({f["finding"] for f in found}))
+    return [_alert("keystore", f"key store: {len(found)} finding(s) ({names}) — "
+                   "run `brain doctor`")]
+
+
 # Per-vault sources — on the shared mount, so BOTH roles read them
 # ---------------------------------------------------------------------------
 
@@ -467,7 +479,7 @@ def collect(
         alerts += update_alerts(home, today)
         alerts += staging_alerts(home)
         alerts += synthesis_alerts(home, today) + retrieval_watch_alerts(home, today)
-        alerts += wiring_alerts()
+        alerts += wiring_alerts() + keystore_alerts()
         vaults = host_vaults(home)
         if not vaults and vault:
             vaults = [Path(vault)]

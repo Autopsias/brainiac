@@ -22,13 +22,16 @@ import hashlib
 import io
 import json
 import os
+import posixpath
 import tarfile
+import tempfile
 import time
 from dataclasses import asdict, dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .. import config
+from .._support import keystore
 from ..security import encryption as enc
 
 EXCLUDE_DIRS = {".brain", ".git", "__pycache__", ".pytest_cache"}
@@ -64,14 +67,23 @@ def _included(path: Path, vault: Path) -> bool:
     return not any(part in EXCLUDE_DIRS for part in rel.parts)
 
 
+def _key_folders() -> list[Path]:
+    """The current key folder and every earlier one a key-use record names (ADR-0017 §4.11)."""
+    return [f for f in {keystore.key_dir(), *keystore.recorded_key_folders()} if f.is_dir()]
+
+
 def _build_tar_gz(vault: Path) -> tuple[bytes, int]:
     """Deterministic-ish gzip tar of vault Markdown truth. Returns (bytes, file_count)."""
     buf = io.BytesIO()
     count = 0
     # mtime fixed so the gzip header is stable across runs of the same content.
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for p in sorted(vault.rglob("*")):
-            if p.is_file() and _included(p, vault):
+        keys, skipped = _key_folders(), []
+        for p in sorted(vault.rglob("*")):  # a folder sorts before its contents
+            if p.is_dir() and any(os.path.samefile(p, k) for k in keys):
+                skipped.append(p)  # the key never travels with what it encrypts
+            elif (p.is_file() and _included(p, vault) and not keystore.is_key_file_name(p.name)
+                  and not any(s in p.parents for s in skipped)):  # names: a folder no record names
                 tar.add(p, arcname=str(p.relative_to(vault)))
                 count += 1
     return buf.getvalue(), count
@@ -90,6 +102,17 @@ def create_backup(vault: Path, dest_dir: Path, *, name: str | None = None,
     dest_dir = Path(dest_dir)
     if not vault.is_dir():
         raise FileNotFoundError(f"vault not found: {vault}")
+    real = vault.resolve()
+    for keys in _key_folders():
+        if any(os.path.samefile(p, keys) for p in (real, *real.parents)):
+            raise ValueError(f"refusing to back up {vault}: it is in the key folder {keys}")
+    target = dest_dir.resolve()
+    # the configured folders, present or not: creating one here would leave it open
+    for keys in {keystore.key_dir(), *keystore.recorded_key_folders()}:
+        folder = keys.resolve()
+        if any(p == folder or (p.exists() and folder.exists() and os.path.samefile(p, folder))
+               for p in (target, *target.parents)):
+            raise ValueError(f"refusing to write a backup into the key folder {keys}")
     dest_dir.mkdir(parents=True, exist_ok=True)
 
     plaintext, file_count = _build_tar_gz(vault)
@@ -174,6 +197,52 @@ def _reject_unsafe_member_pre312(member: "tarfile.TarInfo", dest_dir: Path) -> N
             )
 
 
+def _check_members(members: "list[tarfile.TarInfo]", dest_dir: Path) -> None:
+    """Every refusal restore makes, made before anything is extracted."""
+    files: set[str] = set()
+    folders: set[str] = set()
+    for member in members:
+        # Member names are "/" paths on every host; os.path would use "\" on Windows.
+        path = PurePosixPath(posixpath.normpath(member.name))
+        if member.islnk() and str(PurePosixPath(posixpath.normpath(member.linkname))) not in files:
+            raise ValueError(f"hard link {member.name!r} names no earlier file member")
+        folders.update(str(p) for p in path.parents)
+        (folders if member.isdir() else files).add(str(path))
+        if files & folders:  # extraction would fail half-way: one name, file and folder
+            raise ValueError(f"archive member {member.name!r} clashes with a file or folder")
+        # Name-based traversal guard runs on EVERY interpreter — belt and
+        # suspenders alongside filter="data" on 3.12+, the sole guard pre-3.12.
+        _member_target_or_raise(member, dest_dir)
+        if _HAS_TAR_DATA_FILTER:
+            tarfile.data_filter(member, str(dest_dir))
+        else:
+            _reject_unsafe_member_pre312(member, dest_dir)
+
+
+def archive_file(manifest: Path) -> Path:
+    """The archive a manifest's proof reads: the copy beside it, else the recorded one."""
+    data = json.loads(Path(manifest).read_text(encoding="utf-8"))
+    beside = Path(manifest).parent / Path(data["archive"]).name
+    return beside if beside.is_file() else Path(data["archive"])
+
+
+def archive_proof(manifest: Path, key: bytes) -> bool:
+    """ADR-0017 §5 archive proof: True only when ``key`` decrypts the manifest's
+    archive, the plaintext digest equals the manifest's AND restore would accept
+    every member. Writes no plaintext."""
+    try:
+        data = json.loads(Path(manifest).read_text(encoding="utf-8"))
+        plaintext = enc.decrypt_bytes(archive_file(manifest).read_bytes(), key=key)
+        if hashlib.sha256(plaintext).hexdigest() != data["plaintext_sha256"]:
+            return False
+        with tarfile.open(fileobj=io.BytesIO(plaintext), mode="r:gz") as tar:
+            _check_members(tar.getmembers(), Path(tempfile.gettempdir()) / "brain-archive-proof")
+        return True
+    except (OSError, EOFError, ValueError, KeyError, TypeError, tarfile.TarError,
+            enc.EncryptionError):
+        return False
+
+
 def restore_backup(archive: Path, dest_dir: Path) -> dict[str, Any]:
     """Restore a backup archive into ``dest_dir`` (decrypting if needed).
 
@@ -199,12 +268,7 @@ def restore_backup(archive: Path, dest_dir: Path) -> dict[str, Any]:
 
     with tarfile.open(fileobj=io.BytesIO(plaintext), mode="r:gz") as tar:
         members = tar.getmembers()
-        for member in members:
-            # Name-based traversal guard runs on EVERY interpreter — belt and
-            # suspenders alongside filter="data" on 3.12+, the sole guard pre-3.12.
-            _member_target_or_raise(member, dest_dir)
-            if not _HAS_TAR_DATA_FILTER:
-                _reject_unsafe_member_pre312(member, dest_dir)
+        _check_members(members, dest_dir)
 
         if _HAS_TAR_DATA_FILTER:
             tar.extractall(dest_dir, filter="data")  # nosec B202 - safe filter + pre-validated above

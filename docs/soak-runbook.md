@@ -2,7 +2,7 @@
 
 The soak vault is a throwaway vault outside the repo at `~/brainiac-soak-vault`,
 already scaffolded and keyed (`brain init --full --apply --no-register-tasks`,
-audit key present in Keychain under `profile-a-brain-audit-key`, index built,
+audit key present in the key file (check: `brain keystore status`), index built,
 snapshot published). It is isolated from the shared nightly task and from any
 real vault — nothing here risks real data. See `_evidence/soak/scaffold-status.json`
 for the provisioning proof.

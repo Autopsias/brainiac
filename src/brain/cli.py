@@ -50,6 +50,8 @@ FINAL stage before stdout. A harness self-discovers the whole contract from
                                             # key, or an exported PUBLIC key
                                             # (external verification)   [HOST]
     brain audit-pubkey [--out FILE]        # export the audit PUBLIC key [HOST]
+    brain keystore status|migrate          # where each key lives; move it into its
+                                            # owner-only key file (ADR-0017)  [HOST]
     brain vm-egress-tier [TIER]            # set/remove the HOST-SIGNED VM
                                             # egress ceiling — the only way to
                                             # raise it (VULN-3386)     [HOST]
@@ -459,7 +461,13 @@ def _main(argv: list[str] | None = None) -> int:
     # later call or a direct _filter_dicts caller in the same process.
     _common._SUPPRESS_ELEVATION_HINT = role == config.ROLE_VM
     try:
-        rc = run_cmd()
+        if vault := getattr(args, "vault", None):  # a read-only resolve checks its log too
+            from .auditing import keys as audit_keys
+
+            with audit_keys.vault_context(vault):
+                rc = run_cmd()
+        else:
+            rc = run_cmd()
     except BaseException:
         _crr.settle_for(core, role, args, started)
         raise

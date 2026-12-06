@@ -50,6 +50,9 @@ TODAY="${BRAIN_WATCH_TODAY:-$(date +%F)}"
 OUT="${BRAIN_WATCH_OUT:-$RUNS/retrieval-watch-$TODAY.json}"
 CAPTURE_SCRIPT="${BRAIN_WATCH_CAPTURE_SCRIPT:-$REPO/eval/capture_run.py}"
 # `brain alerts` reads this; hot.md alone is a log nobody has to open.
+# A busy Mac passed the 30 s default and the monthly run ended with no result (2026-12-05).
+# The limit only bounds the wait; it does not change the ranking.
+export BRAIN_RERANK_TIMEOUT_S="${BRAIN_RERANK_TIMEOUT_S:-180}"
 STATE="${BRAIN_WATCH_STATE:-$HOME/.brain/retrieval-watch-state.json}"
 state() { mkdir -p "$(dirname "$STATE")"; printf '{"at": "%s", "verdict": "%s", "run": "%s"}\n' "$TODAY" "$1" "$(basename "$OUT")" > "$STATE"; }
 HOT="${BRAIN_WATCH_HOT:-$VAULT/.brain/memory/hot.md}"

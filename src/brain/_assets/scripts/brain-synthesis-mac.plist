@@ -23,6 +23,7 @@
     <dict>
         <key>BRAIN_LOG_DIR</key>
         <string>HOME_DIR/.brain/logs</string>
+        <!-- APP_DATA_ENTRY -->
         <key>PATH</key>
         <string>HOME_DIR/.local/bin:HOME_DIR/.brainiac/venv/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
     </dict>

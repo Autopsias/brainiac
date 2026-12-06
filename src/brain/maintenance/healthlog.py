@@ -322,6 +322,10 @@ HEALTH_TREND_MIN_BASELINE_DAYS = 2
 # held 8 samples and the finding was gone. Median-reduced metrics wait for
 # enough of the day to have happened.
 HEALTH_TREND_MIN_CURRENT_SAMPLES = 4
+# No latency warning while the day's median is under this. A tiny vault's 9.6 ms
+# -> 14.7 ms is +53% and nothing anyone can feel: it fired on 9 of 30 days, every
+# median at or under 30 ms (measured 2026-12-05).
+HEALTH_TREND_LATENCY_FLOOR_MS = 100.0
 
 # Correction 5 — per-metric daily-bucket reducer. A single generic
 # "representative" (e.g. always "last") would average/suppress a real

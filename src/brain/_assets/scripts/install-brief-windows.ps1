@@ -9,10 +9,9 @@
 # Uninstall:
 #   Unregister-ScheduledTask -TaskName "brain-daily-brief" -Confirm:$false
 #
-# Threat model: the signing key lives in Windows Credential Manager (service
-# profile-a-brain-audit-key) and is resolved AT RUNTIME by the brain process
-# itself (audit.py resolve_signing_key(), env -> keyring fallthrough). It is
-# NEVER embedded in this script, the task action, or the task XML. See
+# Threat model: the signing key lives in an owner-only key file (ADR-0017) and is
+# resolved AT RUNTIME by the brain process itself (check: brain keystore status).
+# It is NEVER embedded in this script, the task action, or the task XML. See
 # docs/operations/s09-evidence.md section Scheduled-task threat model.
 param(
     [Parameter(Mandatory=$true)]
@@ -37,6 +36,37 @@ if ([string]::IsNullOrEmpty($TaskName)) {
     $TaskName = "brain-daily-brief-" + $hash.Substring(0, 8)
 }
 
+# The task does not inherit this shell. ONE absolute app-data (key) folder serves the
+# key check below and the task; unset keeps what the installed task carries.
+$appData = $env:BRAIN_APP_DATA_DIR
+if (-not $appData) {
+    $installed = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($installed) {
+        $found = [regex]::Match((($installed.Actions | ForEach-Object { $_.Arguments }) -join "`n"),
+                                "\`$env:BRAIN_APP_DATA_DIR = '((?:[^']|'')*)'")
+        if ($found.Success) { $appData = $found.Groups[1].Value.Replace("''", "'") }
+    }
+}
+if ($appData) {
+    if ($appData -notmatch '^([A-Za-z]:[\\/]|\\\\)') {
+        Write-Host "BRAIN_APP_DATA_DIR must be an absolute path: no task was installed or changed."
+        exit 3
+    }
+    $appData = [System.IO.Path]::GetFullPath($appData)
+    $env:BRAIN_APP_DATA_DIR = $appData
+}
+
+# Audit signing key file: create-if-absent (never rotates); the job reads it at
+# runtime, so nothing key-shaped goes into the task action below. A native
+# non-zero exit does not throw: check it, and touch no task without a key file.
+# Exit 3 = key refused, nothing changed (provisioning reads it).
+& $BrainExe --vault $VaultPath audit-key
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "No audit key file: no task was installed or changed."
+    Write-Host "Existing key elsewhere: run '$BrainExe keystore migrate', then run this again."
+    exit 3
+}
+
 # One-time migration off the legacy SHARED task name.
 if ($TaskName -ne $LegacyTask) {
     $existing = Get-ScheduledTask -TaskName $LegacyTask -ErrorAction SilentlyContinue
@@ -48,17 +78,6 @@ if ($TaskName -ne $LegacyTask) {
 
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
-# Audit signing key: provision create-if-absent (never rotates) into the
-# Credential Manager via the engine; the drain resolves it at runtime, so
-# nothing key-shaped goes into the task action below.
-try {
-    & $BrainExe audit-key
-} catch {
-    Write-Warning "audit-key provisioning failed: $_"
-    Write-Warning "Captures will not be drained (drain fails closed, unsigned)."
-    Write-Warning "Run '$BrainExe audit-key' manually later - no reinstall needed."
-}
-
 $logFile = "$LogDir\brief-$(Get-Date -Format 'yyyy-MM-dd').log"
 
 # Task action: the `maintain` umbrella -- sync --publish + brief, PLUS the
@@ -66,8 +85,24 @@ $logFile = "$LogDir\brief-$(Get-Date -Format 'yyyy-MM-dd').log"
 # 1st=graphify-documented-only). This is THE single sanctioned OS task
 # (`brain-nightly`, routines/manifest.json THE LOCK) -- see
 # src/brain/core/ BrainCore.maintain. routines/manifest.json id "brain-nightly".
+# The task does not inherit this shell: carry the app-data (key) folder the check used,
+# and the legacy key-store NAMES (never a key) it ran with.
+$appDataLine = ""
+if ($appData) {
+    $appDataLine = '$env:BRAIN_APP_DATA_DIR = ''' + $appData.Replace("'", "''") + "'"
+}
+$identityLines = @()
+foreach ($name in 'BRAIN_AUDIT_KEYCHAIN_SERVICE', 'BRAIN_AUDIT_KEYCHAIN_ACCOUNT',
+                  'BRAIN_ENCRYPTION_KEYCHAIN_SERVICE', 'BRAIN_ENCRYPTION_KEYCHAIN_ACCOUNT') {
+    $value = [Environment]::GetEnvironmentVariable($name)
+    if ($value) { $identityLines += ('$env:' + $name + " = '" + $value.Replace("'", "''") + "'") }
+}
+$identityLine = $identityLines -join "`n"
+
 $scriptBlock = @"
 `$env:BRAIN_VAULT = '$VaultPath'
+$appDataLine
+$identityLine
 `$log = '$LogDir\brief-' + (Get-Date -Format 'yyyy-MM-dd') + '.log'
 '=== brain-daily-brief / brain-nightly ' + (Get-Date -Format 'yyyy-MM-ddTHH:mm:ssZ') + ' ===' | Out-File -Append -FilePath `$log
 & '$BrainExe' maintain --json 2>&1 | Out-File -Append -FilePath `$log

@@ -18,15 +18,12 @@
         <string>SCRIPTS_DIR/brain-brief.sh</string>
     </array>
 
-    <!-- BRAIN_VAULT and BRAIN_AUDIT_KEY_PEM are substituted by install-brief-mac.sh.
-         The signing key is read from the macOS Keychain at install time and written
-         here; it is never stored in the source tree. -->
+    <!-- BRAIN_VAULT is substituted by install-brief-mac.sh. No key is written
+         here: each run reads the owner-only key file (ADR-0017). -->
     <key>EnvironmentVariables</key>
     <dict>
         <key>BRAIN_VAULT</key>
         <string>VAULT_PATH</string>
-        <key>BRAIN_AUDIT_KEY_PEM</key>
-        <string>AUDIT_KEY_PEM_PLACEHOLDER</string>
         <key>BRAIN_LOG_DIR</key>
         <string>HOME_DIR/.brain/logs</string>
         <!-- Workspace sweep sources (WSP-01, optional): os.pathsep-separated
@@ -36,6 +33,7 @@
              Empty = sweep disabled. Set per vault at install time. -->
         <key>BRAIN_WORKSPACE_SWEEP_DIRS</key>
         <string>SWEEP_DIRS_PLACEHOLDER</string>
+        <!-- APP_DATA_ENTRY -->
     </dict>
 
     <!-- HOURLY (owner decision 2026-07-11: ingestion is frequent — a

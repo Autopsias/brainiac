@@ -83,6 +83,21 @@ else
   BRAIN_DIR="$VAULT/.brain"
 fi
 
+# No key file may be in, or be copied into, the folder Cowork attaches (ADR-0017
+# §4.12). Both layouts, before the first write; names only, no file is read.
+_key_hit="$( { find "$WORKSPACE_ROOT" "$VAULT" \( -iname audit-signing-key.pem -o -iname encryption-key.b64 -o -iname '.keystore-staging-*' \) -print
+              find -L "$MODEL_SRC" \( -iname audit-signing-key.pem -o -iname encryption-key.b64 -o -iname '.keystore-staging-*' \) -print
+              # the model copy follows links, so the target name of a link counts too
+              find -L "$MODEL_SRC" -type f -print0 | while IFS= read -r -d '' _f; do
+                if [ -L "$_f" ]; then readlink -f "$_f"; fi
+              done | grep -i -E '/(audit-signing-key\.pem|encryption-key\.b64|\.keystore-staging-[^/]*)$'
+            } 2>/dev/null | head -n 1 || true)"
+if [ -n "$_key_hit" ]; then
+  echo "[install] REFUSED: a key file would be on the Cowork mount: $_key_hit" >&2
+  echo "          Move the key folder out of that tree and re-run." >&2
+  exit 2
+fi
+
 # Where the read-only snapshot is published. Co-located: unchanged, inside the
 # staging root. RELOCATED: the snapshot is a full note-body corpus (measured on
 # the live mount 2026-08-29: 3105 notes carry a non-empty body, recoverable with
@@ -402,7 +417,7 @@ mv -f "$SNAP_RECORD_TMP" "$SNAPSHOT_DEST/export-snapshot.json"
 # (c1b) EXC-03: stage the pinned verification identity (public key +
 # vault_id) the Cowork VM's `brain --role vm alerts` checks the signed
 # exceptions.json summary against. Run under $HOST_PY so it can resolve the
-# audit signing key (OS keychain / Credential Manager) -- never available to
+# audit signing key (owner-only key file) -- never available to
 # the VM leg. Best-effort: a failure here means the VM will report the
 # exceptions summary `unreachable` until this vault's audit key exists and
 # this installer re-runs, never a silent security regression.

@@ -7,6 +7,20 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.23.0] — 2026-12-06
+### Added
+- **The audit signing key and the backup encryption key live in an owner-only key file, on every operating system (ADR-0017, SPEC R20).** Before, Brainiac read both keys from the macOS Keychain or the Windows Credential Manager, and Linux had no store. Now `<app-data folder>/keys/` holds `audit-signing-key.pem` and `encryption-key.b64` with owner-only permissions. A key already in the OS store is imported once, and `brain doctor` reports key custody. Managed mode reads the file and still ignores the environment and the key command. The environment and key-command sources keep working.
+- **Key files stay out of every copy that leaves the host.** The export, the backup, the restore and the Cowork staging refuse a key file, a link to one, and a folder that holds one. The engine records each key folder it uses, and the uninstall skill keeps `~/.brainiac` while the workspace registry has entries.
+
+### Fixed
+- **The uninstall cleanup had an inverted exit code.** It removed `~/.brainiac` when workspace entries remained and kept it when the list was empty.
+- **A blank `BRAIN_AUDIT_KEY_PEM` plist entry no longer counts as a key, and one unreadable workspace registry no longer aborts a re-stage.** No writer saves over a registry it cannot parse. The restore name-clash check reads member names as `/` paths on every host.
+- **No search-latency warning under a 100 ms daily median.** A 51-note vault times its self-test at about 10 ms, so a busy Mac raised `trend:selftest_ms` on 9 of 30 days. The percentage is now not reported under 100 ms.
+- **The monthly retrieval watch waits 180 s for the reranker.** One slow query passed the 30 s default and the run ended with no result. A value already in the environment still wins.
+
+### Known limits
+- A copy or a hard link of a key file under another name is not detected by the export, backup and Cowork checks. A model folder changed between the check and the copy is not caught. Windows and a real Keychain import were not run in this release.
+
 ## [0.22.4] — 2026-12-04
 ### Fixed
 - **Answered cross-tier pairs no longer warn.** The corpus-invariants watchdog counted every pair, so `brain doctor` and the weekly summary kept reporting pairs the owner had answered "not a duplicate". Those pairs now leave the counts and are reported as "answered". An answered raise that is still cross-tier, and any pair with a missing label, stay counted.

@@ -431,6 +431,22 @@ run: writes refused everywhere except one named folder, reads of the vault and t
 It is an operating-system control. A working directory, a branch, a git worktree and Claude
 Code's own sandbox settings were each probed on 2026-09-18 and none of them is one.
 
+## Key custody
+
+**Key file** — the owner-only file that holds a key under the app-data folder
+(`<_app_data_base()>/keys/`: `audit-signing-key.pem` for the signing key,
+`encryption-key.b64` for the encryption key). ADR-0017.
+
+**OS key store** — the macOS Keychain or the Windows Credential Manager. A legacy
+source only: Brainiac reads it once to import a key and never writes to it.
+
+**Legacy import** — the one-time copy of a key from the OS key store into the key
+file. After it, a key the store created or imported is used only as re-read from the file;
+in unmanaged mode an env value or key command still comes first (A1).
+
+**Managed mode** — an install where only the key file can provide a key
+(`$BRAIN_MANAGED=1`); env and command sources are ignored.
+
 ## Public product
 
 **COS** — the Chief of Staff: the private email assistant (nightly mailbox run, drafts, morning

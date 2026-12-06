@@ -35,8 +35,9 @@ index exists, because it only touches files and runs subprocesses. In order:
 3. **Seeds and indexes an empty vault.** Three sample notes, then the index,
    so the first search works. A vault that already holds notes is left as it
    is; run `brain rebuild` once to index it.
-4. **Provisions the audit signing key** in the OS secret store, only when
-   none exists. It never rotates a key.
+4. **Provisions the audit signing key** in an owner-only key file, only when
+   none exists. It never rotates a key. A host with a key in an older place
+   runs `brain keystore migrate` first.
 5. **Registers the maintenance task** on the host: a `launchd` job on macOS
    (`com.brainiac.nightly.<id>`) or a scheduled task on Windows
    (`brain-daily-brief-<id>`). The `<id>` comes from the vault path, so two

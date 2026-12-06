@@ -48,11 +48,10 @@ def _run_engine(vault: Path, argv: list[str], *, timeout: int,
     out: dict[str, Any] = {"ok": proc.returncode == 0, "exit": proc.returncode}
     if proc.returncode != 0:
         out["stderr"] = (proc.stderr or "").strip()[-500:]
-    else:
-        try:
-            out["report"] = json.loads(proc.stdout)
-        except (json.JSONDecodeError, TypeError):
-            pass
+    try:  # a refusal prints its report too, then exits non-zero
+        out["report"] = json.loads(proc.stdout)
+    except (json.JSONDecodeError, TypeError):
+        pass
     return out
 
 

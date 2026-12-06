@@ -6,14 +6,24 @@ Tuning knobs (thresholds, windows, retention days, caps, model names) are plain 
 
 Generated from the s06 census; the *Default / read line* column quotes the first source line that reads the name.
 
+## Legacy key-store names
+
+The four `BRAIN_*_KEYCHAIN_*` variables have two uses (ADR-0017 §4.10). Before a
+key file exists, they select the old OS-store entry that the one-time import
+reads. After the import, an explicitly set service or account is checked against
+the recorded identity. A changed value makes key resolution refuse, and so does
+removing a recorded custom setting. Removing a variable that named the built-in
+service does not. One exception: an account that falls back to `$USER` is not
+compared, because launchd jobs can run without `$USER`.
+
 ## Deployment settings
 
 | Name | What it changes | Default / read line | Where it is read |
 |---|---|---|---|
 | `BRAIN_ANCHOR_DIR` | a folder | `override = os.environ.get("BRAIN_ANCHOR_DIR")` | src/brain/config_hostpaths.py:449 |
 | `BRAIN_APP_DATA_DIR` | a folder | ```$BRAIN_APP_DATA_DIR`` is the other half of that pair: it moves the BASE and` | src/brain/config.py:18 |
-| `BRAIN_AUDIT_KEYCHAIN_ACCOUNT` | keychain account name | `os.environ.get("BRAIN_AUDIT_KEYCHAIN_ACCOUNT")` | src/brain/audit.py:183 |
-| `BRAIN_AUDIT_KEYCHAIN_SERVICE` | keychain item used to fetch a secret | `KEYCHAIN_SERVICE="${BRAIN_AUDIT_KEYCHAIN_SERVICE:-profile-a-brain-audit-key}"` | scripts/install-brief-mac.sh:60 |
+| `BRAIN_AUDIT_KEYCHAIN_ACCOUNT` | legacy key-store account (see below) | `os.environ.get("BRAIN_AUDIT_KEYCHAIN_ACCOUNT")` | src/brain/audit.py:183 |
+| `BRAIN_AUDIT_KEYCHAIN_SERVICE` | legacy key-store item (see below) | `KEYCHAIN_SERVICE="${BRAIN_AUDIT_KEYCHAIN_SERVICE:-profile-a-brain-audit-key}"` | scripts/install-brief-mac.sh:60 |
 | `BRAIN_AUDIT_KEY_CMD` | encryption or audit key source | `2. ``$BRAIN_AUDIT_KEY_CMD``  — shell command whose stdout is the PEM` | src/brain/audit.py:14 |
 | `BRAIN_AUDIT_KEY_PEM` | encryption or audit key source | `AUDIT_KEY="${BRAIN_AUDIT_KEY_PEM:-}"` | scripts/install-brief-mac.sh:67 |
 | `BRAIN_BIN` | a program path | `BRAIN_BIN="${BRAIN_BIN:-}"` | scripts/brain-brief.sh:51 |
@@ -31,8 +41,8 @@ Generated from the s06 census; the *Default / read line* column quotes the first
 | `BRAIN_EMBED_ONNX_DIR` | model folder | `or os.environ.get("BRAIN_EMBED_ONNX_DIR")` | src/brain/embed_onnx.py:238 |
 | `BRAIN_EMBED_PROVIDERS` | execution providers | `gate ran on). On Apple Silicon, ``$BRAIN_EMBED_PROVIDERS=CoreMLExecutionProvider``` | src/brain/embed.py:69 |
 | `BRAIN_ENCRYPTION_KEY` | encryption or audit key source | `from_env:   $BRAIN_ENCRYPTION_KEY  (base64 of 32 raw bytes)` | src/brain/encryption.py:16 |
-| `BRAIN_ENCRYPTION_KEYCHAIN_ACCOUNT` | keychain account name | `os.environ.get("BRAIN_ENCRYPTION_KEYCHAIN_ACCOUNT")` | src/brain/encryption.py:132 |
-| `BRAIN_ENCRYPTION_KEYCHAIN_SERVICE` | keychain item used to fetch a secret | `service = os.environ.get("BRAIN_ENCRYPTION_KEYCHAIN_SERVICE", KEYCHAIN_SERVICE_DEFAULT)` | src/brain/encryption.py:130 |
+| `BRAIN_ENCRYPTION_KEYCHAIN_ACCOUNT` | legacy key-store account (see below) | `os.environ.get("BRAIN_ENCRYPTION_KEYCHAIN_ACCOUNT")` | src/brain/encryption.py:132 |
+| `BRAIN_ENCRYPTION_KEYCHAIN_SERVICE` | legacy key-store item (see below) | `service = os.environ.get("BRAIN_ENCRYPTION_KEYCHAIN_SERVICE", KEYCHAIN_SERVICE_DEFAULT)` | src/brain/encryption.py:130 |
 | `BRAIN_ENCRYPTION_KEY_CMD` | encryption key command | `from_cmd:   $BRAIN_ENCRYPTION_KEY_CMD (stdout = base64 key)` | src/brain/encryption.py:17 |
 | `BRAIN_HOST_PY` | path to python (shell installer) | `_STAGING_PY="${BRAIN_HOST_PY:-python3}"` | tools/cowork_workspace_install.sh:72 |
 | `BRAIN_INDEX_DIR` | a folder | `1. ``$BRAIN_INDEX_DIR``                  (explicit override; tests use this)` | src/brain/config.py:9 |

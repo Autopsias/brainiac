@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .. import atomic_temp
+from .._support.key_support import KeystoreError, refuse_key_files_in
 from . import provision_engine, workspaces
 # Wire 5 moved to `provision_mcp` (its own module: the Desktop config is a
 # third-party file with a third party still writing to it). Re-exported here
@@ -134,9 +135,10 @@ def _stage_model(vault: Path, src: Path) -> dict[str, Any]:
     if dst.is_dir() and any(dst.iterdir()):
         return {"status": "already-present", "path": str(dst)}
     try:
+        refuse_key_files_in(src, follow=True)  # never copy a key file onto a mount
         shutil.copytree(src, dst, dirs_exist_ok=True)
         return {"status": "copied", "from": str(src), "path": str(dst)}
-    except OSError as exc:
+    except (OSError, KeystoreError) as exc:
         return {"status": "copy-failed", "from": str(src), "error": str(exc)}
 
 

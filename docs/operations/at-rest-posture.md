@@ -39,37 +39,57 @@ Encryption stays OFF unless one of these holds (codified in
 3. **Shared / multi-user machine** (OS permissions are the weak point).
 4. **A cyber team contractually mandates** app-level encryption at rest.
 
-When a trigger fires: set `BRAIN_ENCRYPTION=on`, provision the encryption key in
-the OS secret store (below), and the encryption primitives engage.
+When a trigger fires: set `BRAIN_ENCRYPTION=on`, provision the encryption key
+(below), and the encryption primitives engage.
 
-## Key custody — OS secret store, NO file fallback (both keys)
+## Key custody — owner-only key files (both keys, ADR-0017)
 
-Two distinct keys, same custody discipline (resolution precedence, first hit wins,
-**no bare-file fallback** — fail closed):
+Two distinct keys, same custody discipline, the same on every operating system:
 
-| Key | Purpose | Module | Env override | Keychain service |
+| Key | Purpose | Module | Env override | Key file |
 |---|---|---|---|---|
-| **Ed25519 signing key** | audit-chain signatures (SEC-03) | `brain.audit` | `BRAIN_AUDIT_KEY_PEM` / `_CMD` | `profile-a-brain-audit-key` |
-| **AES-256 encryption key** | conditional at-rest + off-device backup | `brain.encryption` | `BRAIN_ENCRYPTION_KEY` / `_CMD` | `profile-a-brain-encryption-key` |
+| **Ed25519 signing key** | audit-chain signatures (SEC-03) | `brain.audit` | `BRAIN_AUDIT_KEY_PEM` / `_CMD` | `audit-signing-key.pem` |
+| **AES-256 encryption key** | conditional at-rest + off-device backup | `brain.security.encryption` | `BRAIN_ENCRYPTION_KEY` / `_CMD` | `encryption-key.b64` |
 
-Resolution order for both: `env PEM/key` → `env CMD` (custody backends, e.g.
-`age`-decrypted) → **macOS Keychain** (`security find-generic-password`) →
-**Windows Credential Manager** (`keyring`) → **fail closed**. There is
-intentionally **no `.key`-file fallback** — a write/encrypt with no resolvable key
-**refuses** rather than producing an unsigned/plaintext artifact. Verified:
-`tests/test_audit_chain.py::test_no_key_fails_closed`,
-`tests/test_encryption_module.py::test_no_key_fails_closed`.
+Both files live in `<app-data base>/keys/`, with owner-only permissions (POSIX
+`0600` in a `0700` folder; an owner-only DACL on Windows).
 
-> **macOS gain (narrow but real):** a Keychain ACL bound to the **signed**
-> `brain` binary means another binary requesting the key triggers a user prompt.
-> Weaker on Windows (DPAPI). This depends on the signing identity (external
-> pre-work PW-2, Azure Trusted Signing).
+Resolution order for both, first hit wins: `env PEM/key` → `env CMD` (custody
+backends, e.g. `age`-decrypted) → **key file** → **one-time legacy import** →
+**fail closed**. A write or encrypt with no resolvable key **refuses** rather than
+producing an unsigned or plaintext artifact. An existing key file is final: an
+unusable or unprotected file refuses, and is never repaired or overwritten.
+
+- **Legacy import.** Only when no key file exists, Brainiac reads the old macOS
+  Keychain or Windows Credential Manager entry once, copies it into the key file
+  and returns the key re-read from the file. It never writes the old store and
+  never deletes the old entry. `brain keystore migrate` does this attended.
+- **Managed mode** (`BRAIN_MANAGED=1`): env values and key commands are never
+  read or run. The order is key file → legacy import.
+- **Install.** A host install refuses (exit 3) until a usable key file exists:
+  run `brain keystore migrate` (existing key) or `brain audit-key` (new host).
+- **Check:** `brain keystore status` (`--json`) shows, per key, the source, the
+  file, whether it is owner-only and valid, and the key folder. `brain doctor`
+  names an unusable key file, a second key folder or a non-file source.
+
+**Honest limit.** A process running as the same user can read the key file, as it
+could ask the old OS store in an unlocked session. The file is weaker in three
+cases: that process while the keychain is locked or the user is logged out, a
+stolen disk without FDE, and OS backups (ADR-0017 §3). The signed-binary Keychain
+ACL that would have prompted a foreign binary was never activated (PW-2).
+
+**Recovery.** The key file is in no Brainiac backup. Keep an offline copy of both
+key files. Without it a restored chain does not verify and encrypted backups
+cannot be decrypted.
+
+**OS backups.** Time Machine, Windows File History and Linux home backups copy the
+key folder as plain files; `brain keystore status` reports whether the folder is
+included. If the backup target is shared or unencrypted, exclude the folder or
+encrypt the backup.
 
 ## What is NOT done (honest scope)
 
 - App-level encryption of the live vault is **NOT** enabled (no trigger fired;
   maintainer confirmed no off-device sync). The module is dormant by design — not a
   gap.
-- The Keychain ACL "bound to signed binary" leg is **pending the signing identity**
-  (PW-2). Until then key custody is Keychain/Credential-Manager + env, no file
-  fallback — which is the load-bearing property.
+- Key rotation has no supported procedure (`SECURITY.md`).

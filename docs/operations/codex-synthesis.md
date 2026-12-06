@@ -107,8 +107,9 @@ Internal
 
 Keep label `com.brainiac.synthesis`, Sunday 08:00 calendar interval,
 `RunAtLoad=false`, log paths and a PATH that resolves your installed tools.
-Retain the host's Keychain-account configuration if required; never put the
-signing key itself in the plist. Validate with `plutil -lint`, then reload the
+Retain any `BRAIN_APP_DATA_DIR` or `BRAIN_AUDIT_KEYCHAIN_*` entries the installed
+plist carries; never put the signing key itself in the plist (the job reads the
+key file). Validate with `plutil -lint`, then reload the
 same agent. Omitting `--dry-run` enables signed writes, so do this only after
 approving cloud export and reviewing the dry-run artifacts.
 
@@ -140,7 +141,7 @@ PYTHONPATH=src python -m unittest discover -s tests -p test_synthesis_codex.py -
 ```
 
 Tests use temporary vaults, a deterministic **test-only** embedder and an
-in-memory signing key. They never use live vault data, Keychain or model auth.
+in-memory signing key. They never use live vault data, a real key or model auth.
 The public release mirror omits the private full test suite; maintainers must
 run that suite and the security/export gates before carrying this patch into
 a release. A live production pass is separate evidence from fixture tests.

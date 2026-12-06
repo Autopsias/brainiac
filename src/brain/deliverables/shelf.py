@@ -223,6 +223,8 @@ def resolve(vault: str | os.PathLike[str] | None = None) -> ShelfResult:
     explicit_override = bool(override)
     target = (Path(override).expanduser() if explicit_override
               else vault_path.parent / DEFAULT_DIRNAME).resolve()
+    # Raises, like the vault resolver: no shelf may touch the key folder.
+    _vp.refuse_key_folder_overlap(target)
 
     home = Path.home().resolve()
     if target.parent == home:

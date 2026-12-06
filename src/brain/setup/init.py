@@ -333,6 +333,15 @@ def run_full_init(
     manifest — those surface as ``ok: false`` / a task note.
     """
     from .. import audit
+    from ..auditing import key_import, keys as audit_keys
+    from .workspaces import backfill_audit_logs
+
+    def _provision_key() -> dict[str, Any]:
+        backfill_audit_logs()
+        with audit_keys.vault_context(vault):  # the check reads this vault's logs too
+            res = audit.provision_signing_key()
+            return key_import.require_key_file(res, audit.resolve_signing_key,
+                                               key_import.vault_audit_log(vault))
 
     callbacks = InitStepCallbacks(
         discover_repo_root=discover_repo_root,
@@ -346,7 +355,7 @@ def run_full_init(
         build_index=lambda vault: init_seed._build_index(vault),
         scaffold_overlay=scaffold_overlay,
         validate_overlay=ov.validate_overlay,
-        provision_signing_key=audit.provision_signing_key,
+        provision_signing_key=_provision_key,
         resolve_manifest_path=resolve_manifest_path,
         load_registrar=load_registrar,
         register_tasks=_register_tasks,

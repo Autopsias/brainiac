@@ -141,7 +141,7 @@ All data stays on the local disk: notes are Markdown, the index is a local
 SQLite file, and the project holds no model API keys. Every read command
 filters notes by their classification tier before it prints, and an unlabelled
 note counts as the most restrictive tier. Every committed write is
-Ed25519-signed and hash-chained, with the key in the OS secret store. A
+Ed25519-signed and hash-chained, with the key in an owner-only key file. A
 sandboxed surface such as Cowork gets a read-only snapshot and a draft inbox,
 and can never sign or index. Runtime dependencies are pinned in
 `requirements.lock`; CI runs `pip-audit` weekly and emits an SBOM.
@@ -150,7 +150,7 @@ and can never sign or index. Runtime dependencies are pinned in
   [docs/security-overview.html](https://github.com/Autopsias/brainiac/blob/main/docs/security-overview.html)
 - Classification tiers:
   [docs/classification-scheme.md](https://github.com/Autopsias/brainiac/blob/main/docs/classification-scheme.md)
-- Reporting a vulnerability and rotating the audit key:
+- Reporting a vulnerability, and the limits on audit-key rotation:
   [SECURITY.md](https://github.com/Autopsias/brainiac/blob/main/SECURITY.md)
 
 ## Where to go next

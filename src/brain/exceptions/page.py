@@ -236,7 +236,7 @@ def build_json_summary(
     page_path: str, generated_at: datetime.date | datetime.datetime, ceiling: str,
 ) -> dict[str, Any]:
     """The signed ``exceptions.json`` payload. A signing failure (no key
-    resolvable, e.g. a headless/CI run with no OS secret store) degrades to
+    resolvable, e.g. a headless/CI run with no key file) degrades to
     an UNSIGNED payload with ``sign_error`` set — never a crash, and never a
     forged signature. An unsigned summary is exactly what the future
     VM-side verifier must refuse and report `unreachable`, same as an

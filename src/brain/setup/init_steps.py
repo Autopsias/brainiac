@@ -219,16 +219,23 @@ def run_full_init(
     steps.extend(overlay_steps)
     key_report, key_steps = _key_step(callbacks, client, apply)
     steps.extend(key_steps)
-    tasks_report, task_steps = _task_step(
-        callbacks,
-        client,
-        repo_root,
-        vault,
-        manifest,
-        register_tasks,
-        apply,
-        save_cowork_prompt,
-    )
+    # No usable key stops the install here: re-registering would rewrite and reload
+    # the existing job, possibly dropping the only key it still carries.
+    key_failed = key_report.get("status") in ("refused", "unavailable")
+    if key_failed:
+        tasks_report: dict[str, Any] = {"registrar": "skipped (audit key refused)"}
+        task_steps = ["task registration: skipped (audit key refused)"]
+    else:
+        tasks_report, task_steps = _task_step(
+            callbacks,
+            client,
+            repo_root,
+            vault,
+            manifest,
+            register_tasks,
+            apply,
+            save_cowork_prompt,
+        )
     steps.extend(task_steps)
 
     host_leg = tasks_report.get("host") or {}
@@ -238,7 +245,7 @@ def run_full_init(
         and apply_result.get("exit_code") not in (0, None)
     )
     index_hard_fail = bool(index_report.get("performed")) and not index_report.get("ok")
-    ok = bool(validation["valid"]) and not task_hard_fail and not index_hard_fail
+    ok = bool(validation["valid"]) and not (task_hard_fail or index_hard_fail or key_failed)
 
     return {
         "action": "init-full",
@@ -369,5 +376,9 @@ def render_human(report: dict[str, Any]) -> str:
         lines.extend(import_lines)
     lines.append("")
     lines.extend(_render_overlay(report))
+    key = report.get("audit_key") or {}
+    if key:
+        why = key.get("reason") or key.get("error") or key.get("source")
+        lines.append(f"audit key: {key.get('status')}" + (f" ({why})" if why else ""))
     lines.extend(_render_tasks(report))
     return "\n".join(lines)

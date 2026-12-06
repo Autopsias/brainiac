@@ -9,7 +9,11 @@ from __future__ import annotations
 import hashlib
 import os
 import sys
+import unicodedata
 from pathlib import Path
+from typing import Any
+
+from .key_support import KeystoreError, recorded_key_folders
 
 
 class HostPathUnsafe(RuntimeError):
@@ -74,6 +78,50 @@ def app_data_base() -> Path:
     ``brain._support.vault_paths._app_data_base`` applies here too.
     """
     return _app_data_base()
+
+
+def nfc(value: Any) -> str:
+    """NFC text — the one Unicode spelling this codebase compares."""
+    return unicodedata.normalize("NFC", str(value))
+
+
+def real_key(path: Any) -> str:
+    """The canonical comparison/storage form of a path: ``~`` expanded,
+    symlinks resolved, NFC-normalised. THE key — ``setup.workspaces._key``,
+    ``provision._registered`` and the wire lookups all use this one, so a row
+    written by any lane is found by every other.
+
+    KNOWN LIMIT, accepted (2026-08-30 review): the NFC step is unconditional,
+    so on a filesystem that does NOT fold normalisation (ext4, NTFS) two
+    genuinely distinct paths differing only in Unicode normalisation would key
+    the same. Reaching it takes both spellings existing as separate directories
+    on one machine; making it platform-conditional would reopen the NFD/NFC
+    miss this exists to close, on the platform that actually has it.
+    """
+    return nfc(os.path.realpath(os.path.expanduser(str(path))))
+
+
+def key_folder() -> Path:
+    """``<app-data base>/keys`` (ADR-0017 §4.3); managed mode uses the same rule."""
+    return _app_data_base() / "keys"
+
+
+def paths_overlap(a: str | os.PathLike[str], b: str | os.PathLike[str]) -> bool:
+    """True when one path equals, contains or sits inside the other."""
+    x, y = (Path(unicodedata.normalize("NFC", os.path.realpath(os.path.expanduser(p))))
+            for p in (a, b))
+    return x == y or x in y.parents or y in x.parents
+
+
+def refuse_key_folder_overlap(path: str | os.PathLike[str]) -> None:
+    """Refuse a vault, deliverables, projection, snapshot or Cowork root that
+    overlaps the current key folder or any folder a key-use record names
+    (ADR-0017 §4.11, §4.12)."""
+    for keys in (key_folder(), *recorded_key_folders()):
+        if paths_overlap(path, keys):
+            raise KeystoreError(
+                f"{path} equals, contains or sits inside the key folder {keys}. "
+                "Move that root, or point $BRAIN_APP_DATA_DIR somewhere else.")
 
 
 def _vault_id_path(vault: str | os.PathLike[str] | None = None) -> Path:
@@ -176,7 +224,11 @@ def index_dir(vault: str | os.PathLike[str] | None = None) -> Path:
                 "the per-vault dir itself) or point it at a dedicated "
                 "directory.")
         return d
-    v = vault_root(vault)
+    return default_index_dir(vault_root(vault))
+
+
+def default_index_dir(v: Path) -> Path:
+    """The per-vault dir when ``$BRAIN_INDEX_DIR`` does not override it."""
     vid = vault_id(v)
     slug = f"{v.name}-{vid[:8]}" if vid else _legacy_index_slug(v)
     return _app_data_base() / "vaults" / slug
@@ -290,12 +342,13 @@ def vault_root(
     into existence. An explicit ``--vault``/``$BRAIN_VAULT`` is a deliberate act
     and is still trusted as given.
     """
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    env = os.environ.get("BRAIN_VAULT")
-    if env:
-        return Path(env).expanduser().resolve()
+    chosen = explicit or os.environ.get("BRAIN_VAULT")
+    if chosen:
+        root = Path(chosen).expanduser().resolve()
+        refuse_key_folder_overlap(root)
+        return root
     cwd_vault = (Path.cwd() / "vault").resolve()
+    refuse_key_folder_overlap(cwd_vault)
     if not allow_missing and not (cwd_vault / ".brain").is_dir():
         raise VaultNotFoundError(
             f"no --vault/$BRAIN_VAULT given and the CWD/vault fallback "

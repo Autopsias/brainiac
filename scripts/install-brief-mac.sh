@@ -5,9 +5,9 @@
 #   BRAIN_VAULT=/path/to/vault bash scripts/install-brief-mac.sh
 #
 # Prerequisites:
-#   - brain binary must be on PATH (test: brain --version)
-#   - BRAIN_AUDIT_KEY_PEM must be set OR the key stored in the macOS Keychain
-#     under service "profile-a-brain-audit-key" (security find-generic-password -s profile-a-brain-audit-key -w)
+#   - brain binary must be on PATH, or named by $BRAIN_BIN (test: brain --version)
+#   - the audit key file must exist: run `brain audit-key` (new host) or
+#     `brain keystore migrate` (a host with a key in an older place), ADR-0017
 #
 # Uninstall (per-vault label — the script prints the exact paths on install):
 #   launchctl unload ~/Library/LaunchAgents/com.brainiac.nightly.<id>.plist
@@ -23,7 +23,7 @@ PLIST_SRC="$SCRIPTS/brain-brief-mac.plist"
 # other's nightly job. Prefer the installed package; fall back to a shell
 # reimplementation of vault_slug8 (sha256 of the resolved vault path, first 8).
 LABEL=""
-BRAIN_BIN="$(command -v brain || true)"
+BRAIN_BIN="${BRAIN_BIN:-$(command -v brain || true)}"
 if [ -n "$BRAIN_BIN" ]; then
     VENV_PY="$(dirname "$BRAIN_BIN")/python3"
     [ -x "$VENV_PY" ] || VENV_PY="python3"
@@ -50,40 +50,52 @@ LEGACY_PLIST="$LAUNCH_AGENTS_DIR/$LEGACY_LABEL.plist"
 PLIST_DST="$LAUNCH_AGENTS_DIR/$LABEL.plist"
 LOGDIR="${BRAIN_LOG_DIR:-$HOME/.brain/logs}"
 
-# Audit signing key: the drain resolves it from the macOS Keychain AT RUNTIME
-# (src/brain/audit.py resolve_signing_key(), env -> keychain fallthrough), so
-# the plist does NOT carry the key material. Baking the PEM into the plist
-# (the old behavior) left the private key in a plaintext file under
-# ~/Library/LaunchAgents. We only bake a value when the operator explicitly
-# injected BRAIN_AUDIT_KEY_PEM (custom custody / unattended box) — and the
-# plist is chmod 600 below either way.
-KEYCHAIN_SERVICE="${BRAIN_AUDIT_KEYCHAIN_SERVICE:-profile-a-brain-audit-key}"
+# The job sees none of this shell's environment. $BRAIN_APP_DATA_DIR moves the key
+# folder, so the job must carry it; unset keeps what is installed.
+if [ -z "${BRAIN_APP_DATA_DIR+set}" ] && [ -f "$PLIST_DST" ]; then
+    if _installed="$(/usr/libexec/PlistBuddy -c \
+            "Print :EnvironmentVariables:BRAIN_APP_DATA_DIR" "$PLIST_DST" 2>/dev/null)"; then
+        BRAIN_APP_DATA_DIR="$_installed"
+    fi
+fi
+APP_DATA="${BRAIN_APP_DATA_DIR:-}"
+case "$APP_DATA" in
+    "") ;;
+    /*) export BRAIN_APP_DATA_DIR="$APP_DATA" ;;
+    *) echo "error: BRAIN_APP_DATA_DIR must be an absolute path — no job was installed or changed." >&2
+       exit 3 ;;
+esac
+KEY_FILE="${APP_DATA:-$HOME/Library/Application Support/profile-a-brain}/keys/audit-signing-key.pem"
+if [ ! -f "$KEY_FILE" ]; then
+    echo "error: no audit key file at $KEY_FILE — no job was installed or changed." >&2
+    echo "  New host: run 'brain audit-key'. Existing key elsewhere: run 'brain keystore migrate'." >&2
+    exit 3
+fi
+
+# A file that merely exists may be unreadable, over-permissive or another key.
+# The check runs the engine the JOB runs (brain-brief.sh: the install venv first),
+# BEFORE any LaunchAgent changes. Exit 3 = key refused, nothing changed.
+ENGINE="$HOME/.brainiac/venv/bin/brain"
+[ -x "$ENGINE" ] || ENGINE="${BRAIN_BIN:-}"
+if [ -z "$ENGINE" ] || ! "$ENGINE" --vault "$VAULT" audit-key >&2; then
+    echo "error: the engine did not accept the audit key file — no job was installed or changed." >&2
+    echo "  Run 'brain keystore status' to see why." >&2
+    exit 3
+fi
+if ! "$ENGINE" --vault "$VAULT" keystore status --json >/dev/null; then
+    echo "error: the job's engine $ENGINE does not know the key file (ADR-0017) — no job was installed or changed." >&2
+    echo "  Update that engine, then run this again." >&2
+    exit 3
+fi
+
+# The signing key is NOT written here: every job reads the key file at runtime
+# (ADR-0017), so the plist carries no key material.
 # `set -u` + an unset $USER is a hard abort, not a fallback: launchd, cron and
 # any `env -i` caller hand this script an environment without USER, and both
 # uses below took the script down at line 75 with "USER: unbound variable"
 # BEFORE it could write a plist. Measured 2026-08-30 running
 # `brain provision-local` end to end: wire 1 reported `init: exit 1`.
 KEY_ACCOUNT="${USER:-$(id -un)}"
-AUDIT_KEY="${BRAIN_AUDIT_KEY_PEM:-}"
-
-# Managed endpoints (BRAIN_MANAGED=1) resolve the key ONLY from the OS keystore
-# — audit.py ignores env custody entirely there. Baking the PEM into the plist
-# would leave a private key sitting in a plaintext file that nothing will ever
-# read: strictly worse than not writing it. Drop it and let the runtime
-# keychain lookup do its job.
-if [ -n "${BRAIN_MANAGED:-}" ] && [ "${BRAIN_MANAGED}" != "0" ] && [ -n "$AUDIT_KEY" ]; then
-    echo "NOTE: managed mode — not baking BRAIN_AUDIT_KEY_PEM into the plist" >&2
-    echo "      (managed endpoints resolve the key only from the OS keystore)." >&2
-    AUDIT_KEY=""
-fi
-
-if [ -z "$AUDIT_KEY" ]; then
-    if ! security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEY_ACCOUNT" >/dev/null 2>&1; then
-        echo "WARNING: No Keychain entry for '$KEYCHAIN_SERVICE'." >&2
-        echo "         Captures will not be signed (drain fails closed). Run 'brain audit-key'" >&2
-        echo "         (create-if-absent, never rotates) — no reinstall needed after." >&2
-    fi
-fi
 
 mkdir -p "$LOGDIR" "$LAUNCH_AGENTS_DIR"
 
@@ -120,14 +132,8 @@ fi
 #    unparseable plist from an ORDINARY path (`R&D`, `Smith & Co`).
 #
 # It is a function because doing it for the sweep list alone left the two
-# substitutions directly below it raw (probed 2026-08-30). $AUDIT_KEY needs no
-# metacharacter escaping -- base64 and the PEM header contain none of \ & | < --
-# and $LABEL is `com.brainiac.nightly.<hex8>` by construction. It is NOT used
-# on $AUDIT_KEY, though: a real PEM carries embedded NEWLINES (multi-line,
-# `-----BEGIN...-----\n<body>\n-----END...-----\n`), and a `sed -e` REPLACEMENT
-# cannot hold a raw newline without a `\`-continuation before each one -- an
-# unescaped one is a parse error, not silent corruption. AUDIT_KEY gets its own
-# newline-safe substitution below instead of going through this sed pipeline.
+# substitutions directly below it raw (probed 2026-08-30). $LABEL is
+# `com.brainiac.nightly.<hex8>` by construction.
 xml_sed_escape() {
     printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' \
                      | sed -e 's/[\\&|]/\\&/g'
@@ -137,66 +143,34 @@ SWEEP_DIRS_SED="$(xml_sed_escape "$SWEEP_DIRS")"
 VAULT_SED="$(xml_sed_escape "$VAULT")"
 HOME_SED="$(xml_sed_escape "$HOME")"
 SCRIPTS_SED="$(xml_sed_escape "$SCRIPTS")"
+APP_DATA_ENTRY=""
+if [ -n "$APP_DATA" ]; then
+    APP_DATA_SED="$(xml_sed_escape "$APP_DATA")"
+    APP_DATA_ENTRY="<key>BRAIN_APP_DATA_DIR</key><string>${APP_DATA_SED}</string>"
+fi
+# The legacy key-store NAMES (never a key) the check above ran with: the jobs must
+# resolve the key file with the same ones, or they refuse the file the check accepted.
+for _name in BRAIN_AUDIT_KEYCHAIN_SERVICE BRAIN_AUDIT_KEYCHAIN_ACCOUNT \
+             BRAIN_ENCRYPTION_KEYCHAIN_SERVICE BRAIN_ENCRYPTION_KEYCHAIN_ACCOUNT; do
+    if [ -n "${!_name:-}" ]; then
+        APP_DATA_ENTRY="$APP_DATA_ENTRY<key>$_name</key><string>$(xml_sed_escape "${!_name}")</string>"
+    fi
+done
 
 # Render the plist to a scratch file first so we can diff against whatever is
 # already installed — the nightly-diff contract (docs/install/plugin-distribution.md
 # §3): reinstall/reload iff the rendered body actually changed, otherwise report
 # unchanged and touch nothing (idempotent re-runs, no needless launchctl churn).
 PLIST_NEW="$(mktemp "${TMPDIR:-/tmp}/brain-brief-mac.plist.XXXXXX")"
-# The awk stage below writes the PEM-bearing render here; mktemp (0600) rather
-# than a new `$PLIST_NEW.awk` redirect, which would sit at 0666 & ~umask.
-PLIST_AWK="$(mktemp "${TMPDIR:-/tmp}/brain-brief-mac.plist.XXXXXX")"
-trap 'rm -f "$PLIST_NEW" "$PLIST_AWK"' EXIT
+trap 'rm -f "$PLIST_NEW"' EXIT
 
 sed -e "s|LABEL_PLACEHOLDER|$LABEL|g" \
     -e "s|SCRIPTS_DIR|$SCRIPTS_SED|g" \
     -e "s|VAULT_PATH|$VAULT_SED|g" \
     -e "s|HOME_DIR|$HOME_SED|g" \
     -e "s|SWEEP_DIRS_PLACEHOLDER|$SWEEP_DIRS_SED|g" \
+    -e "s|<!-- APP_DATA_ENTRY -->|$APP_DATA_ENTRY|g" \
     "$PLIST_SRC" > "$PLIST_NEW"
-
-# AUDIT_KEY_PEM_PLACEHOLDER: substituted OUTSIDE the sed pipeline above with
-# awk, whose replacement text is an ordinary string (no per-`-e`-argument
-# newline restriction) rather than a sed script fragment --- the same
-# multi-line value that breaks `sed -e "s|X|$AUDIT_KEY|g"` (probed 2026-08-31,
-# running `provision-local` end to end with a synthetic Ed25519 test key:
-# "sed: 1: ...: unescaped newline inside substitute pattern") assigns straight
-# through `ENVIRON["AUDIT_KEY"]` here. Trailing newline(s) are stripped by the
-# `$( )` around printf below (command substitution always strips them),
-# matching what the OLD single-line sed substitution effectively produced too.
-# NOT guarded on a non-empty $AUDIT_KEY. Managed mode (line 74) and a box with
-# no key both set it to "", and the placeholder MUST still be replaced --- by
-# nothing. A guard here skipped the awk and left the literal string
-# `AUDIT_KEY_PEM_PLACEHOLDER` baked into the plist as BRAIN_AUDIT_KEY_PEM
-# (probed 2026-08-31 against the pre-change script, which rendered
-# `<string></string>`), handing every managed endpoint a garbage PEM instead of
-# the empty value that makes the runtime fall back to the Keychain. `split("")`
-# yields no fields, so `pem[1]` is "" and the placeholder collapses to nothing.
-AUDIT_KEY_TRIMMED="$(printf '%s' "$AUDIT_KEY")"
-AUDIT_KEY="$AUDIT_KEY_TRIMMED" awk '
-        function xml_awk_escape(s) {
-            # Same two-char XML entity escape as xml_sed_escape above --- `&`
-            # first, so `<` does not re-encode the `&` that step just wrote.
-            # No sub()/gsub()-replacement-side "&" concern here: this gsub
-            # RUNS the escape, it is not used as another calls REPLACEMENT
-            # argument (that is the substr()-based split below, precisely to
-            # avoid needing a second round of escaping on top of this one).
-            gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s); return s
-        }
-        {
-            pos = index($0, "AUDIT_KEY_PEM_PLACEHOLDER")
-            if (!pos) { print; next }
-            n = split(ENVIRON["AUDIT_KEY"], pem, "\n")
-            prefix = substr($0, 1, pos - 1)
-            suffix = substr($0, pos + length("AUDIT_KEY_PEM_PLACEHOLDER"))
-            # substr()/printf concatenation only, below --- never sub()/gsub()
-            # with pem[i] as the REPLACEMENT argument, which would reinterpret
-            # any literal "&" the escape above just wrote as "insert match".
-            printf "%s%s", prefix, xml_awk_escape(pem[1])
-            for (i = 2; i <= n; i++) printf "\n%s", xml_awk_escape(pem[i])
-            print suffix
-        }
-    ' "$PLIST_NEW" > "$PLIST_AWK" && mv "$PLIST_AWK" "$PLIST_NEW"
 
 # ponytail: real launchctl talks to the login launchd domain by uid, not by
 # $HOME — a sandboxed HOME does NOT sandbox launchctl. BRAIN_LAUNCHD_DRY_RUN=1
@@ -254,6 +228,7 @@ if [ -f "$SYNTH_SRC" ]; then
     # $HOME carrying `&`, `<` or `|` corrupts this plist too (see the worked
     # example at the top of the nightly substitution).
     sed -e "s|SCRIPTS_DIR|$SCRIPTS_SED|g" -e "s|HOME_DIR|$HOME_SED|g" \
+        -e "s|<!-- APP_DATA_ENTRY -->|$APP_DATA_ENTRY|g" \
         "$SYNTH_SRC" > "$SYNTH_NEW"
     if ! cmp -s "$SYNTH_NEW" "$SYNTH_DST" 2>/dev/null; then
         cp "$SYNTH_NEW" "$SYNTH_DST"

@@ -43,6 +43,7 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 
 from . import config
+from ._support.vault_paths import refuse_key_folder_overlap
 from .atomic_temp import atomic_temp_path
 from .runtime.dbretry import with_write_retry
 
@@ -345,6 +346,20 @@ def _sweep_stale_temps(dest_dir: Path) -> int:
     return swept
 
 
+def _signing_key(prev: SnapshotManifest | None):
+    """The signing key, or None to publish unsigned. A signed snapshot is never
+    replaced by an unsigned one: the refusal fails the publish."""
+    try:
+        from . import audit
+
+        return audit.resolve_signing_key()[0]
+    except Exception as exc:  # noqa: BLE001 — publish unsigned; restore-index refuses it
+        if prev is not None and prev.signature:
+            raise
+        logger.warning("snapshot manifest published unsigned: %s", exc)
+        return None
+
+
 def publish_snapshot(
     source_db: Path, dest_dir: Path, *, withhold_paths: set[str] | None = None
 ) -> SnapshotManifest:
@@ -358,10 +373,12 @@ def publish_snapshot(
     dest_dir = Path(dest_dir)
     if not source_db.is_file():
         raise FileNotFoundError(f"source index not found: {source_db}")
+    refuse_key_folder_overlap(dest_dir)  # the snapshot dir is often VM-visible
     dest_dir.mkdir(parents=True, exist_ok=True)
 
     prev = read_manifest(dest_dir)
     generation = (prev.generation + 1) if prev else 1
+    signing_key = _signing_key(prev)  # before anything on disk changes
 
     _checkpoint_source(source_db)
 
@@ -425,15 +442,10 @@ def publish_snapshot(
         schema_version=cm["schema_version"],
         withheld_drift=withheld,
     )
-    try:
-        from . import audit
-
-        key, _source = audit.resolve_signing_key()
+    if signing_key is not None:
         unsigned = {k: v for k, v in manifest.to_dict().items() if k != "signature"}
         canonical = json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        manifest.signature = base64.b64encode(key.sign(canonical)).decode("ascii")
-    except Exception as exc:  # noqa: BLE001 — publish unsigned; restore-index refuses it
-        logger.warning("snapshot manifest published unsigned: %s", exc)
+        manifest.signature = base64.b64encode(signing_key.sign(canonical)).decode("ascii")
     # Write manifest LAST, atomically — a present manifest always implies a
     # complete DB at the recorded generation. Random temp name + O_EXCL: the pid
     # name was predictable, so a VM-planted symlink there redirected this write.

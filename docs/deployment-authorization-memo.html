@@ -139,10 +139,10 @@
       <td><span class="pill done">DONE</span> revision pin + <code>$BRAIN_MODEL_CACHE</code>
       · <span class="pill open">ORG</span> sign the bundle</td></tr>
     <tr><td>3.5</td><td><strong>Audit-chain integrity.</strong> Every signed write binds a content hash;
-      <code>verify-audit --check-content</code> detects post-commit edits. Keys in the OS keystore,
+      <code>verify-audit --check-content</code> detects post-commit edits. Keys in owner-only key files,
       fail-closed.</td><td><span class="pill done">DONE</span></td></tr>
     <tr><td>3.6</td><td><strong>Managed lockdown.</strong> Deploy with <code>BRAIN_MANAGED=1</code>: disables
-      self-update and ad-hoc env/shell key custody (keystore-only). Updates pushed centrally.</td>
+      self-update and ad-hoc env/shell key custody (key-file-only). Updates pushed centrally.</td>
       <td><span class="pill done">DONE</span> · <span class="pill open">ORG</span> set the flag via MDM</td></tr>
     <tr><td>3.7</td><td><strong>Destructive-path + symlink hardening.</strong> <code>project --dest</code>
       cannot delete the vault/home/ancestors; inbox ingestion rejects symlinks (no read outside the vault).</td>

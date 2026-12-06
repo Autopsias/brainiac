@@ -218,17 +218,57 @@ def vault_is_initialised(vault: Path, plist: Path, *,
             and nightly_task_registered(vault, plist, runner=runner))
 
 
+# install-brief-mac.sh / install-brief-windows.ps1 exit with this when they refuse the key
+# and changed no job; provisioning must then leave the LaunchAgent alone too.
+INSTALLER_KEY_REFUSED = 3
+
+
+def _installer_refusal(res: dict) -> Optional[dict]:
+    host = ((res.get("report") or {}).get("tasks") or {}).get("host") or {}
+    applied = host.get("apply_result")
+    if isinstance(applied, dict) and applied.get("exit_code") == INSTALLER_KEY_REFUSED:
+        return {"reason": applied.get("stderr") or "the installer refused the audit key"}
+    return None
+
+
+def _key_refusal(key: dict, res: dict) -> dict[str, Any]:
+    why = (key.get("reason") or key.get("error") or key.get("detail")
+           or res.get("stderr") or res.get("reason") or f"exit {res.get('exit')}")
+    return {"status": "failed", "init": res, "key_refused": True,
+            "detail": f"audit key: refused — {why}"}
+
+
+def _check_key(vault: Path, *, engine: Callable[..., Any], runner: Callable[..., Any],
+               env_extra: dict[str, str]) -> dict[str, Any]:
+    """The key check of an initialised vault: a registered job proves no key file."""
+    res = engine(vault, ["audit-key", "--json"],
+                 timeout=provision_engine._INIT_TIMEOUT_S, runner=runner,
+                 env_extra=env_extra)
+    key = res.get("report") or {}
+    if not res.get("ok"):
+        return _key_refusal(key, res)
+    created = key.get("status") == "created"
+    return {"status": "done" if created else "already",
+            "detail": f"{vault}/.brain/vault-id + brain/ + raw/ + the registered "
+                      f"nightly job are present; audit key: "
+                      f"{'created' if created else 'already present'}"}
+
+
 def _wire_init(vault: Path, plist: Path, *, engine: Callable[..., Any],
                runner: Callable[..., Any],
                env_extra: dict[str, str]) -> dict[str, Any]:
     from .. import config as _config
     if vault_is_initialised(vault, plist, runner=runner):
-        return {"status": "already",
-                "detail": f"{vault}/.brain/vault-id + brain/ + raw/ + "
-                          f"the registered nightly job are present"}
+        return _check_key(vault, engine=engine, runner=runner, env_extra=env_extra)
     res = engine(vault, ["init", "--full", "--apply", "--json"],
                  timeout=provision_engine._INIT_TIMEOUT_S, runner=runner,
                  env_extra=env_extra)
+    key = (res.get("report") or {}).get("audit_key") or {}
+    if key.get("status") in ("refused", "unavailable"):
+        return _key_refusal(key, res)
+    installer = _installer_refusal(res)
+    if installer:
+        return _key_refusal(installer, res)
     if not res.get("ok"):
         why = (res.get("stderr") or res.get("reason")
                or f"exit {res.get('exit')}")
@@ -440,7 +480,9 @@ def wire_vault(vault: str | os.PathLike[str], workspace: str | os.PathLike[str],
     # and then `provision-local` exited 0 on a vault with no nightly job at all.
     # `None` when init itself failed: wire 1 already names that, and blaming
     # wire 6 for the job init never got to install is noise.
-    out["6"] = gated(wire_sweep, vault, deliverables, plist, repair=sweep_repair,
+    # A refused key leaves the existing LaunchAgent untouched.
+    out["6"] = gated(wire_sweep, vault, deliverables, plist,
+                     repair=sweep_repair and not out["1"].get("key_refused"),
                      registered=(nightly_task_registered(vault, plist, runner=runner)
                                  if ready else None))
     return out

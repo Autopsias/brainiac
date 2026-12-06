@@ -144,8 +144,15 @@ def _run_write(args, ctx) -> int:
 def _run_audit_key(args, ctx) -> int:
     from .. import audit
 
+    from ..auditing import key_import, keys as audit_keys
+    from ..setup.workspaces import backfill_audit_logs
+
     try:
-        res = audit.provision_signing_key()
+        backfill_audit_logs()
+        with audit_keys.vault_context(args.vault):
+            res = key_import.require_key_file(audit.provision_signing_key(),
+                                              audit.resolve_signing_key,
+                                              key_import.vault_audit_log(args.vault))
     except Exception as exc:  # KeyUnavailable -> report, don't traceback
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
@@ -157,10 +164,10 @@ def _run_audit_key(args, ctx) -> int:
     _emit(
         res
         if args.json
-        else f"audit key: {res['status']} ({res.get('source') or res.get('store')})",
+        else f"audit key: {res['status']} ({res.get('source') or res.get('reason')})",
         args.json,
     )
-    return 0
+    return 1 if res["status"] == "refused" else 0
 
 
 def _run_audit_pubkey(args, ctx) -> int:

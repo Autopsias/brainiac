@@ -180,7 +180,7 @@
     <text x="659" y="398" text-anchor="middle" class="tt">audit-log.jsonl</text>
     <text x="659" y="418" text-anchor="middle" class="ts">Ed25519-signed, hash-chained</text>
     <text x="659" y="433" text-anchor="middle" class="ts">append-only write history</text>
-    <text x="659" y="448" text-anchor="middle" class="ts">key in the OS secret store</text>
+    <text x="659" y="448" text-anchor="middle" class="ts">key in an owner-only key file</text>
   </svg>
   <figcaption>Everything runs on the user's machine. The gate sits between the data and every model.</figcaption>
   </figure>
@@ -238,7 +238,7 @@
     <tr><td>Embedders</td><td><code>embed.py</code></td><td><strong>default: <code>bge-m3-int8</code></strong> via direct ONNX Runtime (1024-dim, ~563&nbsp;MB one-time download); deterministic <em>hash embedder</em> as fully-offline fallback; <code>multilingual-e5-small</code> remains the env-selectable rollback; resolved lazily on first semantic use</td></tr>
     <tr><td>Reranker</td><td><code>rerank.py</code></td><td>optional cross-encoder (jina-reranker-v2) over the top hits; identity fallback — always skippable</td></tr>
     <tr><td>Egress gate</td><td><code>classification.py</code>, <code>egress.py</code></td><td>tier filter before stdout; deny-by-default (see security doc)</td></tr>
-    <tr><td>Audit chain</td><td><code>audit.py</code>, <code>anchor.py</code></td><td>Ed25519-signed, hash-chained JSONL of every committed write; key in the OS secret store; optional off-host anchoring (<code>brain anchor</code> / <code>verify-anchor</code>)</td></tr>
+    <tr><td>Audit chain</td><td><code>audit.py</code>, <code>anchor.py</code></td><td>Ed25519-signed, hash-chained JSONL of every committed write; key in an owner-only key file; optional off-host anchoring (<code>brain anchor</code> / <code>verify-anchor</code>)</td></tr>
     <tr><td>Capture</td><td><code>capture.py</code></td><td><code>draft-capture</code> staging — the untrusted-leg write path</td></tr>
     <tr><td>Ingestion</td><td><code>init.py</code>, <code>core.py</code></td><td>drains <code>inbox/</code> → immutable <code>raw/</code> sources (PDF/DOCX/PPTX/XLSX/image extraction)</td></tr>
     <tr><td>Snapshot</td><td><code>snapshot.py</code></td><td>atomic, generation-stamped read-only copy of the index, published for the VM</td></tr>
@@ -356,7 +356,7 @@
     <text x="32" y="72" class="ts">• EDR-visible, audit-logged</text>
     <text x="32" y="92" class="ts">• reads the LIVE index — full-tier default</text>
     <text x="32" y="112" class="ts">• the ONLY writer: validate → sign → index → publish</text>
-    <text x="32" y="132" class="ts">• holds the Ed25519 key (OS secret store)</text>
+    <text x="32" y="132" class="ts">• holds the Ed25519 key (owner-only key file)</text>
     <text x="32" y="152" class="ts">• runs both scheduled tasks</text>
     <line x1="420" y1="10" x2="420" y2="228" class="ad"/>
     <text x="420" y="238" text-anchor="middle" class="ta">trust boundary</text>
@@ -381,7 +381,7 @@
     <tr><td>Visibility</td><td>EDR-visible, audit-logged</td><td>EDR-blind, ephemeral</td></tr>
     <tr><td>Reads</td><td>full index (live)</td><td>published read-only snapshot ONLY</td></tr>
     <tr><td>Writes</td><td>everything (sign + index + snapshot)</td><td><code>draft-capture</code> staging only</td></tr>
-    <tr><td>Keys</td><td>holds the Ed25519 audit key (OS secret store)</td><td>can never resolve a key</td></tr>
+    <tr><td>Keys</td><td>holds the Ed25519 audit key (owner-only key file)</td><td>can never resolve a key</td></tr>
     <tr><td>Default egress cap</td><td>full vault</td><td><code>Internal</code> tier and below</td></tr>
   </table>
   </div>
@@ -420,7 +420,7 @@
     <tr><th>Choice</th><th>Rationale</th></tr>
     <tr><td>SQLite (FTS5 + sqlite-vec)</td><td>one file, zero administration, rebuildable; no client/server DB to operate or secure; brute-force fallback keeps working without the native extension</td></tr>
     <tr><td>ONNX embeddings on-device (bge-m3-int8 default)</td><td>no document content sent to an embedding API; works offline after a one-time ~563&nbsp;MB download; deterministic hash fallback keeps the system usable with no model at all</td></tr>
-    <tr><td>Ed25519 + hash chain (JSONL)</td><td>tamper-evident write history (each entry binds a content hash, so post-commit edits are detectable via <code>verify-audit --check-content</code>) at ~zero operational cost; keys live in the OS secret store</td></tr>
+    <tr><td>Ed25519 + hash chain (JSONL)</td><td>tamper-evident write history (each entry binds a content hash, so post-commit edits are detectable via <code>verify-audit --check-content</code>) at ~zero operational cost; keys live in an owner-only key file</td></tr>
     <tr><td>Plain Markdown + YAML</td><td>vendor-neutral, human-readable, diffable, survives any tool's demise</td></tr>
     <tr><td>Python ≥3.9, short dependency list</td><td><code>onnxruntime</code>, <code>tokenizers</code>, <code>numpy</code>, <code>sqlite-vec</code>, <code>cryptography</code>, <code>PyYAML</code>, document parsers — no web framework, no ORM, no network client</td></tr>
   </table>

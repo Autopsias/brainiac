@@ -101,7 +101,7 @@ Ready != cutover (`docs/substrate-readiness.md`); migration/cutover hooks: `docs
 
 - **Validate:** `python3 tools/validate.py vault` (`--backlinks`, `--catalogs`, `--okf`).
 - **Pre-hand-in + symbol-grep tests:** `.venv/bin/python -B -m pytest -q tests/test_client_name_gate_splits_identifiers.py tests/test_export_cleanroom.py tests/test_cowork_skill_verbs.py` + changed tests + `git grep -l '<changed symbol/flag>' tests`.
-- **Full suite (once at gate):** `.venv/bin/python -B -m pytest -n auto --dist loadfile --timeout 300 -q tests`
+- **Full suite (once at gate):** `~/.claude/scripts/govrun --max-wait 0 -- .venv/bin/python -B -m pytest -n auto --dist loadfile --timeout 300 -q tests` (a hook refuses bare `-n`)
   Keep flags, no `-x`; wait out `actions-runners.*pytest`; check RAM via `memory_pressure` (not `vm_stat`); document extra deselects (`tests/conftest.py`); after one fix, re-run only that file.
 - **Quality ratchets (`--staged` size/length/complexity):** never `--no-verify` (`SKIP=...` only with commit-body reason; CI checks full repo). Re-record baselines (`tools/check_file_sizes.py --generate-baseline` + siblings) only for inherited debt on merge; `tools/check_*.py` are vendored — never hand-edit.
 

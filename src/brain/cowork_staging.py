@@ -122,6 +122,13 @@ def staging_root_for_write(
     and never misfires on an OS-level link in the base (``/tmp``, ``/var``) or
     on ``..``.
     """
+    from ._support.key_support import refuse_key_files_in
+    from ._support.vault_paths import refuse_key_folder_overlap
+
+    for tree in (vault, workspace):  # never stage into a tree that holds a key folder
+        if tree is not None:
+            refuse_key_folder_overlap(tree)
+            refuse_key_files_in(tree)
     root = staging_root(vault, workspace)
     real = root.resolve()
     if real != root:
@@ -258,6 +265,8 @@ def _main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
 
+    from ._support.key_support import KeystoreError
+
     ap = argparse.ArgumentParser(prog="brain.cowork_staging")
     ap.add_argument("--vault", required=True, help="the vault directory (holds brain/ raw/)")
     ap.add_argument("--workspace", required=True,
@@ -268,7 +277,7 @@ def _main(argv: list[str] | None = None) -> int:
         assert_relocated_vault_leaves_no_note_bodies(
             args.workspace, args.vault, caller=args.caller)
         root = staging_root_for_write(args.vault, args.workspace)
-    except (MountLeak, PlantedLink) as exc:
+    except (MountLeak, PlantedLink, KeystoreError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
     print(root)

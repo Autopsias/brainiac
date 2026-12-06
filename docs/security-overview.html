@@ -278,7 +278,7 @@
     <tr><th>Capability</th><th>HOST broker (macOS/Win)</th><th>Cowork Linux VM (sandbox)</th></tr>
     <tr><td>Read</td><td>live index, full-tier default</td><td>read-only <strong>snapshot</strong>, <code>Internal</code>-capped</td></tr>
     <tr><td>Write</td><td>sign + index + snapshot publish</td><td><code>draft-capture</code> staging only</td></tr>
-    <tr><td>Signing key</td><td>OS secret store</td><td><strong>cannot resolve a key</strong> (no code path)</td></tr>
+    <tr><td>Signing key</td><td>owner-only key file</td><td><strong>cannot resolve a key</strong> (no code path)</td></tr>
     <tr><td>EDR / audit visibility</td><td>visible</td><td>blind, ephemeral</td></tr>
   </table>
   </div>
@@ -303,11 +303,14 @@
     predecessor; <code>brain verify-audit</code> walks the chain, and <code>brain anchor</code> /
     <code>verify-anchor</code> can pin the chain head off-host. Key custody, in order, failing closed:</p>
   <ol>
-    <li>macOS Keychain / Windows Credential Manager (service <code>profile-a-brain-audit-key</code>), or</li>
+    <li>explicit PEM via env (<code>$BRAIN_AUDIT_KEY_PEM</code>), or</li>
     <li>an operator-supplied custody command (<code>$BRAIN_AUDIT_KEY_CMD</code>, e.g. an
       <code>age</code>-decrypt pipeline), or</li>
-    <li>explicit PEM via env.</li>
+    <li>the owner-only key file under the app-data folder (ADR-0017), filled once from the old
+      macOS Keychain / Windows Credential Manager entry when no file exists.</li>
   </ol>
+  <p>A process running as the same user can read the key file, as it could ask the old OS store in
+    an unlocked session.</p>
   <p><strong>No key ⇒ no promotion.</strong> A draft is left staged rather than committed unsigned.
     Code: <code>src/brain/audit.py</code>.</p>
   <p><strong>What it does and does not prove (hardened 2026-07-12).</strong> Each signed entry now
@@ -334,7 +337,7 @@
       single-user machine is the assumed deployment.</li>
     <li><strong>Conditional application-layer encryption</strong> is built in but off by default:
       AES-256-GCM (<code>src/brain/encryption.py</code>), key custody mirroring the audit key
-      (OS secret store / custody command / env), fail-closed. The flip-list for turning it on:
+      (env / custody command / key file), fail-closed. The flip-list for turning it on:
       off-device backup/sync, regulated-data regimes, multi-user machines, or a cyber-team
       mandate. <strong>Any off-device backup must be encrypted</strong> (<code>brain backup</code>
       integrates with the module).</li>
@@ -376,7 +379,7 @@
   <h3>4.2 Reporting a problem</h3>
   <p>Suspected vulnerabilities go through GitHub private vulnerability reporting on the repository
     (Security → "Report a vulnerability"); see <code>SECURITY.md</code> for what to include and the
-    audit-key rotation runbook. Stated plainly for planning purposes: this is a single-maintainer
+    limits on audit-key rotation. Stated plainly for planning purposes: this is a single-maintainer
     project with <strong>no SLA and no bug bounty</strong> — an adopting organization should treat
     support as best-effort and budget its own remediation path.</p>
 
@@ -513,9 +516,9 @@
     <p><strong>Managed mode (added 2026-07-12):</strong> set <code>$BRAIN_MANAGED=1</code> (via
       MDM/endpoint policy) and the env + shell key-custody sources
       (<code>BRAIN_AUDIT_KEY_PEM/CMD</code>, <code>BRAIN_ENCRYPTION_KEY/CMD</code>) are <em>ignored</em>
-      — only the OS keystore (Keychain / Credential Manager) can provide a key — and
+      — only the key file can provide a key (with the one-time legacy import) — and
       <code>brain update</code> self-update is refused (updates are deployed centrally). This is the
-      recommended corporate baseline; keys should be non-exportable keystore/HSM-backed entries.
+      recommended corporate baseline.
       Tests: <code>tests/test_security_hardening_2026_07.py::TestManagedMode</code>.</p>
   </div>
 
@@ -564,8 +567,8 @@
       <code>ingest</code> with <code>BRAIN_ROLE=vm</code>; confirm refusal precedes any key/index
       access. (Tests: <code>tests/test_integration.py</code>.)</li>
     <li><strong>Audit chain:</strong> commit a note, tamper with a JSONL entry, confirm
-      <code>brain verify-audit</code> fails; confirm promotion is blocked with the key removed from
-      the secret store.</li>
+      <code>brain verify-audit</code> fails; confirm promotion is blocked with the key file moved
+      away (and no legacy entry or env source).</li>
     <li><strong>Scheduled-task hygiene:</strong> review the two launchd / Task Scheduler entries'
       argv + environment file permissions (relevant to §6.6).</li>
     <li><strong>Harness tool policy:</strong> review which AI harnesses hold BOTH vault access and
@@ -581,11 +584,11 @@
   <div class="wide">
   <table>
     <tr><th>Knob</th><th>Effect</th><th>Default</th></tr>
-    <tr><td><code>BRAIN_MANAGED=1</code></td><td>corporate lockdown: ignores env/shell key custody (keystore-only), refuses <code>brain update</code> self-update</td><td>off</td></tr>
+    <tr><td><code>BRAIN_MANAGED=1</code></td><td>corporate lockdown: ignores env/shell key custody (key-file-only), refuses <code>brain update</code> self-update</td><td>off</td></tr>
     <tr><td><code>--role vm</code> / <code>BRAIN_ROLE=vm</code></td><td>read+draft-only mode, snapshot reads, <code>Internal</code> cap</td><td>host role</td></tr>
     <tr><td><code>--max-tier</code> / <code>BRAIN_DEFAULT_MAX_TIER</code> / <code>BRAIN_VM_MAX_EGRESS_TIER</code></td><td>host per-call/default cap; VM requests are hard-clamped to the host-signed VM ceiling (§2.1); the VM ignores <code>BRAIN_VM_MAX_EGRESS_TIER</code></td><td>host: full vault (MNPI); VM ceiling: Internal</td></tr>
     <tr><td><code>BRAIN_MAX_EGRESS_TIER</code> (MCP)</td><td>hard server-side ceiling for the MCP read surface; unset means the full vault (same as the host CLI, owner ruling 2026-08-17); a set-but-unrecognised value fails closed to <code>Internal</code></td><td><strong>full vault (MNPI)</strong> — narrow to <code>Internal</code> or below for a capped MCP server</td></tr>
-    <tr><td><code>BRAIN_AUDIT_KEY_CMD</code></td><td>external signing-key custody command (shell) — disable on managed builds (§6.6)</td><td>Keychain / Credential Manager</td></tr>
+    <tr><td><code>BRAIN_AUDIT_KEY_CMD</code></td><td>external signing-key custody command (shell) — disable on managed builds (§6.6)</td><td>unset: the key file</td></tr>
     <tr><td><code>BRAIN_ENCRYPTION_KEY_CMD</code> + module enable</td><td>AES-256-GCM — <strong>backups only</strong> today, not the live index/vault (§6.8)</td><td>off (FDE baseline)</td></tr>
     <tr><td><code>BRAIN_EMBEDDER=hash</code></td><td>fully-offline embedder (no model download)</td><td><code>auto</code> (bge-m3-int8)</td></tr>
     <tr><td><code>BRAIN_REQUIRE_REAL_EMBEDDER</code></td><td>fail-closed if the real model is absent (semantic paths only)</td><td>on for vm role</td></tr>

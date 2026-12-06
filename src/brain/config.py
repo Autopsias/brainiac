@@ -36,9 +36,11 @@ from ._support.vault_paths import (  # noqa: F401  (facade re-export)
     app_data_base as app_data_base,
     brain_runtime_dir as brain_runtime_dir,
     default_audit_log as default_audit_log,
+    default_index_dir as default_index_dir,
     ensure_index_dir as ensure_index_dir,
     index_dir as index_dir,
     index_path as index_path,
+    key_folder as key_folder,
     migrate_index_location as migrate_index_location,
     role as role,
     secure_file_permissions as secure_file_permissions,
@@ -59,8 +61,8 @@ def is_managed() -> bool:
     When on, the endpoint cannot self-modify or accept ad-hoc key custody:
     ``brain update`` self-update is refused, and the env/shell key-custody
     sources (``BRAIN_AUDIT_KEY_PEM/CMD``, ``BRAIN_ENCRYPTION_KEY/CMD``) are
-    ignored so ONLY the OS keystore (Keychain / Credential Manager) can provide
-    a key. Addresses the cross-family review's supply-chain + shell-custody
+    ignored. Both keys then come from their key files (ADR-0017), each imported
+    once from the OS keystore when no file exists. Addresses the cross-family review's supply-chain + shell-custody
     conditions. A no-op (default off) on an unmanaged personal machine."""
     return os.environ.get(MANAGED_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 

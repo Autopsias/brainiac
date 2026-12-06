@@ -21,6 +21,7 @@ Schema (design note: docs/install/plugin-distribution.md §2):
           "vault_path": "<realpath>",
           "workspace_path": "<realpath>",
           "target": "host" | "cowork-vm",
+          "audit_log": "<absolute path of this vault's audit chain, ADR-0017 §4.8>",
           "host": "<hostname>",
           "arch": "<platform.machine()>",
           "model_dir": "...",
@@ -37,7 +38,6 @@ read-modify-write, then write to a .tmp file + atomic rename.
 """
 from __future__ import annotations
 
-import json
 import os
 import platform
 import socket
@@ -48,7 +48,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Generator, Optional
 
+from .._support.key_support import KeystoreError, refuse_key_files_in, writable_registry
+from .._support.vault_paths import refuse_key_folder_overlap
 from ..runtime.pathkey import real_key
+from ..auditing.key_import import _derived_audit_log, backfill_audit_logs as backfill_audit_logs
 from ..atomic_temp import write_json_atomic
 
 REGISTRY_VERSION = 1
@@ -97,16 +100,8 @@ def _locked(lock_path: Path) -> Generator[None, None, None]:
 
 
 def _load(path: Path) -> dict:
-    if not path.exists():
-        return {"version": REGISTRY_VERSION, "entries": []}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        # Corrupt registry: don't crash the install/update flow over it —
-        # start fresh rather than silently losing the lock forever.
-        return {"version": REGISTRY_VERSION, "entries": []}
+    data = writable_registry(path)  # raises on a file it cannot parse
     data.setdefault("version", REGISTRY_VERSION)
-    data.setdefault("entries", [])
     migrated = False
     for entry in data["entries"]:
         if "host" not in entry or "arch" not in entry:
@@ -128,6 +123,21 @@ def _load(path: Path) -> dict:
 def _write_atomic(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     write_json_atomic(path, data)
+
+
+def _audit_log_for(rows: list[dict], vault_real: str) -> str:
+    """What a (re-)registered row records. A vault new to the registry takes the
+    derived path; an old row without one is only back-filled from a file that
+    exists, so an unknown chain stays unknown (and blocks the key import)."""
+    mine = [r for r in rows if real_key(r.get("vault_path", "")) == vault_real]
+    for row in mine:
+        if row.get("audit_log"):
+            return str(row["audit_log"])
+    # The override is this vault's only while it is being registered, and only
+    # when $BRAIN_VAULT does not name another vault.
+    derived = _derived_audit_log(vault_real, take_override=not mine and real_key(
+        os.environ.get("BRAIN_VAULT") or vault_real) == vault_real)
+    return derived if derived and (not mine or os.path.isfile(derived)) else ""
 
 
 def _key(entry: dict) -> tuple:
@@ -196,6 +206,9 @@ def upsert_entry(
     """
     vault_real = real_key(vault_path)
     workspace_real = real_key(workspace_path or vault_path)
+    for root in (vault_real, workspace_real):  # a key folder in a VM-visible tree
+        refuse_key_folder_overlap(root)
+        refuse_key_files_in(root)  # a folder no key-use record names
     host = socket.gethostname()
     arch = platform.machine()
     now = _now_iso()
@@ -215,6 +228,9 @@ def upsert_entry(
             "staged_at": now,
             "last_refreshed": now,
         }
+        audit_log = _audit_log_for(data["entries"], vault_real)
+        if audit_log:
+            new_entry["audit_log"] = audit_log
         if extra:
             new_entry.update(extra)
         want_key = _key(new_entry)
@@ -244,8 +260,10 @@ def upsert_entry(
 
 
 def list_entries(registry_path: Path = REGISTRY_PATH, target: Optional[str] = None) -> list[dict]:
-    data = _load(registry_path)
-    entries = data["entries"]
+    try:
+        entries = _load(registry_path)["entries"]
+    except KeystoreError:  # a reader shows no rows; every writer refuses
+        return []
     if target is not None:
         entries = [e for e in entries if e.get("target") == target]
     return entries

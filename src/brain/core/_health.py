@@ -145,7 +145,7 @@ class CoreHealthService(CoreBound):
                     blocked.append(maint.blocked_item(
                         f"capture draft {skip.get('draft')} could not be drained",
                         "no audit signing key resolved",
-                        "signing key configured (Keychain/env), then re-run check"))
+                        "signing key configured (key file/env), then re-run check"))
                 else:
                     action_required.append(maint.action_required_item(
                         f"capture draft {skip.get('draft')} could not be drained",
@@ -190,7 +190,7 @@ class CoreHealthService(CoreBound):
             blocked.append(maint.blocked_item(
                 "could not verify the audit chain",
                 f"{type(exc).__name__}: {exc}",
-                "signing key configured (Keychain/env), then re-run health"))
+                "signing key configured (key file/env), then re-run health"))
 
         selftest: dict[str, Any] = {"probe_ok": False}
         live = status_res.get("live_embedder", {})
@@ -325,7 +325,7 @@ class CoreHealthService(CoreBound):
             blocked.append(maint.blocked_item(
                 "could not verify the audit chain",
                 f"{type(exc).__name__}: {exc}",
-                "signing key configured (Keychain/env), then re-run integrity"))
+                "signing key configured (key file/env), then re-run integrity"))
 
         audit_issue: dict[str, Any] | None = None
         _status = audit_res.get("status") if audit_res else None

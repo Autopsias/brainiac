@@ -14,7 +14,7 @@ context (who controls the input), not a blanket license for the pattern.
 
 ## 1 · `subprocess.run(cmd, shell=True, ...)` — `audit.py` / `encryption.py`
 
-**Where:** `src/brain/audit.py::_pem_from_cmd` (signing-key custody via
+**Where:** `src/brain/auditing/keys.py::_pem_from_cmd` (signing-key custody via
 `$BRAIN_AUDIT_KEY_CMD`) and `src/brain/encryption.py::resolve_encryption_key`
 (encryption-key custody via `$BRAIN_ENCRYPTION_KEY_CMD`).
 

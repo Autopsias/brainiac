@@ -11,6 +11,7 @@ from .healthlog import (
     DEFAULT_QUARANTINE_REGRESSION_PCT as DEFAULT_QUARANTINE_REGRESSION_PCT,
     DEFAULT_REMEDIATION_COST_ALERT_USD as DEFAULT_REMEDIATION_COST_ALERT_USD,
     DEFAULT_REMEDIATION_COST_REGRESSION_MULTIPLE as DEFAULT_REMEDIATION_COST_REGRESSION_MULTIPLE,
+    HEALTH_TREND_LATENCY_FLOOR_MS as HEALTH_TREND_LATENCY_FLOOR_MS,
     HEALTH_TREND_MIN_BASELINE_DAYS as HEALTH_TREND_MIN_BASELINE_DAYS,
     HEALTH_TREND_MIN_CURRENT_SAMPLES as HEALTH_TREND_MIN_CURRENT_SAMPLES,
     HEALTH_TREND_MIN_DAYS as HEALTH_TREND_MIN_DAYS,
@@ -200,6 +201,8 @@ def _append_health_high_freq_finding(
     baseline = (base_sorted[mid] if len(base_sorted) % 2
                 else (base_sorted[mid - 1] + base_sorted[mid]) / 2)
     if not baseline:
+        return
+    if metric == "selftest_ms" and current < HEALTH_TREND_LATENCY_FLOOR_MS:
         return
     delta = (current - baseline) / baseline
     if delta > pct:

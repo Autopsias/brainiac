@@ -167,6 +167,7 @@ def extra_surface_rows(registry_entries: list[dict], ssot: str) -> list[dict]:
     ``doctor.run_doctor`` itself to hold that function under the length
     ratchet): the VM binary staleness check, the Cowork mount-leak check
     (criterion 7, s07), and DOC-01's non-gating "Vault wiring" row."""
+    from .keystore import check_keystore
     from .mount_leak import check_cowork_mount_leak
     from .wiring import check_vault_wiring
     from .vmstaging import check_staged_vm_binaries
@@ -175,4 +176,5 @@ def extra_surface_rows(registry_entries: list[dict], ssot: str) -> list[dict]:
         *check_staged_vm_binaries(registry_entries, ssot),
         *check_cowork_mount_leak(registry_entries),
         *check_vault_wiring(registry_entries),
+        *check_keystore(),
     ]

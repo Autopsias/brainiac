@@ -432,13 +432,19 @@ def restage_workspaces(
             })
             continue
         if entry.get("host") != socket.gethostname():
-            workspace_registry_module.upsert_entry(
-                vault_path=vault_path,
-                workspace_path=workspace_path,
-                # upsert keeps the entry's own value as it stands, None included.
-                target=target,  # ty: ignore[invalid-argument-type]
-                model_dir=entry.get("model_dir"),
-            )
+            try:
+                workspace_registry_module.upsert_entry(
+                    vault_path=vault_path,
+                    workspace_path=workspace_path,
+                    # upsert keeps the entry's own value as it stands, None included.
+                    target=target,  # ty: ignore[invalid-argument-type]
+                    model_dir=entry.get("model_dir"),
+                )
+            except (OSError, RuntimeError) as exc:  # KeystoreError is a RuntimeError
+                results.append(_failed(workspace_path, target,
+                                       f"registry host update failed: "
+                                       f"{type(exc).__name__}: {exc}"))
+                continue
         if not Path(vault_path or workspace_path).exists():
             results.append({
                 "workspace_path": workspace_path,

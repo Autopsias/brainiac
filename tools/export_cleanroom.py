@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -148,6 +149,8 @@ EXCLUDE_PREFIXES = (
     # Plan 3 de-sharding ADR (2026-11-28): records private brainiac-cos SHAs,
     # its live import census and local checkout paths.
     "docs/adr/0016-core-package-desharding.md",
+    # Plan 4 key-store ADR (2026-11-30): quotes owner decisions A1, B1, C1.
+    "docs/adr/0017-os-independent-key-store.md",
 )
 
 # Suffix excludes (fixed 2026-07-12): session evidence artifacts carry raw
@@ -159,6 +162,27 @@ EXCLUDE_PREFIXES = (
 EXCLUDE_SUFFIXES = ("-evidence.md",)
 
 
+# Brainiac key file names and the key store's staging prefix
+# (src/brain/_support/keystore.py FILE_NAMES, STAGING_PREFIX). Copied, not
+# imported: this tool runs on a bare checkout. A test pins the two copies equal.
+KEY_FILE_NAMES = ("audit-signing-key.pem", "encryption-key.b64")
+KEY_STAGING_PREFIX = ".keystore-staging-"
+
+
+def _refuse_key_material(repo_root: Path, paths: list[str]) -> None:
+    """Stop on a tracked key file, or a tracked path whose real location leaves
+    the repository: copy2 follows a symlink, so it could ship key bytes under an
+    ordinary name (ADR-0017 §4.12)."""
+    root = os.path.realpath(repo_root)
+    for rel in paths:
+        real = os.path.realpath(os.path.join(root, rel))
+        for name in (os.path.basename(rel), os.path.basename(real)):  # the link and its target
+            if name in KEY_FILE_NAMES or name.startswith(KEY_STAGING_PREFIX):
+                raise SystemExit(f"FAIL: tracked key file {rel}; untrack it before exporting")
+        if os.path.commonpath([root, real]) != root:
+            raise SystemExit(f"FAIL: tracked {rel} resolves outside the repository ({real})")
+
+
 def tracked_files(repo_root: Path) -> list[str]:
     out = subprocess.run(
         ["git", "-C", str(repo_root), "ls-files", "-z"],
@@ -166,6 +190,7 @@ def tracked_files(repo_root: Path) -> list[str]:
         capture_output=True,
     ).stdout
     paths = [p for p in out.decode("utf-8").split("\0") if p]
+    _refuse_key_material(repo_root, paths)
     return [p for p in paths
             if not p.startswith(EXCLUDE_PREFIXES)
             and not p.endswith(EXCLUDE_SUFFIXES)]

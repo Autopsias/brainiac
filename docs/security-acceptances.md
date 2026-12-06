@@ -1109,10 +1109,11 @@ the sandbox
    immutable hashes, every gate run gets a never-reused path, and the merge
    tree and the diff come from the listener's own review repository.
 
-4. **The session's Claude token can leak; the signing key cannot be reached.**
+4. **The session's Claude token can leak; the signing key in the launcher's own
+   app-data base cannot be reached.**
    Owner ruling 2026-09-18, option A. The session never uses the keychain
    login, because that login runs `/usr/bin/security`, the same tool that
-   reads the audit signing key (`src/brain/audit.py:_pem_from_keychain`). It
+   read the audit signing key before Plan 4. It
    logs in with a `claude setup-token` token that the launcher, outside the
    sandbox, reads from its own keychain item and hands over on a pipe
    (`CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`): never argv, environment or a
@@ -1124,8 +1125,70 @@ the sandbox
    of reach of everything measured here — but read item 5 before treating that
    as absolute: a session that starts a job escapes the sandbox entirely, and
    one route to starting one is closed only by an unmeasured rule. Detail and the measurements:
-   `docs/adr/0014-sheet-session-listener.md`, "The keychain: closed by token
+   `docs/adr/0014-sheet-session-listener.md` (that ADR now lives in `brainiac-cos`), "The keychain: closed by token
    login".
+
+   **What the promise rests on since Plan 4 (owner decisions A1 and B1,
+   2026-11-30, ADR-0017).** Both keys are now owner-only FILES in
+   `<app-data base>/keys/`. Since Plan 4 the promise holds for ONE place only:
+   the key folder inside the launcher's own app-data base. Four things guard
+   it today:
+   - **The sheet profile.** It read-denies the launcher's whole app-data base,
+     which holds its own key folder (`protected_read_roots`, `app_base`,
+     `brainiac-cos` `tools/cos_sheet_session.py`, read on 2026-12-04).
+   - **The key store's own overlap rule** (ADR-0017 §4.12): it refuses a key
+     folder that overlaps a registered vault, deliverables or VM-visible root,
+     at create and at read. Vault, shelf, projection, snapshot and Cowork
+     registration and staging refuse the same overlap from the other side, for
+     the current key folder and every folder a key-use record names.
+   - **A name check on every Cowork tree.** Cowork registration, staging, both
+     installer layouts and the model copy also refuse a tree that holds a file
+     with a key file name, so a key folder that no record names is caught too.
+     What no check here sees: a copy or hard link of a key under another name,
+     or a model folder that someone changes between the check and the copy.
+   - **No Brainiac artifact carries the key.** `tests/test_keystore_containment.py`
+     proves it for snapshot publish, the `brain backup` tarball (with the key
+     folder inside the vault, with or without a key-use record), `brain
+     project` output, the clean-room export (a tracked key file and a tracked
+     symlink that leaves the repository both stop it) and the Cowork mount
+     roots. `brain project --dest` refuses a destination that holds a key
+     folder, current, recorded or holding a key file by name, before it deletes
+     anything, and the key files survive. `brain doctor` names every recorded
+     key folder from either app-data base. Each route also has a planted-leak
+     run that makes the assertion fail (`_evidence/p4-s05/containment.txt` in
+     the plan folder).
+
+   **Keep the keychain denies.** `brain keystore migrate` copies a key out of
+   the keychain and never deletes the prior source (`key_import.py`), so the old copy is still
+   there. The keychain denies and the token login above still guard it.
+
+   **A key folder in any other app-data base has NO deny today.** If a host
+   process runs with a different `$BRAIN_APP_DATA_DIR`, its key folder is
+   outside the launcher's base and the sheet profile does not deny it.
+
+   **Still to prove: the `brainiac-cos` patch** (not applied). Patch:
+   `_plans/os-independent-key-store-2026-11-30/_evidence/p4-s05/brainiac-cos-sandbox.patch`.
+   It read-denies every key folder a key-use record names, and refuses to
+   launch on an unreadable record, a key folder that overlaps the session's
+   own folders, or an environment that names another base or index folder. It
+   ends the profile with a read and write deny by file name for both key files
+   and the `.keystore-staging-` prefix, so a key created after launch is
+   refused too. Its tests passed in a scratch clone of `brainiac-cos` on
+   throwaway files only: two recorded key folders outside the session
+   refused, a key file and a staging file created after launch refused for
+   read and write while a plain file beside them stays writable, an
+   unrecorded base in the environment refused, and a key folder inside the
+   session folder refused at startup. Its probe arm (`key_folder_arms` in
+   `tools/cos_sheet_session_probe.py`) has not run. Until the main session
+   applies the patch and the probe exits 0 with every `key-*` row PASS, this
+   entry claims nothing for a key folder outside the launcher's base.
+
+   **OS backups copy the key file, by owner choice.** Time Machine, Windows
+   File History and Linux home backups copy `<app-data base>/keys/` as a
+   plain file; the keychain was backed up encrypted. This is a recovery route
+   the owner controls, documented and not closed (ADR-0017 §3, owner decision
+   A1, 2026-11-30). An owner who backs up the home folder to a shared or
+   unencrypted target must exclude that folder or encrypt the backup.
 
 5. **The bootstrap port is still there, and `(deny job-creation)` is still
    unmeasured — but nothing in the session can now reach either.** Raised by

@@ -1,6 +1,6 @@
 """One spelling for a path, and one narrow lock per file.
 
-A LEAF module: stdlib only, imports nothing from ``brain`` at module level.
+A LEAF module: stdlib plus ``_support``, nothing else from ``brain`` at module level.
 It exists because ``workspaces``, ``provision`` and ``provision_wire`` all
 need the same two primitives, and the previous arrangement --- each reaching
 into the other through function-local imports --- made the "who owns this"
@@ -17,10 +17,12 @@ from __future__ import annotations
 import hashlib
 import os
 import time
-import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Generator
+
+# Defined in ``_support`` so ``brain.auditing`` can key paths without a package cycle.
+from .._support.vault_paths import nfc, real_key
 
 try:
     import fcntl as _fcntl
@@ -31,27 +33,6 @@ except ImportError:  # pragma: no cover — Windows has no flock
 # critical sections it guards are one JSON or plist read-modify-write.
 _LOCK_TIMEOUT_S = 60.0
 _LOCK_POLL_S = 0.02
-
-
-def nfc(value: Any) -> str:
-    """NFC text — the one Unicode spelling this codebase compares."""
-    return unicodedata.normalize("NFC", str(value))
-
-
-def real_key(path: Any) -> str:
-    """The canonical comparison/storage form of a path: ``~`` expanded,
-    symlinks resolved, NFC-normalised. THE key — ``workspaces._key``,
-    ``provision._registered`` and the wire lookups all use this one, so a row
-    written by any lane is found by every other.
-
-    KNOWN LIMIT, accepted (2026-08-30 review): the NFC step is unconditional,
-    so on a filesystem that does NOT fold normalisation (ext4, NTFS) two
-    genuinely distinct paths differing only in Unicode normalisation would key
-    the same. Reaching it takes both spellings existing as separate directories
-    on one machine; making it platform-conditional would reopen the NFD/NFC
-    miss this exists to close, on the platform that actually has it.
-    """
-    return nfc(os.path.realpath(os.path.expanduser(str(path))))
 
 
 def same_path(a: Any, b: Any) -> bool:

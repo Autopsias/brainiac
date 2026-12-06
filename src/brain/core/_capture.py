@@ -198,7 +198,7 @@ class CoreCaptureService(CoreBound):
         the duplicate-id guard.
 
         The verification key is resolved ONCE, here. If it cannot be resolved —
-        locked keychain, scheduler running as another user, missing
+        unusable key file, scheduler running as another user, missing
         ``cryptography``, a rotated key — the queue is not drained AT ALL and
         says ``no-signing-key (fail-closed)``, exactly like the ordinary draft
         path. Verifying per item instead would turn every key outage into a

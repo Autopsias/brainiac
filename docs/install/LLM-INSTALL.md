@@ -142,12 +142,13 @@ tiers and an `egress` block. Empty results on a non-empty vault ⇒ you skipped
   `.\scripts\install-brief-windows.ps1 -VaultPath <folder>\vault` (from a repo
   clone). The weekly `brain-synthesis` task is NOT auto-registered on Windows
   — say so in your report; do not silently skip it.
-- If the registrar reports a **missing audit signing key**, provision it in
-  this session (macOS: `security add-generic-password -s
-  profile-a-brain-audit-key -a $USER -w "<PEM>"` with a fresh Ed25519 PEM;
-  Windows: Credential Manager). Tell the human in ONE sentence what it does
-  (signs every committed note so the write history is tamper-evident), let
-  them approve any OS prompt, and never print or persist the PEM anywhere.
+- If the registrar reports a **missing audit signing key** (the install refuses,
+  exit 3, until a usable key file exists): run `brain audit-key` on a new host,
+  or `brain keystore migrate` where a key already exists (OS key store, plist PEM
+  or key command). Tell the human in ONE sentence what the key does (signs every
+  committed note so the write history is tamper-evident), let them approve any OS
+  prompt, never print the key, and advise an offline copy of the key files.
+  Check with `brain keystore status`.
 
 **GATE 3:** `brain status` runs clean and reports snapshot + pending-draft
 state; `brain doctor` has no FAIL lines.

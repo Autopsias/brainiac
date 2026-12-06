@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import base64
 import json
-import os
+import logging
 import re as re
-from datetime import datetime, timezone
 from typing import Optional
 from pathlib import Path
 
 from ..notes import sha256_file as sha256_file
+from . import key_import as _key_import
 from . import keys as _keys
 from .drift import drift_disposition_label as _drift_disposition_label
 from .drift import load_drift_dispositions as load_drift_dispositions
@@ -26,6 +26,9 @@ from .keys import (
     _require_crypto as _require_crypto,
     _sha256 as _sha256,
 )
+from .primitives import _write_entry
+
+logger = logging.getLogger("brain.audit")
 
 
 # --------------------------------------------------------------------------
@@ -34,8 +37,9 @@ from .keys import (
 class AuditChain:
     """Append-only Ed25519 hash chain over write events."""
 
-    def __init__(self, log_path: Path) -> None:
+    def __init__(self, log_path: Path, vault: Optional[Path] = None) -> None:
         self.log_path = Path(log_path)
+        self.vault = vault  # set only for a vault's own default log
 
     def _lines(self) -> list[str]:
         """Every record in the log, read as RAW BYTES and split strictly on
@@ -55,8 +59,8 @@ class AuditChain:
         ``invalid_signature`` (the signed payload changed but stayed valid
         JSON), sometimes ``not_canonical``/``parse_failure`` when the damage
         breaks JSON syntax or the round-trip — instead of taking down the
-        whole verification. This depends on ``_sha256`` (``auditing/keys.py``) matching
-        the same leniency on the way OUT: see ``append``'s comment below and
+        whole verification. This depends on ``_sha256`` (``auditing/primitives.py``) matching
+        the same leniency on the way OUT: see ``_write_entry``'s comment and
         the s08 review, 2026-09-04.
         """
         if not self.log_path.exists():
@@ -99,37 +103,24 @@ class AuditChain:
         signed payload, so a later edit of the note is detectable via
         ``content_drift`` even though the entry's own signature stays valid.
         """
-        key, source = _keys.resolve_signing_key()
+        with _keys.caller_context(log_path=self.log_path):
+            key, source = _keys.resolve_signing_key()
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         with _exclusive_lock(self.log_path):
-            prev = self._last_entry()
-            prev_hash = _sha256(prev) if prev else NULL_PREV_HASH
-            ts = ts or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-            payload = {
-                "format": JSONL_FORMAT,
-                "ts": ts,
-                "verb": verb.strip(),
-                "path": path.strip(),
-                "reason": reason.strip(),
-                "prev_hash": prev_hash,
-            }
-            if content_sha256 is not None:
-                payload["content_sha256"] = content_sha256.strip()
-            # STRICT utf-8 on the way IN, deliberately, and it is not the
-            # `surrogateescape` used to READ the log back (`_lines`, `_sha256`
-            # in audit.py). Reading has to be lenient — a byte already on disk
-            # must be reportable as `parse_failure` rather than crashing the
-            # whole verification. Writing has to be strict: a record this
-            # cannot canonically encode raises here and the append FAILS, which
-            # is the safe direction. Signing it under some repaired encoding
-            # would put a record in the chain whose bytes no longer match what
-            # was signed. (raised as an advisory by the s08 review, 2026-09-04)
-            sig = base64.urlsafe_b64encode(
-                key.sign(_canonical(payload).encode("utf-8"))
-            ).decode("ascii")
-            full = _canonical({**payload, "sig": sig})
-            _append_record(self.log_path, full)
+            ts = _write_entry(self.log_path, key, verb, path, reason, ts, content_sha256)
+        _keys.note_key_use(source)
+        self._record_location()
         return {"appended": True, "ts": ts, "verb": verb, "path": path, "source": source}
+
+    def _record_location(self) -> None:
+        """Refresh this vault's ``audit_log`` in the workspace registry (ADR-0017
+        §4.8). Best-effort: the entry is already written and signed."""
+        if self.vault is None:
+            return
+        try:
+            _key_import.record_audit_log(self.vault, self.log_path)
+        except Exception:  # fail-open: a stale path only makes a later import check less
+            logger.warning("audit-log path not recorded in the registry", exc_info=True)
 
     def verify(self, public_key_pem_bytes: bytes | None = None) -> dict:
         """Walk the chain; verify prev_hash linkage, signatures, byte-canonicality.
@@ -143,7 +134,8 @@ class AuditChain:
         from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
         if public_key_pem_bytes is None:
-            public_key_pem_bytes = _public_pem_of(_keys.resolve_signing_key()[0])
+            with _keys.caller_context(log_path=self.log_path):
+                public_key_pem_bytes = _public_pem_of(_keys.resolve_signing_key()[0])
         pub = load_pem_public_key(public_key_pem_bytes)
 
         lines = self._lines()
@@ -341,38 +333,6 @@ class AuditChain:
                 covered.discard(path)
         return {"paths": len(live), "covered": len(covered),
                 "uncovered": len(live) - len(covered)}
-
-
-# --------------------------------------------------------------------------
-# the log file itself
-# --------------------------------------------------------------------------
-def _append_record(log_path: Path, record: str) -> None:
-    """Append one record + ``\n``, owner-only and never through a symlink.
-
-    ``O_NOFOLLOW`` because the audit log is the one file whose bytes are the
-    evidence: a symlink planted at its name would hand every signed append to
-    whatever it points at. ``SECURE_FILE_MODE`` because the log carries every
-    note path this vault has ever written — on a shared machine that is a
-    readable map of the corpus, and it was world-readable until now. The
-    ``fchmod`` tightens a log created before this change too; the open mode
-    alone only applies at creation.
-    """
-    from .. import config as _config
-
-    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
-    for name in ("O_CLOEXEC", "O_NOFOLLOW", "O_BINARY"):
-        flags |= getattr(os, name, 0)
-    fd = os.open(str(log_path), flags, _config.SECURE_FILE_MODE)
-    try:
-        try:
-            os.fchmod(fd, _config.SECURE_FILE_MODE)
-        except (OSError, AttributeError):
-            pass  # Windows / exotic fs: the mode bits are best-effort there
-        data = (record + "\n").encode("utf-8")
-        while data:
-            data = data[os.write(fd, data):]
-    finally:
-        os.close(fd)
 
 
 # --------------------------------------------------------------------------

@@ -172,7 +172,8 @@ class BrainCore:
             self.audit = None
         else:
             log = Path(audit_log) if audit_log else config.default_audit_log(self.vault)
-            self.audit = AuditChain(log)
+            # Only the vault's OWN log goes into the workspace registry.
+            self.audit = AuditChain(log, vault=None if audit_log else self.vault)
         from .. import egress as _egress
 
         _egress.register_drift_source(self)

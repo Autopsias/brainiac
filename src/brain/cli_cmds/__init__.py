@@ -53,6 +53,7 @@ def __getattr__(name: str) -> Any:
     from . import ingest_storage, ingest_storage_parser
     from . import presentation, presentation_parser
     from . import maintenance, maintenance_parser
+    from . import keystore, keystore_parser
 
     PARSER_GROUPS = (
         eval_parser,
@@ -67,6 +68,7 @@ def __getattr__(name: str) -> Any:
         ingest_storage_parser,
         presentation_parser,
         maintenance_parser,
+        keystore_parser,
     )
 
     RUNTIME_GROUPS = (
@@ -82,12 +84,14 @@ def __getattr__(name: str) -> Any:
         ingest_storage,
         presentation,
         maintenance,
+        keystore,
     )
 
     COMMAND_GROUPS = {
         command: group for group in RUNTIME_GROUPS for command in group.COMMANDS
     }
-    CORELESS_COMMANDS = frozenset(lifecycle.COMMANDS + connect.COMMANDS + update.COMMANDS)
+    CORELESS_COMMANDS = frozenset(
+        lifecycle.COMMANDS + connect.COMMANDS + update.COMMANDS + keystore.COMMANDS)
     globals().update(
         PARSER_GROUPS=PARSER_GROUPS,
         RUNTIME_GROUPS=RUNTIME_GROUPS,

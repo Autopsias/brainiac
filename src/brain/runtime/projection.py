@@ -23,6 +23,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import classification as cls
+from .._support.key_support import KeystoreError
+from .._support.keystore import is_key_file_name
+from .._support.vault_paths import refuse_key_folder_overlap
 from ..notes import _vault_root_id, read_note_text_safe, scan_vault, sha256_text
 
 # Marker file written into every projection root. `project_workspace` will only
@@ -57,6 +60,11 @@ def _assert_safe_dest(vault: Path, dest: Path) -> None:
                 f"--dest {d} is a non-empty directory not created by `brain "
                 f"project` (no {PROJECTION_MARKER}); refusing to delete it. "
                 "Pass an empty or new directory, or a prior projection.")
+    refuse_key_folder_overlap(d)  # last: the guards above name the plainer reason
+    if d.exists():  # a key folder no record names: never wipe a key file
+        hit = next((p for p in d.rglob("*") if is_key_file_name(p.name)), None)
+        if hit is not None:
+            raise KeystoreError(f"refusing to delete --dest {d}: it holds the key file {hit}")
 
 
 @dataclass

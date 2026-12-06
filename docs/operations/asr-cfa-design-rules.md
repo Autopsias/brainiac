@@ -34,13 +34,14 @@ broader **child-process** heuristics flag apps that spawn `python.exe`, `cmd.exe
   no `subprocess`/`Popen`/`os.system` (`_evidence/s07/no-subprocess-spawn.txt`).
 - **Honest exception — host key custody.** `audit.py`/`encryption.py` may invoke
   a key-custody backend when resolving a signing/encryption key before an
-  *audited write* on the **host**. On **Windows** the default custody is the
-  in-process `keyring` lib (Windows Credential Manager / DPAPI) — **no child
-  process**. macOS uses the `security` binary (darwin-only). The only way to get
-  a shell child is the **explicit opt-in** `*_CMD` custody env var. All of this is
-  **host-only and off the read path**; per S06 the Cowork VM resolves no key and
-  spawns nothing. So on a managed Windows endpoint, neither the common user path
-  nor the default sign path spawns an interpreter/shell child.
+  *audited write* on the **host**. The default custody is the owner-only key file,
+  read **in-process** on both systems. A one-time legacy import (only while no key
+  file exists) uses `keyring` in-process on **Windows** and the `security` binary
+  on macOS. Apart from that, the only way to get a shell child is the **explicit
+  opt-in** `*_CMD` custody env var. All of this is **host-only and off the read
+  path**; per S06 the Cowork VM resolves no key and spawns nothing. So on a managed
+  Windows endpoint, neither the common user path nor the default sign path spawns
+  an interpreter/shell child.
 - The Desktop app / shell launches `brain.exe` **directly**, not via a wrapper
   script. (`install.cmd` runs once at install time under the IME Managed
   Installer — not in the app's runtime path.)

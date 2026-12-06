@@ -203,3 +203,66 @@ jobs:
           path: dist/brain/
           if-no-files-found: error
           retention-days: 14
+
+  # The key store (docs/adr/0017-os-independent-key-store.md) on three operating
+  # systems: no OS key store is needed, and the key file must be owner-only (POSIX
+  # mode bits; the Windows leg is the only real DACL check there is).
+  keystore-smoke:
+    name: key store smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: pip install .
+
+      - name: Key file smoke (throwaway app-data folder, no key store)
+        shell: bash
+        env:
+          BRAIN_APP_DATA_DIR: ${{ runner.temp }}/ks/appdata
+          BRAINIAC_HOME: ${{ runner.temp }}/ks/home
+          BRAIN_INDEX_DIR: ${{ runner.temp }}/ks/index
+          BRAIN_VAULT: ${{ runner.temp }}/ks/vault
+          BRAIN_EMBEDDER: hash
+          PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
+          PYTHONUTF8: "1"
+          # no read of the old OS key store: this smoke must never touch a real one
+          BRAIN_NO_LEGACY_KEYSTORE: "1"
+        run: |
+          set -euo pipefail
+          unset BRAIN_AUDIT_KEY_PEM BRAIN_AUDIT_KEY_CMD BRAIN_ENCRYPTION_KEY BRAIN_ENCRYPTION_KEY_CMD
+          mkdir -p "$RUNNER_TEMP/ks"
+          cp -R vault "$RUNNER_TEMP/ks/vault"
+          echo "== status with no key =="
+          brain keystore status --json > "$RUNNER_TEMP/ks/before.json"
+          python -c "import json,sys; s=json.load(open(sys.argv[1],encoding='utf-8')); \
+            assert s['signing']['file']['present'] is False, s['signing']" "$RUNNER_TEMP/ks/before.json"
+          echo "== provision, one signed write, verify =="
+          brain audit-key
+          brain write brain/resources/keystore-smoke.md --reason "key store smoke" \
+            --content "# key store smoke"
+          brain verify-audit
+          echo "== the key file is owner-only =="
+          brain keystore status --json > "$RUNNER_TEMP/ks/after.json"
+          python - "$RUNNER_TEMP/ks/after.json" <<'PY'
+          import json, os, stat, sys
+
+          row = json.load(open(sys.argv[1], encoding="utf-8"))["signing"]
+          assert row["source"] == "file:audit-signing-key.pem", row
+          assert row["valid"] is True and row["owner_only"] is True, row  # DACL on Windows
+          if sys.platform != "win32":
+              assert stat.S_IMODE(os.stat(row["path"]).st_mode) == 0o600, row
+          print("KEYSTORE SMOKE OK", sys.platform)
+          PY

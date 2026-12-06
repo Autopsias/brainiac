@@ -157,7 +157,7 @@ If the registry is now empty (`entries == []`), remove the whole
 [ -f "$HOME/.brainiac/workspaces.json" ] && python3 -c "
 import json
 d = json.load(open('$HOME/.brainiac/workspaces.json'))
-import sys; sys.exit(0 if d.get('entries') else 1)
+import sys; sys.exit(1 if d.get('entries') else 0)  # remove only when empty
 " && rm -rf "$HOME/.brainiac"
 ```
 
@@ -177,8 +177,8 @@ Brainiac uninstall report
       delete it deliberately.
     - ~/brainiac (the code clone)
     - <vault_path> and its data — never touched
-    - audit signing key (Keychain/Credential Manager, service:
-      profile-a-brain-audit-key) — archive deliberately, don't delete blind
+    - key files in <app-data base>/keys/ (audit signing and encryption keys; any
+      old Keychain/Credential Manager entry too) — archive deliberately, don't delete blind
     - to remove the plugin itself: /plugin uninstall brainiac-manager
 ```
 

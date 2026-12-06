@@ -165,6 +165,11 @@ _EXACT: dict[str, Remedy] = {
              "vault; `brain doctor` names the first missing wire and "
              "`brain provision-local <vault> --workspace <dir>` completes only "
              "the wires that are absent"),
+    # ADR-0017: a job's key source or folder is wrong (alerts.keystore_alerts).
+    "keystore": Remedy(
+        BANNER,
+        note="a scheduled job may fail closed on its key; only the operator may\n"
+             "move or import a key. `brain doctor` names the fix command"),
     "staging:stale": Remedy(
         AUTO, "update_retry", 3, "process",
         note="a stale Cowork staging is healed by the same `brain update` "

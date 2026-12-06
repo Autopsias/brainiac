@@ -74,7 +74,7 @@ Order: re-resolve clone → compat check → refresh. **Refreshes:**
    - host: nightly runner plist body **iff changed** (bootout + bootstrap the per-vault label, §5).
 4. `last_refreshed` stamped per entry (through the flock helper).
 
-**Never-touch list:** `vault/brain/` notes, `vault/raw/` (immutable), the audit chain, the **signing key** (PRESERVE-ONLY: install/update detect an existing audit key and never regenerate or rotate it — key rotation is a separate human-run procedure), the owner overlay (`vault/overlay/`), and the live `index.sqlite` beyond what `brain sync` itself does.
+**Never-touch list:** `vault/brain/` notes, `vault/raw/` (immutable), the audit chain, the **signing key** (PRESERVE-ONLY: install/update detect an existing audit key and never regenerate or rotate it — key rotation has no supported procedure, see `SECURITY.md`), the owner overlay (`vault/overlay/`), and the live `index.sqlite` beyond what `brain sync` itself does.
 
 **Skill↔code compatibility gate:** the plugin ships `COMPAT_VERSION` in each lifecycle skill's frontmatter/body; the clone ships the same marker in `~/brainiac/dist/COMPAT` (written by the packager). `/brainiac-update` reads both **after** the `git pull`: if skill > code, the pull didn't land the matching code — abort with "re-run `/plugin marketplace update` + `git -C ~/brainiac pull`"; if skill < code, the plugin is stale — refresh plugins first, then re-run. Same-major proceeds. This closes the stale-artifact class on the update path itself.
 

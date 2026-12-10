@@ -48,6 +48,9 @@ from ._egress.shell import analyze_shell
 #: Record-only inbound tools: tracked for cross-vault provenance, never refused.
 RECORD_ONLY_TOOLS = frozenset({"Read", "Grep", "Glob"})
 
+#: File-write tools: their only destination is ``file_path``; the content is data.
+FILE_WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+
 #: Environment variables scrubbed before invoking the pinned `brain` engine.
 SCRUBBED_ENV_VARS = frozenset(
     {
@@ -420,7 +423,7 @@ def _resolve_outbound_text(
             return (False, None, "", analysis.resolved_paths)
         check_text = text + "\n" + analysis.extra_text if analysis.extra_text else text
         return (True, None, check_text, analysis.resolved_paths)
-    if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+    if tool in FILE_WRITE_TOOLS:
         if is_contained_write(target, hook_cwd, os.getcwd(), guard_vault):
             return (False, None, "", ())
     return (True, None, text, ())
@@ -501,7 +504,16 @@ def run_guard(argv: list[str], payload: str) -> int:
     if tool in RECORD_ONLY_TOOLS:
         return 0
 
-    if own_hit := check_control_files(hooks_dir, registry_path, text, target, pairs):
+    # A file write changes only its own target, so only the target is a
+    # destination: content that merely MENTIONS the guard's directory (a quoted
+    # refusal, a doc) is not a write to it. Shell commands keep the full-text match.
+    if tool in FILE_WRITE_TOOLS:
+        # `pairs` holds file_path resolved against the hook cwd (relative, `~`),
+        # never content tokens: the raw target alone misses `../hooks/x.engine`.
+        own_hit = check_control_files(hooks_dir, registry_path, "", target, pairs)
+    else:
+        own_hit = check_control_files(hooks_dir, registry_path, text, target, pairs)
+    if own_hit:
         return _control_file_deny(own_hit)
 
     should_check, deny_msg, check_text, resolved_paths = _resolve_outbound_text(

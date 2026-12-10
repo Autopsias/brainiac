@@ -7,6 +7,11 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.23.2] — 2026-12-10
+### Fixed
+- **A file write that only mentions the egress guard's folder is no longer refused.** The guard refused any `Write` or `Edit` whose content named its own folder, so a note or ledger that quoted the refusal message could not be saved. File writes now match only their target path; a write TO the engine pin, registry or session folder is still refused, and shell commands keep the full-text match.
+- **The guard checks the resolved path of a file write.** A write to the engine pin through `~/...` or a path relative to the hook's folder is now refused like the plain path.
+
 ## [0.23.1] — 2026-12-06
 ### Fixed
 - **Writing a note works on Windows again.** Every note write died with `module 'os' has no attribute 'fchmod'` on Windows, because the atomic write called `os.fchmod` for a 0o644 file. Earlier releases had the same fault. The new key store smoke job on Windows found it. The call is now skipped where the OS has no `fchmod`.

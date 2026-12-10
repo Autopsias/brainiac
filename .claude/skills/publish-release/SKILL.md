@@ -89,6 +89,13 @@ ls ~/brainiac-release-groundtruth.txt    # the denylist
   COS-only commits stay out (ADR 0013). Check again right before the bump:
   another session can merge in between, as one did on 2026-09-26.
 
+- **ALWAYS run a new refusing check on the live host before the tag.** WHY: 0.23.0
+  and 0.23.1 went public, then `brain keystore migrate` refused on the owner's host
+  ("refusing the signing key: the last entry of …/audit_chain.jsonl is malformed or was
+  signed by another key"); the tests had used fixture hosts only. If the release adds a
+  check that can refuse the host's own data (a migration, a key import, a validator), run
+  its read-only or dry-run form on the live host first and put the output in the step-4
+  card. With no such form, the card says "unverified on the live host".
 - `git status --short`: identify anything dirty that is NOT release material.
   It stays out of the release commit (Hard rules) — list it to the owner in
   the step-4 card so they know what is deliberately excluded.

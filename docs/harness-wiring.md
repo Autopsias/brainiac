@@ -5,7 +5,7 @@ one classification/egress boundary (`BrainCore` + `ClassificationFilter`).
 Shell-capable host harnesses (Codex, Claude Code CLI, Claude Desktop **Code
 tab**, Gemini CLI) call the **`brain` CLI** directly; sandboxed and
 shell-less surfaces (**Cowork**, **headless weekly synthesis**, and **Claude
-Desktop Chat tab**) reach the vault through the **17-tool `brain-mcp` desk
+Desktop Chat tab**) reach the vault through the **18-tool `brain-mcp` desk
 broker** (`src/brain/mcp_adapter.py`).
 
 ## `brain connect` — SUI-02, the automated wirer
@@ -74,9 +74,9 @@ reaches that same paragraph; none re-states it.
 | **Claude Code (CLI)** | `CLAUDE.md` → `@AGENTS.md` import | Host shell CLI | Bash tool: `brain …` |
 | **Claude Desktop — Code tab** | `CLAUDE.md` → `@AGENTS.md` (same repo file) | Host shell CLI | its shell: `brain …` |
 | **Gemini CLI** | `.gemini/settings.json` sets `contextFileName=AGENTS.md` | Host shell CLI | shell: `brain …` |
-| **Cowork (Desktop VM)** | workspace-root `CLAUDE.md` auto-loaded at session start; contract INLINED in the marked BRAIN-CONTRACT block (@imports don't expand in Cowork). Probe: send `contract?` → `[brain contract loaded] [contract inlined]` = healthy; session-prompt paste = fallback | **Desk MCP (`brain-mcp`)** | Host-run 17-tool `brain-mcp` stdio broker (see below); local CLI only for optional staging probes |
+| **Cowork (Desktop VM)** | workspace-root `CLAUDE.md` auto-loaded at session start; contract INLINED in the marked BRAIN-CONTRACT block (@imports don't expand in Cowork). Probe: send `contract?` → `[brain contract loaded] [contract inlined]` = healthy; session-prompt paste = fallback | **Desk MCP (`brain-mcp`)** | Host-run 18-tool `brain-mcp` stdio broker (see below); local CLI only for optional staging probes |
 | **Headless weekly synthesis (`scripts/brain-synthesis.sh`)** | Host-generated strict settings + MCP config | **Desk MCP (`brain-mcp`)** | Fail-closed OS sandbox (no Bash, no network); 5 read-only, `Internal`-capped MCP tools (`search`, `get`, `recent`, `bases_query`, `dossier`) over `brain-mcp` (`BRAIN_ROLE=vm`, `BRAIN_MAX_EGRESS_TIER=Internal`). (Opt-in Codex synthesis uses host-prepared packets with no MCP — see `docs/operations/codex-synthesis.md`.) |
-| **Claude Desktop — Chat tab** | (cannot run a command) | **Desk MCP (`brain-mcp`)** | Host-run 17-tool `brain-mcp` stdio broker via `.mcpb` extension (`docs/install/README.md` Path G) or `brain connect --client claude-desktop` |
+| **Claude Desktop — Chat tab** | (cannot run a command) | **Desk MCP (`brain-mcp`)** | Host-run 18-tool `brain-mcp` stdio broker via `.mcpb` extension (`docs/install/README.md` Path G) or `brain connect --client claude-desktop` |
 
 **Prereq for all shell harnesses:** `brain` must be on `PATH`. Local/host:
 `./install.sh` / `./install.ps1` (PyPI-first — `uv tool install` / `pipx
@@ -84,7 +84,7 @@ install` / `pip install --user`, whichever succeeds first — installs the
 `brain` and `brain-mcp` console scripts; `--dev`/`-Dev` for a contributor's
 editable checkout instead).
 
-## The 17-tool `brain-mcp` desk transport
+## The 18-tool `brain-mcp` desk transport
 
 Three surfaces cannot or must not read the vault through a local shell:
 **Cowork** (the Desktop VM, whose skills are pinned by
@@ -99,9 +99,9 @@ All three speak stdio to the host-run **`brain-mcp`** broker
 two independent boundaries (`src/brain/mcp_tools/__init__.py`,
 `src/brain/mcp_mediation.py`):
 
-1. **Sealed registration seam (`src/brain/mcp_tools/`):** Five modules load in
+1. **Sealed registration seam (`src/brain/mcp_tools/`):** Six modules load in
    fixed order — `core_read`, `retrieval`, `housekeeping`, `capture`,
-   `supersession` — then `BrokerServer` seals registration and refuses any
+   `supersession`, `skill_guide` — then `BrokerServer` seals registration and refuses any
    late `add_tool`, `add_resource`, `resource()`, `add_prompt`, `completion()`,
    or `custom_route()`.
 2. **Mediation boundary (`BrokerServer.call_tool` → `mcp_mediation.mediate`):**
@@ -109,7 +109,7 @@ two independent boundaries (`src/brain/mcp_tools/__init__.py`,
    SEC-06 read-log record (raising `UngatedToolError` if a non-`BODYLESS_TOOLS`
    handler returns without hitting `egress.apply_gate`).
 
-The broker exposes **17 tools** (`14 READ_TOOLS + 3 WRITE_TOOLS`). It is
+The broker exposes **18 tools** (`15 READ_TOOLS + 3 WRITE_TOOLS`). It is
 included in a normal PyPI install (`brainiac-cli[mcp]`, what
 `install.sh`/`install.ps1` install by default); a contributor's editable
 checkout needs `pip install -e '.[mcp]'`. For Claude Desktop, use either the
@@ -124,10 +124,10 @@ the same `core.search_multi`, and `vault_languages` publishes the derived
 language census so desk callers can tell whether AGENTS.md §5 rule 3 applies.
 Full entry-point matrix: `docs/query-variant-entry-points.md`.
 
-### CLI `VM_ALLOWED` (22 verbs) vs `brain-mcp` desk (`17` tools) parity table
+### CLI `VM_ALLOWED` (22 verbs) vs `brain-mcp` desk (`18` tools) parity table
 
 Authority in code: `brain.cli.VM_ALLOWED` (22 CLI verbs) and
-`brain.mcp_adapter.TOOLS` (`14 READ_TOOLS` + `3 WRITE_TOOLS` = 17 MCP tools).
+`brain.mcp_adapter.TOOLS` (`15 READ_TOOLS` + `3 WRITE_TOOLS` = 18 MCP tools).
 Every host-only commit/rebuild verb (`write`, `sync`, `maintain`, `rebuild`,
 `ingest`, `curate`, `health`, `integrity`, `verify-audit`, `graph-report`,
 etc.) is absent from both.
@@ -147,6 +147,7 @@ etc.) is absent from both.
 | `alerts` | `alerts` | `READ` | `housekeeping` | Degradation digest (`BODYLESS_TOOLS`, no note bodies) |
 | `exceptions` | `exceptions` | `READ` | `housekeeping` | Owner exception/inbox queue (`BODYLESS_TOOLS`) |
 | `capture` | `capture` | `WRITE` | `capture` | Stages unsigned draft (`status: draft`, `provenance.trust: untrusted`); refuses duplicate ids |
+| *(not in `VM_ALLOWED`)* | `skill_guide` | `READ` | `skill_guide` | Installed skill text only. The host command is `brain skill-guide <name>`. |
 | *(not in `VM_ALLOWED`)* | `inbox` | `READ` | `housekeeping` | Alias of `exceptions` (`BODYLESS_TOOLS`) |
 | *(not in `VM_ALLOWED`)* | `vault_languages` | `READ` | `core_read` | Derived language census (`BODYLESS_TOOLS`, CON-01) |
 | *(not in `VM_ALLOWED`)* | `supersede` | `WRITE` | `supersession` | Owner-declared version retirement (unrelated pair is proposed, not applied; SUP-01) |
@@ -162,9 +163,9 @@ etc.) is absent from both.
 | `status` | *(no desk tool)* | CLI-only | — | Local staging probe only (see `/vm-doctor`) |
 
 Summary counts: **13** verbs are on both CLI `VM_ALLOWED` and the desk,
-**9** CLI `VM_ALLOWED` verbs have no desk tool, and **4** desk tools (`inbox`,
+**9** CLI `VM_ALLOWED` verbs have no desk tool, and **5** desk tools (`skill_guide`, `inbox`,
 `vault_languages`, `supersede`, `unsupersede`) are not in CLI `VM_ALLOWED`
-(13 + 9 = 22 CLI; 13 + 4 = 17 MCP).
+(13 + 9 = 22 CLI; 13 + 5 = 18 MCP).
 
 ## Alert surfacing — `brain alerts`, and why it is not a hook
 

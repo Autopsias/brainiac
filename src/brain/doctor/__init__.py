@@ -12,7 +12,7 @@ directly in a fixture test. Safe to run anywhere, any number of times.
 Status classes (ADR-0005 Ruling 2): every row gets exactly one of
 ``current | stale | unmanaged | manual-required | not-detectable | unknown``.
 Only **scriptable REQUIRED** surfaces gate the process exit code — the
-Desktop/Cowork plugin-skill store (surface 11) is always ``manual-required``
+Desktop/Cowork plugin-skill store (surface 11) checks compatibility
 and never fails the run, otherwise `brain update`/CI could never go green
 while an unscriptable surface stays stale.
 
@@ -306,11 +306,13 @@ def render_human(report: dict[str, Any]) -> str:
     lines = [f"brain doctor — SSOT version {report['ssot_version']}", ""]
     surface_w = max((len(r["surface"]) for r in report["rows"]), default=8) + 2
     status_w = 16
+    shown = set()
     for r in report["rows"]:
         icon = _STATUS_ICON.get(r["status"], "?")
         line = f"{icon} {r['surface']:<{surface_w}}{r['status']:<{status_w}}{r['detail']}"
         lines.append(line)
-        if r.get("remediation"):
+        if r.get("remediation") and r["remediation"] not in shown:
+            shown.add(r["remediation"])
             lines.append(f"    -> fix: {r['remediation']}")
     lines.append("")
     if report["ok"]:

@@ -60,7 +60,7 @@ def _clear_moot_failure(
     """Remove a failed-version banner once the machine has reached that version."""
     if not (
         previous
-        and previous.get("status") == "failed"
+        and previous.get("status") in ("failed", "held")
         and brain_update.failure_is_moot(previous, installed)
     ):
         return previous
@@ -178,10 +178,9 @@ def _hold_unattested(
     this asks the one question that catches an account takeover — did this
     version come out of the same publisher every other version did?
 
-    HELD, never FAILED: `failed` means an install was attempted and broke, and
-    the retry ladder keys on it. Nothing was attempted here. The owner clears
-    it by running `brain update` himself, which does NOT gate — his direction
-    is the authority; the risk here is unattended execution, not the upgrade.
+    A hold consumes no install attempt. Each eligible run checks again.
+    A missing release listing can be temporary. Other verification failures
+    still alert the owner.
     """
     artifact_box = {} if artifact_box is None else artifact_box
     verdict = attestation.verify_publisher(str(latest))
@@ -194,6 +193,9 @@ def _hold_unattested(
         source=source, at=today.isoformat(), detail=verdict["reason"],
         attempts=attempts,
     )
+    if verdict.get("metadata_pending"):
+        return {"auto_update": "held", "installed": installed, "latest": latest,
+                "reason": "PyPI does not list this release yet. Brainiac will check again on the next run."}
     return {
         "auto_update": "held",
         "reason": (f"not installed unattended: {verdict['reason']}. "
@@ -204,7 +206,7 @@ def _hold_unattested(
     }
 
 
-#: A-03. Nothing automated can clear this — installing anyway is exactly what
+#: A-03. A failed publisher check cannot be bypassed automatically. Installing anyway is what
 #: is being refused — so it banners for the owner, who answers it by running
 #: `brain update` himself. Read by `remediation`'s registry and by the
 #: enumeration test; never retyped as a literal.

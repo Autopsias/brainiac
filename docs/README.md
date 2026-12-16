@@ -50,7 +50,7 @@ the private repo per `tools/export_cleanroom.py`.
 | [`substrate-spec.md`](substrate-spec.md) | reference | Technical | The normative spec: zones, protocol, egress gate, validation |
 | [`substrate-readiness.md`](substrate-readiness.md) | reference | Mixed | Why substrate readiness is distinct from operational cutover |
 | [`classification-scheme.md`](classification-scheme.md) | reference | Mixed | The five classification tiers and the deny-by-default rule |
-| [`harness-wiring.md`](harness-wiring.md) | reference | Technical | Which client reads which file, the 17-tool `brain-mcp` desk parity matrix, and repo hooks |
+| [`harness-wiring.md`](harness-wiring.md) | reference | Technical | Which client reads which file, the 18-tool `brain-mcp` desk parity matrix, and repo hooks |
 | [`query-variant-entry-points.md`](query-variant-entry-points.md) | reference | Technical | Where the §5 multilingual query-variant contract reaches across CLI, MCP, and skills |
 | [`okf-lint-profile.md`](okf-lint-profile.md) | reference | Technical | Optional Open Knowledge Format (OKF) lint profile and boundary adapter |
 | [`glossary.md`](glossary.md) | reference | Plain | One-line definitions of the words these docs use |

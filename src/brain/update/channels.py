@@ -18,7 +18,7 @@ from ..doctor import (
     CHANNEL_VENV_WHEEL,
 )
 from .pycache_cleanup import prune_orphan_cos_pycache
-from . import rollback
+from . import rollback, scheduled
 from .. import config
 
 
@@ -223,7 +223,7 @@ def _check_or_switch_back(kept, ok, brain_bin, run, vault, brainiac_home, old_ve
             "check": check,
         }
     if check["ok"]:
-        if check.get("version") != kept.get("from_version"):
+        if check.get("version") != kept.get("from_version") and not scheduled.same_job_inputs(kept):
             rollback.mark_job_refresh(brainiac_home, check.get("version") or "")
         rollback.discard(brainiac_home)
         return ok, detail, {"kept": True, "used": False, "check": check}
@@ -249,6 +249,14 @@ def _unattended_env_refusal(
             f"unattended update refused on {channel}: no isolated environment to switch back to",
         )
     return None
+
+
+def _install_detail(install_out):
+    detail = (install_out.stdout or install_out.stderr or "").strip()
+    if install_out.returncode and install_out.stdout and install_out.stderr:
+        # pip prints the cause on stderr after a long stdout; keep it in view.
+        return f"{install_out.stderr.strip()[-600:]} | {detail}"
+    return detail
 
 
 def refresh_engine_channel(
@@ -332,10 +340,7 @@ def refresh_engine_channel(
         }
 
     ok = install_out.returncode == 0
-    detail = (install_out.stdout or install_out.stderr or "").strip()
-    if not ok and install_out.stdout and install_out.stderr:
-        # pip prints the cause on stderr after a long stdout; keep it in view.
-        detail = f"{install_out.stderr.strip()[-600:]} | {detail}"
+    detail = _install_detail(install_out)
     pruned_orphan_cos = prune_orphan_cos_pycache(brain_bin) if ok else []
     ok, detail, back = _check_or_switch_back(
         kept, ok, brain_bin, run, vault, brainiac_home, old_version, detail,
@@ -351,9 +356,11 @@ def refresh_engine_channel(
         "rollback": back or {"kept": False, "reason": (
             "no environment of its own on this channel")},
     }
+    if ok and unattended and env_dir:
+        result["installed_python"] = str(rollback._env_python(env_dir))
     if recovered:
         result["recovered"] = recovered
-    if ok and (new_version != old_version or rollback.job_refresh_pending(brainiac_home)):
+    if ok and ((not unattended and new_version != old_version) or rollback.job_refresh_pending(brainiac_home)):
         result["job_refresh"] = rollback.refresh_jobs(
             brainiac_home, env_dir, brain_bin, run,
             version=new_version, python_executable=python_executable)

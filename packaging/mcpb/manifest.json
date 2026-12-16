@@ -94,6 +94,10 @@
       "description": "Alias of exceptions — the signed summary, never the raw owner-decision queue file."
     },
     {
+      "name": "skill_guide",
+      "description": "Read skill instructions from the installed Brainiac engine only."
+    },
+    {
       "name": "capture",
       "description": "Save content as a draft note. Host-side staging: the caller sends content, the broker stages it — signed+indexed immediately on the host, unsigned and untrusted pending host drain on the VM leg."
     },

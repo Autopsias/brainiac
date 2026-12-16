@@ -7,6 +7,18 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.25.0] — 2026-12-16
+### Changed
+- The 13 kernel and extras skills load their guides from the installed engine in Cowork and Claude Code.
+  Existing users update the plugins once and restart Claude Desktop once.
+  Guide changes then follow engine updates. New skills, changed descriptions and changed pointers still need a plugin update.
+- Desktop checks now report incompatible pointers. Version labels and description changes alone need no action.
+- The packager now sets and checks the marketplace version in the repository with each release.
+
+### Fixed
+- If PyPI does not list a release yet, the hourly update waits quietly and checks again on the next run.
+  A successful update clears the hold. Unchanged scheduled jobs need no manual refresh.
+
 ## [0.24.0] — 2026-12-16
 ### Added
 - **Install-and-forget setup across macOS, Linux, and Windows.** Added systemd user-timer setup for Linux (`scripts/install-brief-linux.sh`), resumable setup after interruption, per-task Windows run logs, and verified first scheduled runs and missed-run catch-up across platforms.
@@ -14,7 +26,7 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 - **Safe updates with automatic rollback.** Engine updates verify the installed version, probe search and retrieval before switching, preserve scheduled jobs across macOS/Linux/Windows, and roll back cleanly to the last working version if verification fails.
 - **Scheduled backups with verified restore proofs.** Automatic backup folds stream encrypted archives without deleting existing originals, run periodic restore proofs in isolation, refuse to overwrite live data on restore, and keep key files out of every archive.
 - **Stronger recall, decision support, and review relevance.** Improved bilingual lookup, named-entity ranking, superseded-decision history, cross-project connection retrieval, and decision-review filtering so genuine proposals lead without noisy routine reviews.
-- **Local first-month health report (`brain month-report`).** Summarizes expected runs, successful background work, verified repairs, interventions, unresolved faults, alert usefulness, and missed critical faults from local count-only logs with zero note content or identifiers.
+- **Local first-month health report (`brain health-report --days 30`).** Summarizes expected runs, successful background work, verified repairs, interventions, unresolved faults, alert usefulness, and missed critical faults from local count-only logs with zero note content or identifiers.
 - **Release-outcome gates and rehearsal tooling.** Added `tools/check_product_outcomes.py`, `tools/rehearse_second_brain.py`, `tools/windows_check.py`, and `docs/acceptance/second-brain-release.md` so release candidates verify installed-package recall, platform receipts, and tester-kit readiness.
 
 ### Fixed

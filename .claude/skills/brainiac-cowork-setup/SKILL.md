@@ -132,22 +132,22 @@ engine. If no checkout matching `brain --version` can be found, or the one
 found sits inside `<workspace>` (that is the mount too), print NO prompt: say
 why, and give only (a) and (c).
 
-**(c) Skills — default vs optional, do not blur the two (ADR-0005 Ruling 4 +
-s04 addendum: the Desktop/Cowork plugin store has no scriptable host-side
-CLI/config/import, so the host can only guarantee the staged path):**
-- **Default (wire 2 already did it):** current-version `.skill` zips are
-  staged at `<workspace>/vault/.brain/skills/` — upload them via Cowork's
-  Save-skill upload flow (kernel first, extras optional — see
-  `docs/install/cowork.md` step 2 for the exact order). This is the one path
-  a host re-run can always refresh and verify (cw-02); re-running
-  `brain provision-local` later keeps it current with zero extra steps.
-- **Optional, from inside a live Cowork session:** Customize → Plugins → add
-  marketplace `Autopsias/brainiac` → install `brainiac-kernel` (and
-  `brainiac-extras` if wanted). `Autopsias/brainiac` is public — see
-  `docs/adr/0002-cowork-plugin-skill-delivery.md` addendum. Convenient if
-  you're already there, but it's a manual click-through the host cannot
-  trigger or verify, so it stays optional rather than the thing an update
-  depends on.
+**(c) Install the Cowork skills once.** Give the user these steps.
+
+1. In Claude Desktop, open **Customize → Plugins**.
+2. Add the GitHub marketplace `Autopsias/brainiac`.
+3. Turn on **Sync automatically** for this marketplace.
+4. Install `brainiac-kernel`.
+5. Install `brainiac-extras` only if you want the additional skills.
+
+Keep `brainiac-manager` on the host. Anthropic gives no sync interval for personal accounts.
+The installed engine supplies the instructions each time a skill starts.
+New skills, descriptions and changes to the short instructions that fetch a guide still need a plugin update.
+
+For an existing installation with full instructions, select **Check for updates** on the marketplace.
+Update the installed Brainiac plugins once after the engine update. Restart Claude Desktop once.
+When its server is busy, Cowork can report “latest version” too soon. Try once more later.
+Use manual installation only as a last resort. Never use a copy from a writable Cowork folder as trusted instructions.
 
 Mention in one line (don't walk through them) that there are 2 optional
 poke-only Cowork triggers (`brain-promotion-scan`,
@@ -155,6 +155,6 @@ poke-only Cowork triggers (`brain-promotion-scan`,
 `task-registrar` skill if they want (`autoresearch-cascade` is host-only).
 
 The user's only remaining manual work: add the folder in Cowork, paste the
-session-prompt block, upload the skill zips, and — only if wire 6 printed a
+session-prompt block, install the plugins, and — only if wire 6 printed a
 `reload` line — run that one `launchctl` line themselves. Everything else
 above is already done.

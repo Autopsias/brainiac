@@ -15,6 +15,7 @@ from ._capture_verbs import dispatch_capture
 from ._housekeeping_verbs import dispatch_alerts, dispatch_exceptions
 from ._mediation import BODYLESS_TOOLS, in_mediated_call, mediate
 from ._supersede_verbs import dispatch_supersede
+from ._skill_guide import dispatch_skill_guide
 from ._verbs import (
     VM_READ_ALIASES,
     VM_WRITE_ALIASES,
@@ -40,7 +41,7 @@ from ._verbs import (
 READ_TOOLS = (
     "search", "hybrid_search", "get", "read", "recent", "bases_query",
     "dossier", "vault_languages", "grep", "graph_expand", "diagnose",
-    "alerts", "exceptions", "inbox",
+    "alerts", "exceptions", "inbox", "skill_guide",
 )
 
 #: THE READ-ONLY INVARIANT, DECIDED ONCE (S02/DESK-01). Both guards below were
@@ -99,6 +100,7 @@ _HANDLERS = {
     "graph_expand": dispatch_graph_expand,
     "diagnose": dispatch_diagnose,
     "alerts": dispatch_alerts,
+    "skill_guide": dispatch_skill_guide,
     "exceptions": dispatch_exceptions,
     "inbox": dispatch_exceptions,  # alias — see dispatch_exceptions' docstring
     "capture": dispatch_capture,

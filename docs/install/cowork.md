@@ -49,12 +49,9 @@ whole page before assuming Cowork can do what the host clients do. Full matrix:
 > `except Exception: pass  # never let logging fail a read` — a read whose
 > record failed to write still succeeded, silently. That line is gone.
 >
-> **The 14 shipped Cowork skill bundles were also rewritten** (session s06b,
-> DESK-07) to call the broker's tools instead of shelling `brain --role vm` on
-> a mounted vault — released to the skill marketplace as version 0.20.32. A
-> workspace only gets that text when it next refreshes from the marketplace;
-> this repo cannot see whether any particular already-installed workspace has.
->
+> The 13 kernel and extras skills get their instructions from the installed
+> engine through the desk. See [Skill updates](#skill-updates) for the one-time change.
+
 > **What did NOT change — the residual, stated plainly rather than implied
 > away.** The broker's classification ceiling for the Cowork leg is the SAME
 > full-vault (`MNPI`) default the host itself uses: `$BRAIN_MAX_EGRESS_TIER`
@@ -193,14 +190,12 @@ In order:
    skill? It's the same block, quoted above.
 2. **In Claude Desktop**: open **Cowork** and add that same folder as the
    project folder.
-3. **Install the skills** (one-time): step 1 already staged current-version
-   `.skill` bundles at `<workspace>/vault/.brain/skills/` — upload them via
-   Cowork's **Save-skill** flow (kernel first; extras optional, §2). Prefer
-   the Plugins tab instead? **Customize → Plugins →** add
-   `Autopsias/brainiac` → install **Brainiac — Kernel Skills** (and
-   **Extras**) works too and is documented as an optional alternative (§2) —
-   just don't install Brainiac Manager in Cowork either way; its skills
-   mutate the host and are useless in the VM.
+3. **Install the skills once.** Open **Customize → Plugins** in Claude Desktop.
+   Add the GitHub marketplace `Autopsias/brainiac`.
+   Turn on **Sync automatically** for this marketplace.
+   Install `brainiac-kernel`. Add `brainiac-extras` if you want the additional skills.
+   Keep `brainiac-manager` on your computer in Claude Code.
+
 4. **Paste the session prompt**: `/brainiac-cowork-setup` printed the full
    contents of the engine's own `docs/install/cowork-session-prompt.md` (never
    the copy staged on the Cowork mount, which a Cowork session can rewrite) —
@@ -213,9 +208,8 @@ In order:
    through the broker, filtered and logged; a draft it captures lands in the
    shared folder, your computer's nightly task signs and indexes it, and the
    next snapshot publish makes it searchable in Cowork (see "Remember" below).
-6. **Updating later**: on your computer run `/plugin marketplace update` then
-   **`/brainiac-update`** — it re-stages every registered workspace, so the
-   Cowork folder gets the new engine/prompt/skills automatically.
+6. **Updates.** After the automatic engine update, the next skill invocation uses the new guide.
+   See [Skill updates](#skill-updates) if you already use Brainiac.
 
 Everything below is the detail behind those steps.
 
@@ -266,7 +260,7 @@ the engine:
 ├── bin/             per-arch frozen Linux ELFs — OPTIONAL fallback for VMs without python3
 ├── model/           bundled bge-m3-int8 ONNX model (no HF fetch needed in the VM)
 ├── snapshot/        read-only index.snapshot.sqlite + manifest
-├── skills/          the 10 .skill bundles, REBUILT at the current version every run
+├── skills/          the 13 .skill bundles, REBUILT at the current version every run
 └── routines/        routines/manifest.json + the Cowork registrar paste-prompt + a brain-init report
 ```
 
@@ -321,50 +315,33 @@ tell the agent, and how to verify the broker is answering) is
 `docs/install/cowork-session-prompt.md`, staged into every workspace at
 `<workspace>/vault/.brain/routines/cowork-session-prompt.md`.
 
-## 2 — Get the skills into Cowork: one host command (DEFAULT), Plugins tab (OPTIONAL)
+## 2 — Get the skills into Cowork
 
-**Default: the one-command host path (cw-01/cw-02).** Step 0 above already
-staged current-version `.skill` bundles at `<workspace>/vault/.brain/skills/`
-— this is the path the host can fully guarantee and re-verify on every run
-(ADR-0005 Ruling 4 + the s04 empirical addendum: the Claude Desktop / Cowork
-plugin store has **no supported CLI, config, or import** a host script can
-drive, so a staged filesystem artifact is the only thing a host command can
-promise stays current). Upload them via Cowork's Save-skill flow directly, or
-have `/brainiac-cowork-setup` walk you through it (its final report prints
-the exact upload order). **Order: kernel first, extras optional** (mirrors
-the Claude Code marketplace split):
+Follow step 3 of the quickstart. [Anthropic documents automatic sync](https://claude.com/docs/plugins/overview)
+for GitHub marketplaces but gives no interval for personal accounts.
 
-```
-kernel:  kb-curator.skill  promote.skill  vault-ingestion.skill  vault-eval.skill  save-conversation.skill  overlay-style.skill
-extras:  curation.skill  improve.skill  task-registrar.skill  autoresearch.skill
-```
+### Skill updates
 
-**Optional: Plugins tab, from inside a live Cowork session.**
-`Autopsias/brainiac` is public (flipped 2026-07-04), so Cowork's Customize →
-Plugins tab can sync the marketplace directly — verified live the same day
-(all three plugins visible: "Brainiac Manager — host lifecycle", "Brainiac
-— Kernel Skills", "Brainiac — Extras"). In Cowork: Customize → Plugins →
-add marketplace `Autopsias/brainiac` → install `brainiac-kernel` (and
-`brainiac-extras` if wanted); `/plugin marketplace update` inside that
-session then keeps it current — see the
-[ADR-0002 addendum](../adr/0002-cowork-plugin-skill-delivery.md). This is a
-genuinely convenient path **when you're already in the session**, but it's a
-click-through a human drives, not something `tools/cowork_workspace_install.sh`
-can trigger or verify from the host — that's exactly why it stays optional
-rather than becoming what a Cowork update depends on. Use it if you like the
-one-time setup; skip it and the staged zips above are still enough on their
-own, every time.
+For an existing installation with full skill text, first update the engine. Then do this once.
 
-**Keeping the Plugins-tab install current later:** if you did use this path,
-`brain doctor` on the host can tell you when it drifts (`Desktop/Cowork
-plugin store (<plugin>)` rows go `manual-required` with an installed-vs-SSOT
-detail) but it cannot fix it — the Desktop store has no host-reachable CLI.
-Refreshing it is a **Cowork-session-only** step: `/brainiac-update`'s "Cowork
-skill refresh" section drives `/skill-creator` to repackage the stale
-skill(s) and present them for "Save and Replace", then re-checks `brain
-doctor` afterward to confirm the click actually took (Cowork's "Save and
-Replace" is known to silently no-op sometimes — Anthropic #46844/#46836 —
-so never trust the click alone).
+1. Open **Customize → Plugins** in Claude Desktop.
+2. Select **Check for updates** on the Brainiac marketplace.
+3. Update the installed Brainiac plugins.
+4. Turn on **Sync automatically** for this marketplace.
+5. Restart Claude Desktop.
+
+When its server is busy, Cowork can report “latest version” too soon.
+Try once more later. See [Anthropic's marketplace controls](https://claude.com/docs/cowork/guide/plugins).
+If you previously uploaded individual skills, replace the old copies with the marketplace versions to avoid duplicate triggers.
+Use uninstall and manual upload only as a last resort. Use a verified release from the host.
+A Cowork session can change files staged inside its workspace.
+
+Each skill now contains a short instruction called a pointer.
+It asks the desk on your computer for the full guide each time the skill starts.
+A guide change needs no plugin update, upload or refresh.
+A new skill, a changed description or a changed pointer still needs a plugin update.
+If a task requires the host, Cowork tells you to use the computer running Brainiac.
+If the desk is unavailable, the skill stops. Open or restart Claude Desktop. Update Brainiac if that fails.
 
 ## 3 — Register the on-invoke Cowork triggers (paste-ready prompt)
 
@@ -434,18 +411,14 @@ brain search "<something>" --json     # egress-gated read
 brain write foo.md                    # MUST fail: role_forbidden, exit 4
 ```
 
-On the **host**, `brain doctor` reports the staged engine AND staged
-skill-bundle version for every registered Cowork workspace — a stale skill
-set after a version bump shows up as `⚠️ stale`, telling you to re-run
-`tools/cowork_workspace_install.sh` (or `/brainiac-update`) rather than
-staying silently out of date.
+On the **host**, `brain doctor` checks the installed pointers separately from staged workspace files.
+A different version label needs no action. A changed description is informational.
+Use `brain doctor --json` to see the version and the affected names.
 
 ## Cross-references
 
-- `docs/adr/0005-update-versioning-ux.md` Ruling 4 + s04 addendum — why the
-  staged `.skill` path is canonical/host-guaranteed and the Desktop Plugins
-  tab is documented as optional (empirical: the Desktop/Cowork plugin store
-  has no scriptable host-side CLI/config/import)
+- [ADR 0018](../adr/0018-installed-skill-guides.md) explains how the engine supplies guides.
+
 - `docs/cowork-windows-install.md` — the full Cowork build/runtime spec (5 load-bearing rules, the capture loop, the install/refresh commands)
 - `AGENTS.md` §6 — full access matrix (all clients)
 - `routines/manifest.json` — THE LOCK, `locked_counts` (1 host, 0 VM)

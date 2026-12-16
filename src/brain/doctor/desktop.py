@@ -34,6 +34,7 @@ from ._common import (
 )
 from .plugins import PLUGIN_NAMES
 from ..security.zip_bounded import read_member_bounded
+from .._support.skill_pointers import KERNEL_SKILLS, EXTRAS_SKILLS, guide_text, pointer_body
 
 # --------------------------------------------------------------------------
 # Surface — Desktop MCP registration collision (SUI-03 hardening addendum).
@@ -139,8 +140,7 @@ def check_mcpb_desktop_collision(
 
 
 # --------------------------------------------------------------------------
-# Surface 11 — Desktop / Cowork plugin-skill store (best-effort, ALWAYS
-# manual-required, NEVER gates the exit code — ADR-0005 Ruling 2/4).
+# Surface 11 — Desktop / Cowork plugin store (best effort, ADR-0018).
 # --------------------------------------------------------------------------
 
 _STAMP = re.compile(rb"<!-- SKILL_VERSION:[^\n]*-->\n?")
@@ -261,14 +261,64 @@ def _content_drift(plugin_dir: Path, reference: dict[str, bytes]) -> Optional[tu
     return len(names), differs
 
 
-def _store_refresh_steps(pname: str, registry_entries: Optional[list[dict]]) -> str:
-    from .vmstaging import _cowork_staging_root
+_POINTER_SKILLS = {"brainiac-kernel": KERNEL_SKILLS, "brainiac-extras": EXTRAS_SKILLS}
+_UPDATE_STEPS = (
+    "In Claude Desktop, open Plugins. Select Check for updates on the Brainiac marketplace. Select Update "
+    "for the affected Brainiac plugins. If the server is busy, Cowork can report "
+    '“latest version” too soon. Try once more later. After the first upgrade, restart Claude Desktop once.'
+)
 
-    staged = next((str(_cowork_staging_root(e) / "skills") for e in registry_entries or []
-                   if e.get("target") != "host"), "<workspace>/vault/.brain/skills")
-    return (f"in Cowork: Customize -> Plugins -> refresh the brainiac marketplace, then "
-            f"update {pname}; if it still offers older text, uninstall it and upload "
-            f"the .skill bundles from {staged}; re-run brain doctor on the host to confirm")
+
+def _pointer_state(root: Path, name: str) -> str:
+    """Compare the complete route, including the target. A marker alone proves nothing."""
+    import yaml
+
+    path = root / "skills" / name / "SKILL.md"
+    try:
+        if path.resolve() != root.resolve() / "skills" / name / "SKILL.md" or not path.is_file():
+            return "incompatible"
+        with path.open("rb") as stream:
+            data = stream.read(16385)
+        if len(data) > 16384:
+            return "incompatible"
+        text = _STAMP.sub(b"", data, count=1).decode().replace("\r\n", "\n")
+        header, sep, body = text.partition("\n---\n")
+        if not sep or body.strip() != pointer_body(name).strip():
+            return "incompatible"
+        # Generated v1 has exactly two single-line fields. Extra keys can change execution.
+        prefix = f"---\nname: {name}\ndescription: "
+        if not header.startswith(prefix) or not header[len(prefix):].strip() or "\n" in header[len(prefix):]:
+            return "incompatible"
+        desc = yaml.safe_load(header)["description"]
+        if not isinstance(desc, str) or not desc.strip():
+            return "incompatible"
+    except (OSError, RuntimeError, ValueError, yaml.YAMLError):
+        return "incompatible"
+    try:
+        expected = guide_text(name).partition("\n---\n")[0]
+    except (OSError, RuntimeError, ValueError):
+        return "unavailable"
+    return "current" if header == expected else "description"
+
+
+def _pointer_row(surface: str, root: Path, names: list[str], version: object) -> dict:
+    states = {name: _pointer_state(root, name) for name in names}
+    bad = sorted(n for n, state in states.items() if state == "incompatible")
+    unavailable = sorted(n for n, state in states.items() if state == "unavailable")
+    descriptions = sorted(n for n, state in states.items() if state == "description")
+    raw = {"version": version, "checked": len(names), "differs": sorted(bad + descriptions),
+           "description_differs": descriptions, "incompatible": bad, "action_needed": bool(bad)}
+    if unavailable:
+        raw.update(guide_unavailable=unavailable, action_needed=True)
+        return _row(surface, MANUAL_REQUIRED, "Cannot read installed guides for " + ", ".join(unavailable) + ".",
+                    remediation="Check the Brainiac engine installation and its workspace paths on the host.", raw=raw)
+    if bad:
+        return _row(surface, MANUAL_REQUIRED, "Incompatible skills: " + ", ".join(bad) + ".",
+                    remediation=_UPDATE_STEPS, raw=raw)
+    detail = "Skill guides load from the installed engine."
+    if descriptions:
+        detail += " Only the description differs for " + ", ".join(descriptions) + "."
+    return _row(surface, CURRENT, detail, raw=raw)
 
 
 def _newest_store_copy(sessions_root: Path, pname: str) -> list[tuple[float, Path]]:
@@ -287,24 +337,8 @@ def check_desktop_plugin_store(
     app_support_dir: Path, ssot: str, plugin_dir_names: tuple[str, ...] = PLUGIN_NAMES,
     registry_entries: Optional[list[dict]] = None,
 ) -> list[dict]:
-    """Best-effort read of
-    ``.../local-agent-mode-sessions/<uuid>/<uuid>/rpm/plugin_*/.claude-plugin/plugin.json``.
-
-    The path carries a per-session UUID with no stable pointer to "the live
-    one" from outside that session, so this picks the most-recently-modified
-    candidate plugin.json per plugin name and labels the row accordingly
-    (HARDEN:consensus). If nothing is found at all it's `manual-required`
-    (not scriptable from here); if multiple candidates tie or none can be
-    confidently chosen it reports 'unknown (N candidate sessions)' rather than
-    inventing a version.
-
-    When the registered workspaces carry staged bundles at the SSOT version,
-    the verdict is the installed skill TEXT against them, not the label: a
-    match reads `current` (never gating either way, ADR-0005 Ruling 2/4).
-    Every row that needs the owner sets ``raw["action_needed"]``.
-    """
+    """Check the most recently seen copy. Kernel and extras never trust staged files."""
     sessions_root = app_support_dir / "local-agent-mode-sessions"
-    reference = _skill_reference(registry_entries, ssot)
     rows = []
     for pname in plugin_dir_names:
         surface = f"Desktop/Cowork plugin store ({pname})"
@@ -325,16 +359,21 @@ def check_desktop_plugin_store(
             rows.append(_row(surface, MANUAL_REQUIRED,
                              "not found in any session dir — best-effort, "
                              "verify manually in the Cowork/Desktop client",
-                             remediation=_store_refresh_steps(pname, registry_entries),
+                             remediation=f"In Claude Desktop, open Plugins. Add the Autopsias/brainiac "
+                                         f"marketplace and install {pname}. Turn on Sync automatically.",
                              raw={"action_needed": True}))
             continue
         newest_mtime, newest_path = candidates[0]
         data = _read_json(newest_path) or {}
         version = data.get("version")
+        if pname in _POINTER_SKILLS:
+            rows.append(_pointer_row(surface, newest_path.parent.parent, _POINTER_SKILLS[pname], version))
+            continue
         if version is None:
             rows.append(_row(surface, UNKNOWN, f"unknown ({len(candidates)} candidate sessions, unparseable)"))
             continue
-        drift = _content_drift(newest_path.parent.parent, reference)
+        # Only legacy full-text plugins use the bounded bundle comparison.
+        drift = _content_drift(newest_path.parent.parent, _skill_reference(registry_entries, ssot))
         if drift is not None:
             rows.append(_content_row(surface, pname, str(version), ssot, drift, registry_entries))
             continue
@@ -389,7 +428,7 @@ def _content_row(surface: str, pname: str, version: str, ssot: str,
     return _row(surface, MANUAL_REQUIRED,
                 f"{len(differs)} of {checked} skill(s) differ from the {ssot} text "
                 f"(Cowork labels it {version}): {', '.join(differs)}",
-                remediation=_store_refresh_steps(pname, registry_entries), raw=raw)
+                remediation=_UPDATE_STEPS, raw=raw)
 
 
 # --------------------------------------------------------------------------
@@ -428,11 +467,12 @@ def _ps_rows() -> Optional[list[tuple[int, float, str]]]:
     return rows
 
 
-def _engine_install(command: str) -> Optional[tuple[float, str]]:
-    """(install time, version) of the engine a `<venv>/bin/brain-mcp` runs."""
+def _engine_install(command: str) -> Optional[tuple[float, str, bool]]:
+    """(install time, version, guide support) of the engine a `<venv>/bin/brain-mcp` runs."""
     for stamp in sorted(Path(command).parent.parent.glob("lib/python*/site-packages/brain/_version.py")):
         match = re.search(r'__version__\s*=\s*"([^"]+)"', stamp.read_text(encoding="utf-8"))
-        return stamp.stat().st_mtime, (match.group(1) if match else "?")
+        guides = (stamp.parent / "mcp_tools/skill_guide.py").is_file()
+        return stamp.stat().st_mtime, (match.group(1) if match else "?"), guides
     return None
 
 
@@ -457,7 +497,7 @@ def check_mcp_server_code(config_path: Optional[Path] = None,
             rows.append(_row(surface, NOT_DETECTABLE, "cannot read the running servers or the "
                              "engine they load on this platform", raw={"action_needed": False}))
             continue
-        at, version = installed
+        at, version, guides = installed
         when = datetime.datetime.fromtimestamp(at).strftime("%Y-%m-%d %H:%M")
         # Desktop runs each server under its `disclaimer --pgroup --` helper,
         # which carries the same command line: count the server, not the
@@ -469,6 +509,12 @@ def check_mcp_server_code(config_path: Optional[Path] = None,
             rows.append(_row(surface, NOT_DETECTABLE,
                              f"none running — Claude Desktop will load {version} when it starts them",
                              raw={"action_needed": False}))
+        elif old and guides:
+            # Process age cannot tell us which guide it serves. The tool reports both versions.
+            rows.append(_row(surface, NOT_DETECTABLE,
+                             f"{len(old)} of {len(starts)} running server(s) predate the install "
+                             f"({version}, {when}). Guide requests read the installed files.",
+                             raw={"action_needed": False, "version": version, "predate_install": len(old)}))
         elif old:
             rows.append(_row(surface, MANUAL_REQUIRED,
                              f"{len(old)} of {len(starts)} running server(s) started before the "

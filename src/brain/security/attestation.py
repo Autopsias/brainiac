@@ -57,14 +57,14 @@ def verify_publisher(version: str, *, timeout: int = _TIMEOUT) -> dict[str, Any]
     """``{ok, reason, publisher}`` for ``version`` on PyPI.
 
     FAILS CLOSED on every uncertainty — no attestation, an unreachable index, a
-    shape we do not recognise. A check that returns "fine" when it could not
-    look is worse than no check, and the caller's response to a hold is to skip
-    an upgrade, which costs a day, not a release.
+    shape we do not recognise. A hold skips this install. The next eligible
+    maintenance run checks the publisher again.
     """
     try:
         meta = _get_json(f"https://pypi.org/pypi/{PROJECT}/{version}/json", timeout)
     except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
-        return {"ok": False, "reason": f"could not reach PyPI: {exc}", "publisher": None}
+        return {"ok": False, "reason": f"could not reach PyPI: {exc}", "publisher": None,
+                "metadata_pending": isinstance(exc, urllib.error.HTTPError) and exc.code == 404}
 
     entries = [e for e in (meta.get("urls") or []) if e.get("filename")]
     files = [e["filename"] for e in entries]

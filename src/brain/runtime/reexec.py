@@ -44,7 +44,9 @@ def reexec_after_engine_move(engine_result: dict, *, dry_run: bool = False) -> N
     """
     if dry_run or not engine_version_moved(engine_result):
         return
-    if os.environ.get(REEXEC_ENV) == "1":
+    # Replacing maintain would reacquire its own lock and lose the update report.
+    # The scheduler verifies the new engine in a child before it records the outcome.
+    if os.environ.get("BRAIN_AUTO_UPDATE") == "1" or os.environ.get(REEXEC_ENV) == "1":
         return
     # Semgrep flags argv/environ reaching exec as "user controlled content".
     # Justified, not bypassed: the interpreter is `sys.executable` (fixed, not

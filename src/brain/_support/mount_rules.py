@@ -235,13 +235,28 @@ def all_registered_vm_visible_roots(
     return deduped
 
 
+def _same_tree_entry(path: Path, root: Path) -> bool:
+    """On macOS, resolve() alone can miss case and Unicode aliases."""
+    try:
+        registered = root.stat()
+    except FileNotFoundError:
+        return False
+    for part in (path, *path.parents):
+        try:
+            if os.path.samestat(part.stat(), registered):
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
 def proven_off_all_mounts(
     d: Path, vault: str | os.PathLike[str] | None = None, *, what: str,
 ) -> Path:
     """``d`` resolved and PROVEN outside every VM-visible root across all registered vaults."""
     d = d.expanduser().resolve()
     for root in all_registered_vm_visible_roots(vault):
-        if d == root or root in d.parents:
+        if d == root or root in d.parents or _same_tree_entry(d, root):
             raise HostPathUnsafe(
                 f"{what} {d} resolves inside {root}, which a Cowork VM "
                 f"session can reach. Move {what} to a host-only path "

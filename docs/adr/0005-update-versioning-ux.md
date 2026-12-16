@@ -739,8 +739,9 @@ copy goes back and the result says `switched back to <version>`.
   runs again for each host vault, so the job definition matches the engine.
   The sweep list, app-data folder and opt-out are left unset for the installers,
   so each keeps the value the installed job carries. A scheduled run cannot
-  replace the job it runs in: it writes `job-refresh-pending.json`, and the next
-  attended `brain update` does the refresh. A switch back happens before any
+  replace its own job. Under [ADR 0018](0018-installed-skill-guides.md), it skips
+  this refresh if the job files and paths match. Otherwise it writes
+  `job-refresh-pending.json` for the next attended `brain update`. A switch back happens before any
   job change, so the earlier definition stays as it was.
 - **Windows.** The Task Scheduler runner now sets `BRAIN_AUTO_UPDATE=1`, as
   `brain-brief.sh` does, so eligible attested updates apply there too. It

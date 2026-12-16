@@ -141,6 +141,34 @@ def validate_npm_version_lockstep(version: str) -> None:
         )
 
 
+CLAUDE_SETTINGS_JSON = REPO_ROOT / ".claude" / "settings.json"
+
+
+def write_claude_marketplace_ref(version: str) -> Path:
+    """Propagate ``v<version>`` into ``.claude/settings.json``'s marketplace pin."""
+    data = validate_json_file(CLAUDE_SETTINGS_JSON)
+    src = (data.get("extraKnownMarketplaces") or {}).get("brainiac", {}).get("source")
+    expected = f"v{version}"
+    if isinstance(src, dict) and src.get("ref") != expected:
+        src["ref"] = expected
+        CLAUDE_SETTINGS_JSON.write_text(
+            json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+    return CLAUDE_SETTINGS_JSON
+
+
+def validate_claude_marketplace_ref(version: str) -> None:
+    """Hard error if ``.claude/settings.json``'s brainiac marketplace ref != ``v<version>``."""
+    data = validate_json_file(CLAUDE_SETTINGS_JSON)
+    ref = ((data.get("extraKnownMarketplaces") or {}).get("brainiac") or {}).get("source", {}).get("ref")
+    expected = f"v{version}"
+    if ref != expected:
+        raise ValidationError(
+            f"{CLAUDE_SETTINGS_JSON}: extraKnownMarketplaces.brainiac.source.ref "
+            f"{ref!r} != {expected!r}"
+        )
+
+
 def validate_monotonic_version(version: str) -> None:
     """ADR-0005 Ruling 5 (GV-01): hard-fail if the SSOT version on disk is not
     strictly greater than the release baseline (highest semver-shaped local

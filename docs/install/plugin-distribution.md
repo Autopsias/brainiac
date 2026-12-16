@@ -17,6 +17,18 @@ Status: ACCEPTED 2026-07-04 · **Partly superseded** · See also `docs/adr/0002-
 > and the per-vault nightly label (§5) still hold. The file stays because three
 > ADRs cite it.
 
+## Current skill distribution
+
+[ADR 0018](../adr/0018-installed-skill-guides.md) supersedes the older skill delivery instructions below.
+The kernel and extras plugins and the individual Cowork bundles carry pointers.
+Cowork calls `skill_guide` on the host. Claude Code runs `brain skill-guide <name>`.
+Both read the installed package on each call. The manager keeps full instructions for installation and repair.
+
+Existing users update their plugins once and restart Claude Desktop once.
+Turn on **Sync automatically** for the GitHub marketplace. [Anthropic documents this switch](https://claude.com/docs/plugins/overview)
+without a personal sync interval. New skills, changed descriptions and changed pointers still require a plugin update.
+For guide changes, the engine update is sufficient. See [Cowork setup](cowork.md#skill-updates).
+
 ## 0 · What was actually probed (not assumed)
 
 Verified on this machine (`~/.claude/plugins/`) + official docs (code.claude.com/docs/en/plugins-reference, plugin-marketplaces), 2026-07-04:

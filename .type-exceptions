@@ -86,6 +86,11 @@
       "count": 1
     },
     {
+      "file": "src/brain/mcp_tools/_skill_guide.py",
+      "rule": "invalid-return-type",
+      "count": 1
+    },
+    {
       "file": "src/brain/retrieval/rerank.py",
       "rule": "not-iterable",
       "count": 1

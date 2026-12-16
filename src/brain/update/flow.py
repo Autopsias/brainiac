@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .channels import Runner
+from . import scheduled
+from ..runtime.reexec import engine_version_moved
 
 
 UpdateCallback = Callable[..., Any]
@@ -213,10 +215,15 @@ def _run_workspace_restage(
 _DESKTOP_SURFACES = ("Desktop/Cowork plugin store", "Claude Desktop Brainiac servers")
 
 
+def _doctor_snapshot(report: dict[str, Any], callbacks: UpdateFlowCallbacks) -> str:
+    """Only final Desktop actions belong in the user steps, never in both snapshots."""
+    rows = [dict(row, remediation=None) if row["surface"].startswith(_DESKTOP_SURFACES) else row
+            for row in report["rows"]]
+    return callbacks.render_human(dict(report, rows=rows))
+
+
 def _desktop_residual(after_doctor: dict[str, Any], compare: Any) -> list[str]:
-    """One owner step per Desktop row that needs one. Each row states its own
-    verdict in ``raw["action_needed"]`` (the plugin store judges skill TEXT,
-    not Cowork's lagging label); a row without it falls back to the label."""
+    """Prefer the compatibility verdict. Only legacy reports lack action_needed."""
     ssot = after_doctor.get("ssot_version") or "0.0.0"
     steps = []
     for row in after_doctor["rows"]:
@@ -227,8 +234,9 @@ def _desktop_residual(after_doctor: dict[str, Any], compare: Any) -> list[str]:
         if need is None:
             need = bool(raw.get("version")) and compare(str(raw["version"]), ssot) < 0
         if need:
-            steps.append(f"{row['surface']} is STALE ({row['detail']}) -> "
-                         f"{row.get('remediation') or 'see brain doctor'}")
+            step = row.get("remediation") or f"{row['surface']} is STALE. See brain doctor."
+            if step not in steps:
+                steps.append(step)
     return steps
 
 
@@ -239,7 +247,11 @@ def _finalize_update(
     callbacks: UpdateFlowCallbacks,
 ) -> None:
     """Build the final before/after table and completion note."""
-    result["steps"]["doctor_after"] = callbacks.render_human(after_doctor)
+    result["steps"]["doctor_after"] = _doctor_snapshot(after_doctor, callbacks)
+    result["desktop_plugins"] = {
+        row["surface"]: row.get("raw", {}) for row in after_doctor["rows"]
+        if row["surface"].startswith("Desktop/Cowork plugin store")
+    }
     result["residual_human_steps"].extend(_desktop_residual(after_doctor, callbacks.compare))
 
     table: list[dict[str, str]] = []
@@ -327,7 +339,7 @@ def _prepare_update(
         claude_home=claude_home,
     )
     before_table = {row["surface"]: row["detail"] for row in before_doctor["rows"]}
-    result["steps"]["doctor_before"] = callbacks.render_human(before_doctor)
+    result["steps"]["doctor_before"] = _doctor_snapshot(before_doctor, callbacks)
     return result, before_doctor, before_table
 
 
@@ -405,6 +417,45 @@ def _run_session_hook(
                 "detail": f"{type(exc).__name__}: {exc}"}
 
 
+def _post_install(engine_src, brainiac_home, claude_home, run, dry_run, callbacks, engine_only,
+                  dist_fn=None, stage_fn=None):
+    """Rebuild, stage and check once, in the engine that owns these definitions."""
+    dist, has_source, no_source = (dist_fn or _run_dist_rebuild)(
+        engine_src, run, dry_run=dry_run, callbacks=callbacks)
+    steps = {"dist_rebuild": dist}
+    if not dist["ok"] and not dry_run:
+        return steps, None
+    steps["workspace_restage"] = (stage_fn or _run_workspace_restage)(
+        engine_src, brainiac_home, run, dry_run=dry_run, engine_src_available=has_source,
+        no_checkout_detail=no_source, callbacks=callbacks)
+    if not engine_only:
+        steps["session_hook"] = _run_session_hook(engine_src, claude_home, dry_run=dry_run)
+    return steps, callbacks.run_doctor(brainiac_home=brainiac_home, claude_home=claude_home)
+
+
+def _finish(result, table, engine_src, brainiac_home, claude_home, run, dry_run, callbacks,
+            dist_fn=None, stage_fn=None, finalize=None):
+    refresh = result["steps"]["engine_refresh"]
+    engine_only = result.get("mode") == "engine-only"
+    if refresh.get("installed_python") and engine_version_moved(refresh):
+        steps, after = scheduled.finish_in_installed_engine(
+            refresh, engine_src, brainiac_home, claude_home, engine_only)
+    else:
+        steps, after = _post_install(engine_src, brainiac_home, claude_home, run, dry_run,
+                                     callbacks, engine_only, dist_fn, stage_fn)
+    result["steps"].update(steps)
+    if after is None:
+        result["notes"] = f"dist rebuild failed: {steps['dist_rebuild']['detail']}"
+        return result
+    (finalize or _finalize_update)(result, table, after, callbacks)
+    failed = [row for row in steps["workspace_restage"] if row.get("status") == "failed"]
+    if failed:
+        result["ok"] = False
+        result["notes"] = "workspace re-stage failed: " + "; ".join(
+            str(row.get("reason") or row.get("workspace_path") or "unknown failure") for row in failed)
+    return result
+
+
 def run_engine_only_flow(
     *, engine_src, brainiac_home, claude_home, run, dry_run, callbacks,
     _engine_refresh=None, _dist_rebuild=None, _workspace_restage=None, _finalize=None,
@@ -412,9 +463,6 @@ def run_engine_only_flow(
     """Engine-only update path (explicit opt-in or automatic when ``claude`` CLI
     is missing): keeps engine/channel guards and doctor gate without Claude writes."""
     fn_refresh = _engine_refresh or _run_engine_refresh
-    fn_dist = _dist_rebuild or _run_dist_rebuild
-    fn_stage = _workspace_restage or _run_workspace_restage
-    fn_fin = _finalize or _finalize_update
     result = {'ok': False, 'steps': {}, 'before_after': [], 'residual_human_steps': [],
               'mode': 'engine-only'}
     for name in ('capability_probe', 'marketplace_refresh', 'plugin_reinstall', 'session_hook'):
@@ -422,32 +470,15 @@ def run_engine_only_flow(
                                   'detail': 'engine-only mode; no Claude mutation'}
     before = callbacks.run_doctor(brainiac_home=brainiac_home, claude_home=claude_home)
     table = {row['surface']: row['detail'] for row in before['rows']}
-    result['steps']['doctor_before'] = callbacks.render_human(before)
+    result['steps']['doctor_before'] = _doctor_snapshot(before, callbacks)
     refreshed = fn_refresh(engine_src, brainiac_home, table, run,
                            dry_run=dry_run, callbacks=callbacks)
     result['steps']['engine_refresh'] = refreshed
     if not refreshed['ok'] and not dry_run:
         result['notes'] = f"engine refresh failed: {refreshed['detail']}"
         return result
-    dist, has_source, no_source = fn_dist(
-        engine_src, run, dry_run=dry_run, callbacks=callbacks)
-    result['steps']['dist_rebuild'] = dist
-    if not dist['ok'] and not dry_run:
-        result['notes'] = f"dist rebuild failed: {dist['detail']}"
-        return result
-    result['steps']['workspace_restage'] = fn_stage(
-        engine_src, brainiac_home, run, dry_run=dry_run, engine_src_available=has_source,
-        no_checkout_detail=no_source, callbacks=callbacks)
-    after = callbacks.run_doctor(brainiac_home=brainiac_home, claude_home=claude_home)
-    fn_fin(result, table, after, callbacks)
-    failed = [row for row in result['steps']['workspace_restage']
-              if row.get('status') == 'failed']
-    if failed:
-        result['ok'] = False
-        result['notes'] = 'workspace re-stage failed: ' + '; '.join(
-            str(row.get('reason') or row.get('workspace_path') or 'unknown failure')
-            for row in failed)
-    return result
+    return _finish(result, table, engine_src, brainiac_home, claude_home, run, dry_run, callbacks,
+                   _dist_rebuild, _workspace_restage, _finalize)
 
 
 def run_update_flow(
@@ -511,42 +542,4 @@ def run_update_flow(
         )
         return result
 
-    dist_rebuild, engine_src_available, no_checkout_detail = _run_dist_rebuild(
-        engine_src,
-        run,
-        dry_run=dry_run,
-        callbacks=callbacks,
-    )
-    result["steps"]["dist_rebuild"] = dist_rebuild
-    if not dist_rebuild["ok"] and not dry_run:
-        result["notes"] = (
-            f"dist rebuild failed: {dist_rebuild['detail']} — "
-            "stopping before workspace re-stage."
-        )
-        return result
-
-    workspace_results = _run_workspace_restage(
-        engine_src,
-        brainiac_home,
-        run,
-        dry_run=dry_run,
-        engine_src_available=engine_src_available,
-        no_checkout_detail=no_checkout_detail,
-        callbacks=callbacks,
-    )
-    result["steps"]["workspace_restage"] = workspace_results
-    result["steps"]["session_hook"] = _run_session_hook(
-        engine_src, claude_home, dry_run=dry_run
-    )
-
-    after_doctor = callbacks.run_doctor(
-        brainiac_home=brainiac_home,
-        claude_home=claude_home,
-    )
-    _finalize_update(
-        result,
-        before_table,
-        after_doctor,
-        callbacks,
-    )
-    return result
+    return _finish(result, before_table, engine_src, brainiac_home, claude_home, run, dry_run, callbacks)

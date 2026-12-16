@@ -10,11 +10,11 @@ instead of hand-editing three places:
 1. **Codex** — mirrors every kernel+extras skill into ``.agents/skills/<name>/``
    (Codex's native repo-root skill scan location; no config.toml entry needed
    for auto-load — see ``docs/harness-wiring.md`` / Codex Agent Skills docs).
-2. **Claude Code marketplace** — copies the KERNEL split into
+2. **Claude Code marketplace** — writes pointers for the KERNEL split into
    ``plugins/brainiac-kernel/skills/`` and the EXTRAS split into
    ``plugins/brainiac-extras/skills/`` (the two plugins listed in
    ``.claude-plugin/marketplace.json``).
-3. **Cowork** — zips each kernel+extras skill (ALL_SKILLS) individually into
+3. **Cowork** — zips each kernel+extras pointer (ALL_SKILLS) individually into
    ``dist/cowork-skills/<name>.skill`` (a zip with ``<name>/SKILL.md`` at its
    root, ready for the Cowork "Save skill" upload flow). brainiac-manager's
    lifecycle skills (host Claude Code/Codex only) are never zipped for Cowork.
@@ -64,19 +64,15 @@ from package_shared import (  # noqa: E402,F401
 from package_clients_config import (  # noqa: E402,F401
     validate_claude_settings, validate_codex_config, validate_marketplace)
 from package_versions import (  # noqa: E402,F401
-    NPM_PACKAGE_JSON, PLUGIN_NAMES, VERSION_STAMP_PATH, VERSION_STAMP_RE,
-    read_source_version, stamp_skill_version, validate_monotonic_version,
+    CLAUDE_SETTINGS_JSON, NPM_PACKAGE_JSON, PLUGIN_NAMES, VERSION_STAMP_PATH,
+    VERSION_STAMP_RE, read_source_version, stamp_skill_version,
+    validate_claude_marketplace_ref, validate_monotonic_version,
     validate_npm_version_lockstep, validate_plugin_version_lockstep,
-    validate_version_stamp, write_compat_marker, write_npm_version,
-    write_plugin_versions, write_version_stamp)
+    validate_version_stamp, write_claude_marketplace_ref, write_compat_marker,
+    write_npm_version, write_plugin_versions, write_version_stamp)
 
-# The split: KERNEL = always-useful daily skills. EXTRAS = optional maintenance/admin skills.
-KERNEL_SKILLS = [
-    "kb-curator", "promote", "vault-ingestion", "vault-eval",
-    "save-conversation", "overlay-style", "brain-inbox", "vm-doctor", "graph-explorer",
-]
-EXTRAS_SKILLS = ["curation", "improve", "task-registrar", "autoresearch"]
-ALL_SKILLS = KERNEL_SKILLS + EXTRAS_SKILLS
+sys.path.insert(0, str(REPO_ROOT / "src"))
+from brain._support.skill_pointers import ALL_SKILLS, EXTRAS_SKILLS, KERNEL_SKILLS, pointer_body  # noqa: E402
 
 # brainiac-manager: host lifecycle skills (own plugin, own sync target, never zipped for Cowork).
 BRAINIAC_SKILLS = [
@@ -160,6 +156,8 @@ def _require_native_assets() -> set[Path]:
 def _engine_asset_pairs() -> list[tuple[Path, Path]]:
     """(source, dest) file pairs for the engine asset mirror."""
     pairs = [(REPO_ROOT / rel, ENGINE_ASSETS_DIR / rel) for rel in ENGINE_ASSET_FILES]
+    pairs.extend((CLAUDE_SKILLS_DIR / name / "SKILL.md", ENGINE_ASSETS_DIR / "skills" / name / "SKILL.md")
+                 for name in ALL_SKILLS)
     for rel in ENGINE_ASSET_DIRS:
         src_dir = REPO_ROOT / rel
         if not src_dir.is_dir():
@@ -221,13 +219,46 @@ def _plugin_skill_map() -> dict[str, tuple[list[str], list[str] | tuple[str, ...
 def sync_plugin_skills() -> list[Path]:
     written: list[Path] = []
     for plugin_name, (skills, extra_dirs) in _plugin_skill_map().items():
-        written.extend(_mirror_skill_tree(PLUGINS_DIR / plugin_name / "skills", skills, extra_dirs))
+        root = PLUGINS_DIR / plugin_name / "skills"
+        written.extend(_mirror_skill_tree(root, skills, extra_dirs))
+        if plugin_name != "brainiac-manager":
+            for name in skills:
+                (root / name / "SKILL.md").write_text(_pointer(name), encoding="utf-8")
     return written
 
 
 # ---------------------------------------------------------------------------
 # 3. Cowork — one ZIP per skill
 # ---------------------------------------------------------------------------
+
+
+def skill_pointer(name: str, source: str, *, pilot: bool = False) -> str:
+    """Preserve the trigger exactly. Never put the full guide in an upload."""
+    header = FRONTMATTER_RE.match(source)
+    if not header or f"name: {name}" not in header[1].splitlines():
+        raise ValidationError(f"invalid skill source: {name}")
+    if pilot:
+        return header[0].replace(f"name: {name}", f"name: {name}-pilot", 1) + pointer_body(name, "brainiac-pilot")
+    return header[0] + pointer_body(name)
+
+
+def _pointer(name: str) -> str:
+    return skill_pointer(name, (CLAUDE_SKILLS_DIR / name / "SKILL.md").read_text(encoding="utf-8"))
+
+
+def build_curator_pilot(version: str) -> Path:
+    """Build the opt-in upload separately so normal staging cannot install it."""
+    name = "kb-curator"
+    pilot = f"{name}-pilot"
+    source = (CLAUDE_SKILLS_DIR / name / "SKILL.md").read_text(encoding="utf-8")
+    pointer = skill_pointer(name, source, pilot=True)
+    path = DIST_DIR / "pilot" / f"{pilot}.skill"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(f"{pilot}/SKILL.md", pointer)
+        archive.writestr(f"{pilot}/VERSION", version + "\n")
+    validate_cowork_zip(path, version)
+    return path
 
 
 def build_cowork_zips(version: str) -> list[Path]:
@@ -252,7 +283,10 @@ def build_cowork_zips(version: str) -> list[Path]:
             for f in sorted(src_dir.rglob("*")):
                 if f.is_file():
                     arcname = f"{name}/{f.relative_to(src_dir).as_posix()}"
-                    zf.write(f, arcname)
+                    if f == src_dir / "SKILL.md":
+                        zf.writestr(arcname, _pointer(name))
+                    else:
+                        zf.write(f, arcname)
             zf.writestr(f"{name}/VERSION", version + "\n")
         written.append(zip_path)
     return written
@@ -278,6 +312,8 @@ def validate_cowork_zip(zip_path: Path, version: str) -> None:
             raise ValidationError(
                 f"{zip_path}: {version_inner} {zipped_version!r} != pyproject.toml SSOT version {version!r}"
             )
+    if name in ALL_SKILLS and fm_text != _pointer(name):
+        raise ValidationError(f"{zip_path}: unexpected skill pointer")
     m = FRONTMATTER_RE.match(fm_text)
     if not m:
         raise ValidationError(f"{zip_path}: inner SKILL.md has no frontmatter")
@@ -323,7 +359,10 @@ def validate_all_skill_sources() -> None:
     _validate_mirror_tree(AGENTS_SKILLS_DIR, ALL_SKILLS + BRAINIAC_SKILLS)
     for plugin_name, (skills, extra_dirs) in _plugin_skill_map().items():
         for name in skills:
-            validate_skill_md(PLUGINS_DIR / plugin_name / "skills" / name / "SKILL.md")
+            path = PLUGINS_DIR / plugin_name / "skills" / name / "SKILL.md"
+            validate_skill_md(path)
+            if name in ALL_SKILLS and path.read_text(encoding="utf-8") != _pointer(name):
+                raise ValidationError(f"{path}: unexpected skill pointer")
         _validate_mirror_tree(PLUGINS_DIR / plugin_name / "skills", skills, extra_dirs)
 
 
@@ -344,16 +383,22 @@ def validate_compat_marker() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--validate-only",
         action="store_true",
         help="skip sync/build, only validate what is currently on disk",
     )
+    mode.add_argument("--kb-curator-pilot", action="store_true",
+                      help="build only the isolated kb-curator-pilot upload in dist/pilot")
     args = parser.parse_args()
 
     try:
         version = read_source_version()
 
+        if args.kb_curator_pilot:
+            _log(str(build_curator_pilot(version)))
+            return 0
         if not args.validate_only:
             _log(f"[1/4] Codex — syncing {len(ALL_SKILLS) + len(BRAINIAC_SKILLS)} skills into .agents/skills/ ...")
             for p in sync_agents_skills():
@@ -384,6 +429,8 @@ def main() -> int:
                 _log(f"  wrote {p.relative_to(REPO_ROOT)}")
             npm_path = write_npm_version(version)
             _log(f"  wrote {npm_path.relative_to(REPO_ROOT)} — npm bootstrap installer")
+            settings_path = write_claude_marketplace_ref(version)
+            _log(f"  wrote {settings_path.relative_to(REPO_ROOT)} — marketplace ref v{version}")
 
         _log("\nValidating ...")
         validate_all_skill_sources()
@@ -409,6 +456,8 @@ def main() -> int:
         _log("  OK: all plugin.json versions match the pyproject.toml SSOT (ADR-0004 Ruling 5)")
         validate_npm_version_lockstep(version)
         _log("  OK: packaging/npm/brainiac-install/package.json matches the pyproject.toml SSOT")
+        validate_claude_marketplace_ref(version)
+        _log(f"  OK: .claude/settings.json marketplace ref matches v{version}")
         validate_version_stamp(version)
         _log("  OK: src/brain/_version.py stamp matches the pyproject.toml SSOT (ADR-0005 Ruling 1)")
         validate_monotonic_version(version)

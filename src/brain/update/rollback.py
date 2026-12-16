@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from . import scheduled
 from ..doctor import CHANNEL_PIPX, CHANNEL_PYPI_UV, CHANNEL_VENV_WHEEL
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -450,7 +451,7 @@ def recover_interrupted(brainiac_home: Path, run: Runner) -> Optional[dict[str, 
                  "reason": f"the engine on disk is {check.get('version')!r}, not the release {target}"}
     if check["ok"]:
         if check.get("version") and journal.get("from_version") and (
-                check["version"] != journal["from_version"]):
+                check["version"] != journal["from_version"] and not scheduled.same_job_inputs(journal)):
             mark_job_refresh(brainiac_home, check["version"])
         discard(brainiac_home)
         return {"interrupted": True, "recovered": True,

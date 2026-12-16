@@ -26,15 +26,15 @@
     "staged_bundles_dir": "<workspace>/vault/.brain/skills",
     "staged_bundle_hashes_omitted_reason": "a .skill zip's sha256 is not a content identity: zip headers carry per-file mtimes and cowork_workspace_install.sh re-runs the packager on every install, so the same content hashes differently (measured: 3a4923e17aa626d4 vs f80581dcfacd36dd). skill_md_git_blob and content_sha256 below are the content anchors; s07's drift check must use those, not a zip sha.",
     "content_anchor_recipe": "Both per-bundle anchors below are defined by tests/test_cowork_skill_verbs.py::derive_bundles, which is their normative definition; s07 must reproduce these values, not invent its own. content_sha256: take every file under the bundle directory (Path.rglob('*'), is_file(), NO suffix filter -- the packager filters nothing either), sorted by absolute path (equivalently by relative path -- every file shares the bundle prefix); feed one sha256 in that order with, per file, the file's path RELATIVE to the bundle dir as POSIX text, then a single NUL byte (b'\\0'), then the file's raw bytes; the hex digest is the bundle's content_sha256. No zip, no mtime, no subprocess, so it is stable across re-packaging. skill_md_git_blob: the git blob sha1 of SKILL.md's raw bytes, i.e. sha1(b'blob <len>\\0' + data), computed in-process (helper _git_blob_sha1).",
-    "cli_subcommand_count": 63,
+    "cli_subcommand_count": 64,
     "cli_subcommand_count_note": "73 when S01 recorded this survey on 2026-08-27; 74 from 2026-08-28, when S05 added the host-only `authorize-original` subcommand. This number is DERIVED from the live parser by tests/test_cowork_skill_verbs.py::derive, so any session adding or removing a CLI subcommand must re-record it here in the same commit or two committed tests go red. 75 from 2026-08-30, when one-command-per-vault S01 added the host-only `provision-local` subcommand (CMD-01). 77 from 2026-09-01: the survey caught up with the host-only `cos` (attended sheet group) and `cos-feedback` (owner-feedback pen) subcommands, added 2026-08-26 by f00b2db WITHOUT the same-commit re-record this note requires — recorded late by the night-porter archive-ruling commit. 78 from the same day's merge of master: release 0.20.35 added the host-only `check-egress` subcommand (the outbound term guard); master recorded 76 for it, and this row is the union of the two lineages, re-derived on the merged tree. 63 on this lineage from 2026-12-01: Plan 4 s04 added the host-only `keystore` subcommand (ADR-0017).",
     "staged_bundles_dir_note": "the concrete host path is in docs/operations/closed-stacks-s01-transcripts-evidence.md; it is not recorded here because this file IS scanned by tools/check_client_names.py and the host workspace directory carries a denylisted client name."
   },
   "bundles_scanned": 13,
   "files_scanned": 13,
-  "raw_matches": 164,
+  "raw_matches": 163,
   "distinct_tokens": 50,
-  "cli_parser_choices": 63,
+  "cli_parser_choices": 64,
   "mcp_registered_tools": [
     "alerts",
     "bases_query",
@@ -50,6 +50,7 @@
     "read",
     "recent",
     "search",
+    "skill_guide",
     "supersede",
     "unsupersede",
     "vault_languages"
@@ -398,7 +399,7 @@
     },
     {
       "token": "maintain",
-      "count": 4,
+      "count": 3,
       "bundles": [
         "curation",
         "task-registrar",
@@ -750,7 +751,7 @@
     },
     {
       "verb": "maintain",
-      "count": 4,
+      "count": 3,
       "bundles": [
         "curation",
         "task-registrar",
@@ -863,8 +864,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "89463f661d398aae760edf708520543e4d3a1ce2",
-      "content_sha256": "ea66300d2918395ff906211c938308444bf809b8ab84d27144a6e963a008aafc"
+      "skill_md_git_blob": "9d07c710eda9c9c216dea58d2e3a45037e1c5c4e",
+      "content_sha256": "fc61b5b26c023652bf017020ee29377df6bea785cc7daff3dd32215e73427786"
     },
     {
       "skill": "brain-inbox",
@@ -872,8 +873,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "730454b02143e8cf4dba32c7d5914aed2d189c12",
-      "content_sha256": "bae3c503fcf60c685f6db0f9bfb6f28b9962979e15404d4b61402e3ca6096ae2"
+      "skill_md_git_blob": "45ad28bd1d15633b01fbe0d758676fb08e18dd4b",
+      "content_sha256": "03b9f56e1c91d40f0adf9292c1ea9aad94b4e095c6c3674faf2bcff8570bbd0e"
     },
     {
       "skill": "curation",
@@ -881,8 +882,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "b1ef24ab8350426120ad2a39378c600e529d5af8",
-      "content_sha256": "5f8bb11b1b268901610cc43abaa7ee52263f928f8249d83dc1fc727e0d4c8022"
+      "skill_md_git_blob": "098387c60cac5c084556a23f4b3603979b311876",
+      "content_sha256": "33c9696a2cd38b7f2c421202a3f0ef900c292551d44013ec4eb95d2507282d0e"
     },
     {
       "skill": "graph-explorer",
@@ -890,8 +891,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "7a7aae699c6427c6d97b4deff96ca387a33c8d42",
-      "content_sha256": "dd23d2c92f2d792d7ed004fb1f0beac852ba776651a924f5852cff4aef1ad0ac"
+      "skill_md_git_blob": "afbed7e5df29f96328f18dfb7f161ea624e2b61a",
+      "content_sha256": "6256a79c9ee10506892eac70d828bda79e3fc24cf802c9f2b3c950168341dc85"
     },
     {
       "skill": "improve",
@@ -899,8 +900,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "9fe09ef9b7f8f8cf94f79701fd888db2d5b8f941",
-      "content_sha256": "cc486c36e5e99360d165f5e6210088f720148cc03a46639531988b7490b7a1ce"
+      "skill_md_git_blob": "532339e86ab79c3c9505740fb054e796bfbab768",
+      "content_sha256": "55a45ab5d19cab6ef9b8d2bbceedee24534f4f39d38d927d2d293840fcadb545"
     },
     {
       "skill": "kb-curator",
@@ -908,8 +909,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "9af72a0ab58bf85d3525af8003c79a16d4fab321",
-      "content_sha256": "20e5dc1d2826119f20f41e41a8812fd6bd2b735f3481f050bd955db2717eb8d4"
+      "skill_md_git_blob": "4aa2ae137fcec618dea2c0a583954a30c3215ab7",
+      "content_sha256": "c5ec6a72ad868c864236d8b911617296375b4efd77c33774b59be946e00c02fa"
     },
     {
       "skill": "overlay-style",
@@ -917,8 +918,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "60eaefc2a279da8e83cdb56425de6a69979db70f",
-      "content_sha256": "aa3c073735bf7b9c8d879462cc6c466e59dc4008f4d55f9f00178c85b2daa390"
+      "skill_md_git_blob": "53c45c6b1da1a03288c9b8f5bcfe1ce5b3d4d4d6",
+      "content_sha256": "3f781adf12d7003bbff5bd6eed1fa5f18364673291afe845a7f92bdd8629cb33"
     },
     {
       "skill": "promote",
@@ -926,8 +927,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "857a48a22f50043458e8bfc6d5574730d818baaf",
-      "content_sha256": "d21ca99d208ca8e43e3aa35c6573fae7d70d56c7c93191bfabc39063f9a4ada6"
+      "skill_md_git_blob": "a20ecf6278ec16829da28eadcfea053c7065b5e8",
+      "content_sha256": "dbf9ce7cf4ba8dd4af23fe4b76c2f5b035fff64b3fe9a1dc243d9b06bfd921ed"
     },
     {
       "skill": "save-conversation",
@@ -935,8 +936,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "c25f34093a76d2488f9d670d418ef7d1831734a6",
-      "content_sha256": "2edc00e0b55a71839878e45425c8032da005d702ef14bec7df9416e0c8e6d5eb"
+      "skill_md_git_blob": "73f3de00fd05a2ad750cb039a3aff5e8afb3c01f",
+      "content_sha256": "275b8dd0d1901bcd69ff6a9d1928017bb7d92d17fdc51e606f9259fd7fca857f"
     },
     {
       "skill": "task-registrar",
@@ -944,8 +945,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "3073590f693d016d25bd1962ba0e4d707adfc874",
-      "content_sha256": "fc035b3eabe9e71b486aa93fa27e3ef52042262aa25fd04775c890760cc58b46"
+      "skill_md_git_blob": "44dc63c1f881b50a7b6ad05f39e977f2409f5875",
+      "content_sha256": "341995e195360ce36a149d816871c5aca658bfaaf676c443a661a0996740d95e"
     },
     {
       "skill": "vault-eval",
@@ -953,8 +954,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "f24583752972ebb9be4a8a655f2b90237b8c6da3",
-      "content_sha256": "ad5123c8ece2d92e6a138f7da6864c0a3f14053609826930b14720597fc4fd79"
+      "skill_md_git_blob": "af8c122f9dffac02c79c45c270b324f8e697d4c0",
+      "content_sha256": "4cfe45e4aea6bd2f6820f3d7652538479df7fc2a0b614a1fb5c4f9da22f7c651"
     },
     {
       "skill": "vault-ingestion",
@@ -962,8 +963,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "368c812088152d901b82896d9482a040eed2db8e",
-      "content_sha256": "abb484c437378454dd8cc6769a36003069ee0b8f2029edde8cdcb26d74a53811"
+      "skill_md_git_blob": "4607278d94ca2b7b25222d705c0348b56ff8ec08",
+      "content_sha256": "5772cfaf09b672c0caef91fc1bee2fb0d544f6036cf36ecfb90cb2c6d80e56c2"
     },
     {
       "skill": "vm-doctor",
@@ -971,8 +972,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "9c9388e489f4ca143efae3a66f01a74d6220e3f7",
-      "content_sha256": "98c53b05899ddb68dc5c9c8209133fb1bf0d7b471cc63becc4577439715c510f"
+      "skill_md_git_blob": "79ecd736d5896147a2429da9907e31d913d5a333",
+      "content_sha256": "4e17bd47d2021439c7f997d8304eb94f32abe64674ede0f493318c2a16cdd4bb"
     }
   ],
   "s02_update": {
@@ -1019,9 +1020,9 @@
   },
   "superseded_pattern_reconciliation": {
     "why_this_moved_here": "S01 pinned this reconciliation as literals INSIDE tests/test_cowork_skill_verbs.py (259/75 and a seven-token delta map). S06B REWROTE the bundle corpus those numbers were measured over, so they are no longer reproducible and re-recording them in the test would have turned a real check into one that confirms whatever the corpus says. The numbers moved into this oracle instead, where re-recording is the visible, reviewable act it is for every other count here. Read the `delta` map beside this line for the live shape: after AG-01 purged the superseded chief-of-staff/SKILL.md (which carried the sole `status` gain), the 13-bundle corpus shows 3 losses (`conventions`, `doctor`, `search`) and 0 gains (net -17). The count in this sentence is derived from the map, never carried forward.",
-    "superseded_raw": 181,
+    "superseded_raw": 180,
     "superseded_distinct": 50,
-    "current_raw": 164,
+    "current_raw": 163,
     "current_distinct": 50,
     "net": -17,
     "delta": {

@@ -133,7 +133,8 @@ class UngatedToolError(RuntimeError):
 #: gate call just to dodge that would leave a READ record — "surfaced: 0" —
 #: describing an event that is actually a WRITE, which is worse than no
 #: record at all.
-BODYLESS_TOOLS = frozenset({"alerts", "exceptions", "inbox", "capture"})
+#: skill_guide reads only engine assets, never vault content.
+BODYLESS_TOOLS = frozenset({"alerts", "exceptions", "inbox", "capture", "skill_guide"})
 
 
 #: True while a call is already inside :func:`mediate`. The nested

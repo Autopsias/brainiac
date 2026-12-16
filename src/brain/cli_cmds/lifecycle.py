@@ -227,6 +227,17 @@ def _run_check_egress(args, ctx) -> int:
     return egress_terms.run_cli_args(args, ctx.config, _emit)
 
 
+def _run_skill_guide(args, ctx) -> int:
+    from ..mcp_tools._skill_guide import read_guide
+
+    guide = read_guide(args.name, args.vault)
+    if args.json:
+        _emit(guide, True)
+    else:
+        print(guide["text"], end="")
+    return 0
+
+
 def _run_alerts(args, ctx) -> int:
     role = ctx.role
     config = ctx.config
@@ -400,6 +411,7 @@ _HANDLERS = {
     "init": _run_init,
     "doctor": _run_doctor,
     "alerts": _run_alerts,
+    "skill-guide": _run_skill_guide,
     "check-egress": _run_check_egress,
     "exceptions": _run_exceptions,
     "install-hook": _run_install_hook,

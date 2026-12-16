@@ -35,7 +35,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from package_clients import (  # noqa: E402  (reuse the mapping, don't duplicate it)
-    BRAINIAC_SKILLS, KERNEL_SKILLS, EXTRAS_SKILLS,
+    BRAINIAC_SKILLS, KERNEL_SKILLS, EXTRAS_SKILLS, skill_pointer,
     CLAUDE_SKILLS_DIR, AGENTS_SKILLS_DIR, PLUGINS_DIR,
 )
 
@@ -135,6 +135,9 @@ def check_skill_drift(
             mirror_hashes = _hash_tree(mirror_dir)
             for rel in sorted(set(canonical_hashes) | set(mirror_hashes)):
                 c, m = canonical_hashes.get(rel), mirror_hashes.get(rel)
+                if rel == "SKILL.md" and c and label.startswith("plugins/") and name not in brainiac_skills:
+                    source = (canonical_dir / rel).read_text(encoding="utf-8")
+                    c = hashlib.sha256(skill_pointer(name, source).encode()).hexdigest()
                 if c != m:
                     reason = ("missing in mirror" if m is None else
                               "missing in canonical" if c is None else "content differs")

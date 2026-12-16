@@ -14,7 +14,7 @@ def live_index_fingerprint(index: Any) -> str | None:
     """Read the live SQLite content fingerprint, never a VM snapshot marker."""
     try:
         raw = index.get_meta("vault_fingerprint")
-    except Exception:  # fail-open: unreadable index meta means no fingerprint
+    except Exception:  # fail-open: unreadable index meta means no fingerprint  # noqa: BLE001 — returns None as the fingerprint
         return None
     norm = _normalise_fingerprint(raw)
     return f"sha256:{norm}" if norm else None
@@ -139,7 +139,7 @@ def projection_from_gated(
                 explain = trace.explain_for_id(
                     ident, rank, redact_identity=ident in redacted,
                 )
-            except Exception:  # fail-open: explain is optional; the row is kept without it
+            except Exception:  # fail-open: explain is optional; the row is kept without it  # noqa: BLE001 — sets explain to None and keeps the row
                 explain = None
             if isinstance(explain, dict):
                 score = explain.get("pre_rerank_score")

@@ -75,7 +75,7 @@ def count_diagnostics(output: str) -> Counter[Key]:
 def parse_exceptions(source: str) -> dict[Key, int]:
     try:
         return {(e["file"], e["rule"]): e["count"] for e in json.loads(source).get("exceptions", [])}
-    except Exception:
+    except (ValueError, RecursionError, AttributeError, KeyError, TypeError):
         return {}
 
 

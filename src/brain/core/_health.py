@@ -12,6 +12,7 @@ from ._shared import (
     source_repo_root,
 )
 from .._support.core_protocols import CoreBound
+from ..remediation.faults import attach_fault_key, named  # CARE-07: a named fault carries its safe step
 
 
 def _empty_chain_item(core: Any, maint: Any) -> "dict[str, Any] | None":
@@ -186,7 +187,7 @@ class CoreHealthService(CoreBound):
                     "inspect the chain errors; re-link from the last-good entry "
                     "(content drift: `brain verify-audit --check-content --json`)",
                     str(self._host.audit.log_path) if self._host.audit else "audit chain"))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — adds a blocked item and health goes on
             blocked.append(maint.blocked_item(
                 "could not verify the audit chain",
                 f"{type(exc).__name__}: {exc}",
@@ -206,11 +207,13 @@ class CoreHealthService(CoreBound):
                 "live_embedder": live.get("model_id"),
                 "hash_fallback": bool(live.get("is_hash_fallback")),
             }
-        except Exception as exc:
-            blocked.append(maint.blocked_item(
-                "retrieval self-test probe raised",
-                f"{type(exc).__name__}: {exc}",
-                "investigate the embedder/vector-backend, then re-run health"))
+        except Exception as exc:  # noqa: BLE001 — adds a blocked item; probe_ok stays False
+            db_path = self._host.index.db_path
+            finding, retry_when = named("retrieval self-test probe raised", exc,
+                                        "investigate the embedder/vector-backend, then re-run health",
+                                        index_path=db_path)
+            item = maint.blocked_item(finding, f"{type(exc).__name__}: {exc}", retry_when)
+            blocked.append(attach_fault_key(item, exc, index_path=db_path))
         # A live HashEmbedder on an index built with a real model is a silent
         # semantic downgrade — surface it as ACTION REQUIRED, not a pass.
         if live.get("is_hash_fallback") and not live.get("matches_index_metadata"):
@@ -254,7 +257,7 @@ class CoreHealthService(CoreBound):
             if proc.returncode not in (0, 1):  # 0 clean, 1 drift
                 raise RuntimeError(f"exit {proc.returncode}: {proc.stderr.strip()[-300:]}")
             report = json.loads(proc.stdout)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — returns an action-required finding that names the error
             return maint.action_required_item(
                 f"framework-sync drift audit raised: {type(exc).__name__}: {exc}",
                 "could not compare .claude/skills/ against its mirrors",
@@ -321,7 +324,7 @@ class CoreHealthService(CoreBound):
         audit_res: dict[str, Any] | None = None
         try:
             audit_res = self._host.verify_audit()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — adds a blocked item; audit_res stays None
             blocked.append(maint.blocked_item(
                 "could not verify the audit chain",
                 f"{type(exc).__name__}: {exc}",
@@ -361,7 +364,7 @@ class CoreHealthService(CoreBound):
         else:
             try:
                 anchor_res = self._host.verify_anchor(adir)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — adds a blocked item for the unverified anchor
                 blocked.append(maint.blocked_item(
                     "could not verify the off-host anchor",
                     f"{type(exc).__name__}: {exc}",
@@ -379,12 +382,14 @@ class CoreHealthService(CoreBound):
 
         try:
             pairs = self._host.index.near_dup(min_score=min_score, k=k)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — reports no pairs and adds a blocked item
             pairs = []
-            blocked.append(maint.blocked_item(
-                "near-dup scan raised",
-                f"{type(exc).__name__}: {exc}",
-                "investigate the embedder/vector-backend, then re-run integrity"))
+            db_path = self._host.index.db_path
+            finding, retry_when = named("near-dup scan raised", exc,
+                                        "investigate the embedder/vector-backend, then re-run integrity",
+                                        index_path=db_path)
+            item = maint.blocked_item(finding, f"{type(exc).__name__}: {exc}", retry_when)
+            blocked.append(attach_fault_key(item, exc, index_path=db_path))
 
         # SEC-05 corpus re-scan and the SEC-06 bulk-read alarm. Both lived ONLY
         # in the `brain integrity` CLI body until 2026-09-01, so the Tuesday
@@ -427,14 +432,14 @@ class CoreHealthService(CoreBound):
             try:
                 rows = _isc.scan_corpus(self._host.vault)
                 coverage = _isc.scan_coverage(self._host.vault)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — adds a blocked item for the failed scan
                 blocked.append(maint.blocked_item(
                     "concealed-instruction scan raised",
                     f"{type(exc).__name__}: {exc}",
                     "investigate brain.security.injection_scan, then re-run integrity"))
         try:
             reads = _rl.status(self._host.vault)
-        except Exception:  # fail-open: reported as available: False with a reason
+        except Exception:  # fail-open: reported as available: False with a reason  # noqa: BLE001 — reports reads as unavailable with a reason
             reads = {"available": False, "reason": "read-log unreadable"}
         return rows, reads, coverage
 

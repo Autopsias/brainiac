@@ -107,7 +107,7 @@ def _exclusive_lock(log_path: Path) -> Generator[None, None, None]:
 
                 msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
                 locked_with = "msvcrt"
-            except Exception:  # fail-open: best-effort lock; locked_with=None records that none was taken
+            except Exception:  # fail-open: best-effort lock; locked_with=None records that none was taken  # noqa: BLE001 — logs a warning, leaves locked_with=None and writes unlocked
                 logger.warning("audit lock not taken (msvcrt locking failed); writing unlocked", exc_info=True)
                 locked_with = None  # best-effort fallback
         yield
@@ -122,7 +122,7 @@ def _exclusive_lock(log_path: Path) -> Generator[None, None, None]:
 
                 os.lseek(fd, 0, os.SEEK_SET)
                 msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-            except Exception:  # fail-open: unlock failure is harmless, the fd is closed next
+            except Exception:  # fail-open: unlock failure is harmless, the fd is closed next  # noqa: BLE001 — ignores the failed unlock; os.close(fd) runs next
                 pass
         os.close(fd)
 

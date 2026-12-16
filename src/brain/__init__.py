@@ -12,6 +12,11 @@ Public surface:
 The Markdown files in `vault/` are the single source of truth. The SQLite index
 is a derived, disposable cache — delete-and-rebuild is always safe.
 """
+import os
+
+# onnxruntime sends usage data to Microsoft unless this is set before its first import.
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
+
 
 def _resolve_version() -> str:
     try:
@@ -24,10 +29,10 @@ def _resolve_version() -> str:
             # PYP-01: distribution renamed to `brainiac-cli` (`brainiac` is taken
             # on PyPI); the import package stays `brain`.
             return _pkg_version("brainiac-cli")
-        except Exception:
+        except Exception:  # noqa: BLE001 — any failure falls back to the pre-rename distribution metadata
             # pre-rename install metadata (an old editable/venv install)
             return _pkg_version("profile-a-brain")
-    except Exception:  # PackageNotFoundError or metadata missing
+    except Exception:  # PackageNotFoundError or metadata missing  # noqa: BLE001 — any failure falls back to the committed version stamp
         try:
             # Fallback: the COMMITTED stamp written by tools/package_clients.py in
             # the same act as the pyproject version bump (tools/release.py). This
@@ -35,7 +40,7 @@ def _resolve_version() -> str:
             # and the clean-room export report. ADR-0005 Ruling 1.
             from brain._version import __version__ as _stamped
             return _stamped
-        except Exception:  # pragma: no cover - stamp deleted from the tree
+        except Exception:  # pragma: no cover - stamp deleted from the tree  # noqa: BLE001 — any failure returns the version "0.0.0+unknown"
             return "0.0.0+unknown"
 
 

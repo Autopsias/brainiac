@@ -143,7 +143,7 @@ def read_manifest(dest_dir: Path) -> SnapshotManifest | None:
         d = json.loads(p.read_text(encoding="utf-8"))
         # Tolerate keys a newer engine added; check_signed_snapshot reads the raw dict.
         return SnapshotManifest(**{k: v for k, v in d.items() if k in SnapshotManifest.__dataclass_fields__})
-    except Exception:  # fail-open: unreadable manifest reads as no snapshot
+    except Exception:  # fail-open: unreadable manifest reads as no snapshot  # noqa: BLE001 — any read or shape error logs a warning and returns None (no snapshot)
         logger.warning("snapshot manifest unreadable; treated as no snapshot", exc_info=True)
         return None
 

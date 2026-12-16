@@ -49,7 +49,7 @@ def resolve_registry_entries(repo_root: Path, vm_stage: bool = False) -> tuple[l
         from ..setup import workspaces as _wr  # noqa: PLC0415
 
         return _wr.list_entries(), False
-    except Exception:
+    except Exception:  # noqa: BLE001 — report path: returns no entries and marks the registry unavailable
         # HARDEN: `tools/workspace_registry.py` is a host-only companion
         # script — never part of the staged zero-install engine
         # (cowork_workspace_install.sh copies only src/brain). A staged

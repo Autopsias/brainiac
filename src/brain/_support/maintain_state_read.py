@@ -111,6 +111,29 @@ def parse_stamp(value: Any) -> datetime.datetime | None:
     return at if at.tzinfo else at.replace(tzinfo=datetime.timezone.utc)
 
 
+def maintain_lock_holder_is_dead(existing: dict[str, Any]) -> bool:
+    """True only when THIS host wrote the maintain lock and that pid is gone."""
+    import socket as _socket
+
+    pid = existing.get("pid")
+    host = existing.get("host")
+    if not isinstance(pid, int) or pid <= 0:
+        return False  # pre-2026-08-18 lock, or malformed — let the timer rule
+    if host != _socket.gethostname():
+        return False  # another machine's pid number is not ours to interpret
+    if pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False  # alive, owned by another user
+    except OSError:
+        return False
+    return False
+
+
 def freshness_path(vault: str | os.PathLike[str] | None, cfg: Any) -> Path:
     p = cfg.maintain_state_private_path(vault)
     return p.with_name(p.name.replace("maintain-state-", "signed-freshness-", 1))

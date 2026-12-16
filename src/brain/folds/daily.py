@@ -7,6 +7,7 @@ from typing import Any
 from .context import MaintenanceRun
 from .. import maintenance
 from ..lock import WriterLockBusy
+from ..remediation import faults as rfault
 from .._support.core_protocols import CoreBound
 
 
@@ -78,7 +79,8 @@ class DailyFoldsService(CoreBound):
             # looked, because the very next fold in this block fixed it.
             self._host.corpus_invariants_fold(run)
             self._host.synthesis_watchdog_fold(run)
-            self._host.publish_daily_fold(run)
+            if not _report_index_damage(self._host, run):
+                self._host.publish_daily_fold(run)
         except WriterLockBusy as exc:
             self._host._mark_writer_busy(run.state, "daily", run.date, exc)
             self._host._save_maintain_state(run.state)
@@ -95,13 +97,58 @@ class DailyFoldsService(CoreBound):
                 ),
                 "outcomes": run.outcomes(),
             }
-        except Exception as exc:
-            run.blocked.append(
-                maintenance.blocked_item(
-                    "daily branch (sync/brief/recommendations-aging) raised",
-                    f"{type(exc).__name__}: {exc}",
-                    "re-run maintain after the underlying error is fixed",
-                )
-            )
+        except Exception as exc:  # noqa: BLE001 — records a blocked item and marks the daily branch failed; the maintain run continues
+            rfault.add_once(run.blocked, _daily_failure_item(self._host, exc))
             run.mark("daily", False, f"{type(exc).__name__}: {exc}")
+            _report_index_damage(self._host, run)
+        # CARE-09: run consented backup AFTER snapshot publish, isolated from the
+        # daily branch's WriterLockBusy/exception handler so slow disks never delay
+        # Cowork snapshots or abort daily maintenance.
+        try:
+            from .backup import backup_fold
+
+            backup_fold(self._host, run)
+        except Exception as exc:  # noqa: BLE001 — backup failure must never abort maintain
+            run.blocked.append(maintenance.blocked_item(
+                f"scheduled backup failed: {type(exc).__name__}: {exc}",
+                "backup destination, encryption key or audit history",
+                "next maintenance run"))
+            run.results["backup"] = {"status": "failed", "error": str(exc)}
         return None
+
+
+_GENERIC_FINDING = "daily branch (sync/brief/recommendations-aging) raised"
+
+
+def _daily_failure_item(core: Any, exc: Exception) -> dict[str, Any]:
+    """CARE-07: the blocked item for a failed daily branch. A NAMED fault
+    (damaged index, missing model, full disk) carries its registered key and
+    safe step; anything else keeps the generic text word for word."""
+    fault = rfault.classify(exc, index_path=core.index.db_path)
+    if fault is None:
+        return maintenance.blocked_item(
+            _GENERIC_FINDING, f"{type(exc).__name__}: {exc}",
+            "re-run maintain after the underlying error is fixed")
+    item = maintenance.blocked_item(
+        f"daily branch stopped ({fault.cls}): {fault.next_action}",
+        fault.detail, "the next hourly run checks again")
+    return rfault.attach_fault_key(item, fault_key=fault.key)
+
+
+def _report_index_damage(core: Any, run: MaintenanceRun) -> bool:
+    """CARE-07: check (read-only) that the index can still return notes, and
+    say so ONCE per run with the safe step. Returns True when damage was found
+    (so the caller skips overwriting Cowork's last good snapshot)."""
+    try:
+        damage = rfault.index_damage(core.index.db_path)
+    except Exception:  # noqa: BLE001 — diagnostic probe must never abort maintain
+        return False
+    if damage is not None:
+        item = maintenance.blocked_item(
+            f"the search index is damaged ({rfault.INDEX_DAMAGED}): "
+            f"{damage}; {rfault.REBUILD_STEP}",
+            damage, "the next hourly run checks again")
+        rfault.attach_fault_key(item, fault_key=rfault.KEY_INDEX_DAMAGED)
+        rfault.add_once(run.blocked, item)
+        return True
+    return False

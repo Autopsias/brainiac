@@ -39,7 +39,10 @@ param(
     # Forbid fetching uv when no Python is present (see section 1). Without
     # this the script downloads uv rather than dead-ending, which is the only
     # way a machine with no Python can install anything here.
-    [switch]$NoUvBootstrap
+    [switch]$NoUvBootstrap,
+    # Install this wheel file instead of the PyPI release (the hosted Windows
+    # check sends the built package this way). Dependencies still come from PyPI.
+    [string]$Package = ''
 )
 
 # Unknown/extra parameters are rejected automatically by PowerShell's own
@@ -288,7 +291,12 @@ if ($Dev) {
         $env:Path = "$env:Path;$VenvScripts"
     }
 } else {
-    Say "Installing brainiac-cli from PyPI - trying uv tool install, then pipx, then pip --user"
+    $Spec = 'brainiac-cli[mcp]'
+    if ($Package) {
+        if (-not (Test-Path -LiteralPath $Package -PathType Leaf)) { Fail "-Package file not found: $Package" }
+        $Spec = 'brainiac-cli[mcp] @ ' + ([Uri](Resolve-Path -LiteralPath $Package).Path).AbsoluteUri
+    }
+    Say "Installing $Spec - trying uv tool install, then pipx, then pip --user"
 
     if (Get-Command uv -ErrorAction SilentlyContinue) {
         # --python only on the no-system-Python path: it makes uv fetch a
@@ -296,10 +304,10 @@ if ($Dev) {
         # interpreter the machine already has.
         if ($NeedManagedPython) {
             Say "Attempt 1/3: uv tool install --python $UvManagedPython 'brainiac-cli[mcp]' (uv downloads CPython $UvManagedPython first)"
-            & uv tool install --python $UvManagedPython 'brainiac-cli[mcp]'
+            & uv tool install --python $UvManagedPython $Spec
         } else {
             Say "Attempt 1/3: uv tool install 'brainiac-cli[mcp]'"
-            & uv tool install 'brainiac-cli[mcp]'
+            & uv tool install $Spec
         }
         if ($LASTEXITCODE -eq 0) {
             $InstalledChannel = 'uv tool'
@@ -315,7 +323,7 @@ if ($Dev) {
     if (-not $InstalledChannel) {
         if (Get-Command pipx -ErrorAction SilentlyContinue) {
             Say "Attempt 2/3: pipx install 'brainiac-cli[mcp]'"
-            & pipx install 'brainiac-cli[mcp]'
+            & pipx install $Spec
             if ($LASTEXITCODE -eq 0) { $InstalledChannel = 'pipx' } else { Say "pipx install failed - falling back to pip --user" }
         } else {
             Say "Attempt 2/3: pipx not found on PATH - skipping (https://pipx.pypa.io/)"
@@ -330,7 +338,7 @@ if ($Dev) {
 
     if (-not $InstalledChannel) {
         Say "Attempt 3/3: python -m pip install --user 'brainiac-cli[mcp]'"
-        Invoke-Py -PyArgs @('-m', 'pip', 'install', '--user', '--quiet', 'brainiac-cli[mcp]')
+        Invoke-Py -PyArgs @('-m', 'pip', 'install', '--user', '--quiet', $Spec)
         if ($LASTEXITCODE -eq 0) {
             $InstalledChannel = 'pip --user'
         } else {

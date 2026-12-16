@@ -147,7 +147,7 @@ def check_host_venv(brainiac_home: Path, ssot: str, resolved_brain: Optional[Pat
         out = subprocess.run(
             [str(brain_bin), "--version"], capture_output=True, text=True, timeout=15,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — report path: any launch error returns an UNKNOWN row with the error
         return _row("Host engine venv", UNKNOWN, f"{type(exc).__name__}: {exc}",
                     raw={"channel": channel})
     text = (out.stdout or out.stderr or "").strip()

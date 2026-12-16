@@ -48,7 +48,7 @@ def marketplace_install_location(claude_home: Path, name: str = "brainiac") -> O
     try:
         known = json.loads((claude_home / "plugins" / "known_marketplaces.json")
                            .read_text(encoding="utf-8"))
-    except Exception:  # fail-open: unreadable JSON reads as absent
+    except Exception:  # fail-open: unreadable JSON reads as absent  # noqa: BLE001 — returns None so every caller keeps its own fallback
         return None
     if not isinstance(known, dict):
         return None

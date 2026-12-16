@@ -405,6 +405,51 @@ def _run_session_hook(
                 "detail": f"{type(exc).__name__}: {exc}"}
 
 
+def run_engine_only_flow(
+    *, engine_src, brainiac_home, claude_home, run, dry_run, callbacks,
+    _engine_refresh=None, _dist_rebuild=None, _workspace_restage=None, _finalize=None,
+) -> dict:
+    """Engine-only update path (explicit opt-in or automatic when ``claude`` CLI
+    is missing): keeps engine/channel guards and doctor gate without Claude writes."""
+    fn_refresh = _engine_refresh or _run_engine_refresh
+    fn_dist = _dist_rebuild or _run_dist_rebuild
+    fn_stage = _workspace_restage or _run_workspace_restage
+    fn_fin = _finalize or _finalize_update
+    result = {'ok': False, 'steps': {}, 'before_after': [], 'residual_human_steps': [],
+              'mode': 'engine-only'}
+    for name in ('capability_probe', 'marketplace_refresh', 'plugin_reinstall', 'session_hook'):
+        result['steps'][name] = {'ok': True, 'skipped': True,
+                                  'detail': 'engine-only mode; no Claude mutation'}
+    before = callbacks.run_doctor(brainiac_home=brainiac_home, claude_home=claude_home)
+    table = {row['surface']: row['detail'] for row in before['rows']}
+    result['steps']['doctor_before'] = callbacks.render_human(before)
+    refreshed = fn_refresh(engine_src, brainiac_home, table, run,
+                           dry_run=dry_run, callbacks=callbacks)
+    result['steps']['engine_refresh'] = refreshed
+    if not refreshed['ok'] and not dry_run:
+        result['notes'] = f"engine refresh failed: {refreshed['detail']}"
+        return result
+    dist, has_source, no_source = fn_dist(
+        engine_src, run, dry_run=dry_run, callbacks=callbacks)
+    result['steps']['dist_rebuild'] = dist
+    if not dist['ok'] and not dry_run:
+        result['notes'] = f"dist rebuild failed: {dist['detail']}"
+        return result
+    result['steps']['workspace_restage'] = fn_stage(
+        engine_src, brainiac_home, run, dry_run=dry_run, engine_src_available=has_source,
+        no_checkout_detail=no_source, callbacks=callbacks)
+    after = callbacks.run_doctor(brainiac_home=brainiac_home, claude_home=claude_home)
+    fn_fin(result, table, after, callbacks)
+    failed = [row for row in result['steps']['workspace_restage']
+              if row.get('status') == 'failed']
+    if failed:
+        result['ok'] = False
+        result['notes'] = 'workspace re-stage failed: ' + '; '.join(
+            str(row.get('reason') or row.get('workspace_path') or 'unknown failure')
+            for row in failed)
+    return result
+
+
 def run_update_flow(
     *,
     marketplace_name: str,
@@ -427,6 +472,16 @@ def run_update_flow(
         callbacks=callbacks,
     )
     if before_doctor is None or before_table is None:
+        probe = result["steps"].get("capability_probe") or {}
+        if probe.get("code") == "cli-missing" or (
+            probe.get("code") is None and probe.get("reason") == "`claude` CLI not found on PATH"
+        ):
+            # CARE-08: a host without Claude Code has no plugins to update, but
+            # its engine (first upgrade, unfinished switch, pending job refresh)
+            # must still be updated, with the same guards and switch back.
+            return run_engine_only_flow(
+                engine_src=engine_src, brainiac_home=brainiac_home, claude_home=claude_home,
+                run=run, dry_run=dry_run, callbacks=callbacks)
         return result
     if not _apply_plugin_actions(
         result,

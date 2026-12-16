@@ -421,5 +421,5 @@ if __name__ == "__main__":
         main()
     except SystemExit:
         raise
-    except Exception:               # fail-open on the hook's OWN bug
+    except Exception:               # fail-open on the hook's OWN bug  # noqa: BLE001 — hook must fail open: exits 0 so its own crash allows the command
         sys.exit(0)

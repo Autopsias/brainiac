@@ -44,7 +44,7 @@ def _office_rgb(colour: Any, rgb_type: Any) -> tuple[int, int, int, float] | Non
         return None
     try:
         kind = colour.type
-    except Exception:
+    except Exception:  # noqa: BLE001 — notes degraded coverage and returns None
         note_degraded()
         return None
     if kind != rgb_type:
@@ -84,7 +84,7 @@ def _theme_white(colour: Any) -> bool:
         return False
     try:
         raw = getattr(colour, "theme_color", None)
-    except Exception:
+    except Exception:  # noqa: BLE001 — notes degraded coverage and returns False
         note_degraded()
         return False
     parts = ("" if raw is None else str(raw)).split()
@@ -192,7 +192,7 @@ def docx_runs(document: Any,
                 if seen is not None and text:
                     seen(text)
                 why = _docx_marker(run, paragraph, rgb_type, tiny)
-            except Exception:
+            except Exception:  # noqa: BLE001 — notes degraded coverage and skips this run
                 note_degraded()
                 continue
             if why and text:
@@ -284,7 +284,7 @@ def _frame_runs(text_frame: Any, offscreen: bool, key: str, slide_no: int,
                 if seen is not None and text:
                     seen(text)
                 why = _font_marker(_dml_font(element), rgb_type, tiny)
-            except Exception:
+            except Exception:  # noqa: BLE001 — notes degraded coverage and skips this run
                 note_degraded()
                 continue
             if not why and offscreen:

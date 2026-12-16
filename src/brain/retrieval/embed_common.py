@@ -24,7 +24,7 @@ def _ort_threads() -> int | None:
         return int(raw)
     try:
         return min(_DEFAULT_THREADS, os.cpu_count() or _DEFAULT_THREADS)
-    except Exception:  # fail-open: thread count is a tuning hint; None means library default
+    except Exception:  # fail-open: thread count is a tuning hint; None means library default  # noqa: BLE001 — returns None, so the library picks the thread count
         return None
 
 

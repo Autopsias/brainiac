@@ -1,3 +1,6 @@
+default_install_hook_types: [pre-commit, post-merge]
+# Without this every hook below would also run at post-merge; only merge-gate should.
+default_stages: [pre-commit]
 repos:
   - repo: https://github.com/semgrep/pre-commit
     rev: 'v1.168.0'
@@ -47,6 +50,17 @@ repos:
 
   - repo: local
     hooks:
+      # The vault validator is AGENTS.md's main check; nothing ran it. Always
+      # runs (a files: filter misses deletion-only commits); the entry reads the
+      # staged paths itself and validates only when one is under vault/,
+      # templates/ or tools/validate.
+      - id: validate-vault
+        name: vault validator runs when a vault, template or validator path is staged
+        entry: python3 tools/run_check.py --staged-validate --python python3
+        language: system
+        always_run: true
+        pass_filenames: false
+
       # semgrep's p/github-actions pack does NOT cover the one workflow finding
       # that actually landed on us (verified 2026-08-07: zero findings on our
       # own npm-publish.yml). This local check covers that class specifically.
@@ -85,7 +99,7 @@ repos:
         # lagging its own source (measured 2026-09-08, dfb34916).
         # tests/test_packaging_mirror_hook.py keeps this list and
         # ENGINE_ASSET_FILES from drifting apart again.
-        files: '^(pyproject\.toml|AGENTS\.md|CLAUDE\.md|README\.md|src/brain/_version\.py|src/brain/_assets/.*|packaging/npm/.*|\.claude/skills/.*|\.agents/skills/.*|plugins/.*|tools/.*|scripts/.*|routines/.*|assets/.*)$'
+        files: '^(pyproject\.toml|AGENTS\.md|docs/retrieval-knobs\.md|CLAUDE\.md|README\.md|src/brain/_version\.py|src/brain/_assets/.*|packaging/npm/.*|\.claude/skills/.*|\.agents/skills/.*|plugins/.*|tools/.*|scripts/.*|routines/.*|assets/.*)$'
 
       # Clean-room drift guard: ensure core engine code stays free of private
       # COS imports (`brain.cos`, `brain._optional`, `brain.spine`, `brainiac_cos`).
@@ -184,3 +198,18 @@ repos:
         entry: shellcheck --severity=error
         language: system
         types: [shell]
+
+      # Post-merge gate: the private tests run nowhere else (this repo has no
+      # remote; .github/workflows/tests.yml never runs). After a merge into
+      # master the hook records a request and starts the check detached, so the
+      # merge returns at once; session-start.sh shows a failed record. A squash
+      # makes no commit: the hook prints "run make gate" and records nothing.
+      # verbose: pre-commit hides a passing hook's output otherwise.
+      - id: merge-gate
+        name: post-merge gate runs the check for the new master HEAD in the background
+        entry: sh -c '[ -f tools/merge_gate.py ] || exit 0; exec python3 tools/merge_gate.py'
+        language: system
+        stages: [post-merge]
+        always_run: true
+        pass_filenames: false
+        verbose: true

@@ -7,6 +7,24 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.24.0] — 2026-12-16
+### Added
+- **Install-and-forget setup across macOS, Linux, and Windows.** Added systemd user-timer setup for Linux (`scripts/install-brief-linux.sh`), resumable setup after interruption, per-task Windows run logs, and verified first scheduled runs and missed-run catch-up across platforms.
+- **Fault classification and calm attention reporting.** Damaged index files, disk-full errors, and missing models are classified without mutating damaged files, surfaced once in `brain alerts` and the exceptions page with one safe next step, and never publish broken snapshots over a working Cowork copy.
+- **Safe updates with automatic rollback.** Engine updates verify the installed version, probe search and retrieval before switching, preserve scheduled jobs across macOS/Linux/Windows, and roll back cleanly to the last working version if verification fails.
+- **Scheduled backups with verified restore proofs.** Automatic backup folds stream encrypted archives without deleting existing originals, run periodic restore proofs in isolation, refuse to overwrite live data on restore, and keep key files out of every archive.
+- **Stronger recall, decision support, and review relevance.** Improved bilingual lookup, named-entity ranking, superseded-decision history, cross-project connection retrieval, and decision-review filtering so genuine proposals lead without noisy routine reviews.
+- **Local first-month health report (`brain month-report`).** Summarizes expected runs, successful background work, verified repairs, interventions, unresolved faults, alert usefulness, and missed critical faults from local count-only logs with zero note content or identifiers.
+- **Release-outcome gates and rehearsal tooling.** Added `tools/check_product_outcomes.py`, `tools/rehearse_second_brain.py`, `tools/windows_check.py`, and `docs/acceptance/second-brain-release.md` so release candidates verify installed-package recall, platform receipts, and tester-kit readiness.
+
+### Fixed
+- **Rebuilding an index no longer downgrades a note's declared classification.** `brain rebuild` preserves declared labels and refuses unreadable or drifted label blocks rather than silently lowering them.
+- **Updating `pip --user` and editable engine channels refreshes scheduled jobs cleanly.** `refresh_jobs` no longer builds an invalid Python path when an install channel has no dedicated virtualenv directory.
+
+### Security
+- **`filelock` 4.2.10 → 4.3.2 in the dependency lock.** `pip-audit` reported known vulnerabilities in 4.2.10, a dependency of `huggingface-hub`.
+- **The search-model library no longer sends usage data.** `onnxruntime` 1.31.1 sends usage data to Microsoft by default and stores a device ID on the machine. Brainiac now sets the library's off switch (`ORT_DISABLE_TELEMETRY=1`) before it loads the library. Set `ORT_DISABLE_TELEMETRY=0` yourself to allow it.
+
 ## [0.23.2] — 2026-12-10
 ### Fixed
 - **A file write that only mentions the egress guard's folder is no longer refused.** The guard refused any `Write` or `Edit` whose content named its own folder, so a note or ledger that quoted the refusal message could not be saved. File writes now match only their target path; a write TO the engine pin, registry or session folder is still refused, and shell commands keep the full-text match.

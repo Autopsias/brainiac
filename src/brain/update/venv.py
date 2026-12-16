@@ -37,7 +37,7 @@ def _packaged_script(name: str, engine_src: Optional[Path] = None) -> Optional[P
     try:
         from importlib.resources import files
         candidates.append(Path(str(files("brain") / "_assets" / "scripts" / name)))
-    except Exception:  # fail-open: packaged script is optional; other candidates follow
+    except Exception:  # fail-open: packaged script is optional; other candidates follow  # noqa: BLE001 — skips the packaged candidate and tries the engine_src ones
         pass
     if engine_src is not None:
         candidates.append(engine_src / "src" / "brain" / "_assets" / "scripts" / name)

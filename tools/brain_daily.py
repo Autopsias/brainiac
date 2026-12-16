@@ -36,7 +36,7 @@ def note_exists(vault: str, note_id: str) -> bool:
                            capture_output=True, text=True, timeout=60)
         if r.returncode == 0 and note_id in (r.stdout or ""):
             return True
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logs a warning and falls back to the on-disk note lookup
         logging.getLogger(__name__).warning("brain_daily: `brain get` probe failed; trying disk fallback: %s", exc)
         pass
     # disk fallback (draft in capture-inbox or signed under brain/)
@@ -56,7 +56,7 @@ def seed_from_brief(vault: str) -> str:
         # keep it short — first ~8 non-noise lines, indented as bullets
         picked = [ln for ln in lines if not ln.startswith(("Fetching", "==", "--"))][:8]
         return "\n".join(f"- {ln.lstrip('- ').strip()}" for ln in picked)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logs a warning and returns an empty digest
         logging.getLogger(__name__).warning("brain_daily: digest command failed; returning no digest: %s", exc)
         return ""
 

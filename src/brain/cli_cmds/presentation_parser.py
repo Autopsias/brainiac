@@ -70,6 +70,12 @@ def _add_health_report(sub) -> None:
         "health-report",
         help="render the static HTML health report (verdict + act-now + maintain/index/trend tables) to .brain/brief/health-latest.html (host-only — refused on role=vm)",
     )
+    sp.add_argument(
+        "--days",
+        type=int,
+        default=None,
+        help="summarize local counts over the last N days (for example --days 30); omit for the default snapshot report",
+    )
     sp.add_argument("--json", action="store_true")
 
 

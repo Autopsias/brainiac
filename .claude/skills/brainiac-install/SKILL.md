@@ -8,6 +8,12 @@ description: One-command host install of Brainiac — install the `brain` CLI en
 Runs the whole host install. Imperative steps — execute them in order, do not
 ask permission between steps except where a human gate is named explicitly.
 
+**You run every command.** The person types no terminal command; they only
+answer questions. One case can still need a typed command (Step 3, the wire 6
+`reload` line); say so plainly when it happens. If the person or the operating system denies access (a
+permission prompt, a key store, a folder), stop that step, say what was not
+done, and do not look for another way in.
+
 **Channel:** the engine installs from **PyPI**
 (`brainiac-cli` — import package + console command both stay `brain`), never
 a clone, unless the user is a contributor or has no PyPI/network access. A
@@ -34,9 +40,17 @@ path, works whenever the host already runs at least one Brainiac vault):**
    lands. Do NOT try to work around the missing host steps yourself (no
    key minting, no launchd, no registry writes from a sandbox).
 
+**Ask first.** Before the `provision-request` above, show the Consent list
+below and get a yes: the request makes the host write all of it. The request
+carries **no** synthesis or download answer, so do not ask those two as choices.
+The host keeps its own settings. Say so: "Your Mac's weekly synthesis job, if it
+has one (or never declined one), will also cover this vault and can cost money.
+OK? [yes/no]" It needs its own yes. **no** → send no request.
+
 **They want the FIRST Brainiac install on a machine with none:** the drain
-has no nightly to ride there — print exactly this block for the user to
-paste into their own terminal, then wait for them to report back:
+has no nightly to ride there — say plainly that this route needs a terminal,
+print exactly this block for the user to paste into their own terminal, then
+wait for them to report back:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/Autopsias/brainiac/main/install.sh -o /tmp/brainiac-install.sh
@@ -46,11 +60,58 @@ bash /tmp/brainiac-install.sh
 Cowork runtime staging into an EXISTING workspace remains
 `/brainiac-cowork-setup` (host-side) — never conflate the three.
 
+## Consent — one step, before the first write
+
+First look, without writing: the operating system, `command -v brain`, whether
+the folder already holds notes, and on macOS whether
+`~/Library/LaunchAgents/com.brainiac.synthesis.plist` exists. Then ask for the folder (default
+`~/brainiac-workspace`; the vault is `<folder>/vault`) and show this list:
+
+- **What gets installed:** the engine (Python packages from PyPI) and the
+  search model, a download of about 563 MB.
+- **What gets written:** `<folder>` (vault and workspace files); an audit
+  signing key file; `~/.brainiac/workspaces.json`; a `brainiac-<folder>` server
+  in the Claude Desktop config; a session-start hook in `~/.claude`; the client
+  settings of Step 9 (`CLAUDE.md`, `AGENTS.md` or `.gemini/settings.json` in
+  `<folder>`, and for Claude Code the `brainiac-kernel` plugin).
+- **Scheduled jobs:** an hourly maintenance task (`com.brainiac.nightly.<id>`,
+  on Windows `brain-daily-brief-<id>`) and, on macOS, a weekly synthesis task
+  (`com.brainiac.synthesis`, Sunday 08:00).
+- **Existing notes:** *index* reads a folder that is already a vault, where it
+  is. *Import* copies a plain folder of notes into the vault and leaves the
+  original alone (Step 3b).
+
+Then ask, and wait for each answer:
+
+1. "Go ahead with these changes? [yes/no]" **no** → stop. Change nothing.
+2. macOS only (Windows gets no synthesis job). It needs its own yes.
+   - No job yet: "Weekly synthesis runs a model every Sunday and **can cost
+     money**. Turn it on? [yes/no]" Without a yes, put `BRAIN_SYNTHESIS=off`
+     directly before `brain` in the Step 3 command. With one,
+     `BRAIN_SYNTHESIS=on`.
+   - Job already there: "A weekly synthesis job is already on for this Mac. It
+     will also cover this vault and **can cost money**. OK? [yes/no]" Set no
+     variable. **no** → set up nothing, and say the only other choice: turn the
+     job off for every vault, which needs its own yes.
+3. "Download the search model now, or later? [now/later]" **later** → set
+   `BRAIN_EMBEDDER=hash` on every `brain` command in Steps 3, 3b and 9: on macOS
+   or Linux directly before the word `brain`, in Windows PowerShell as
+   `$env:BRAIN_EMBEDDER='hash';` before the line. Search then matches words
+   only, and the download starts at the next `brain sync`, which the hourly
+   task runs.
+
 ## Step 1 — run the installer (PyPI-first)
 
 ```
 curl -fsSL https://raw.githubusercontent.com/Autopsias/brainiac/main/install.sh -o /tmp/brainiac-install.sh
 bash /tmp/brainiac-install.sh
+```
+
+On Windows, run this in PowerShell instead:
+
+```powershell
+irm https://raw.githubusercontent.com/Autopsias/brainiac/main/install.ps1 -OutFile install.ps1
+.\install.ps1
 ```
 
 `install.sh` itself tries, in order, `uv tool install 'brainiac-cli[mcp]'` →
@@ -87,10 +148,28 @@ to the user rather than guessing.
 
 ## Step 3 — wire the vault: one command (`brain provision-local`)
 
+**Old-key check first.** Setup imports an old key by itself when no key file
+exists, so ask before this step. Run:
+
+```
+brain keystore status --json
+```
+
+It reads and imports nothing. If `signing.legacy` is `"legacy-only"`, ask:
+"An older Brainiac key is in your system's key store. Setup would copy it into
+a key file; the old entry stays unchanged. Copy it? [yes/no]" This needs its
+own yes; the go-ahead above does not cover it. **no** → stop here: run no
+`provision-local`, `init`, `audit-key` or `keystore migrate`, and report the
+vault as not set up. If it is `"unreadable"`, access was denied: stop the same
+way.
+
 **Layout rule (must match `/brainiac-cowork-setup` and the Cowork session
 prompt): the vault always lives at `<workspace>/vault`.** Resolve the path
 the user gave BEFORE running anything:
 
+- Path holds plain notes and is not a vault → never use it as the workspace:
+  its notes would sit outside the vault and never be searched. Use the default
+  workspace and import that folder in Step 3b.
 - Path does not exist, or exists but is not yet a vault (no `brain/`, `raw/`,
   or top-level `overlay/` inside) → it is the **workspace**; the vault is
   `<path>/vault` (create it).
@@ -126,7 +205,9 @@ half-wired vault and changes nothing on a fully wired one.
 Pass `--model-dir`, or the Cowork-staging wire fails until you do — see
 `/brainiac-cowork-setup` Step 1 for the `stage_model.py` command. A machine
 that already wired at least one Cowork vault needs no `--model-dir`;
-`provision-local` finds the existing staged model automatically.
+`provision-local` finds the existing staged model automatically. Without it,
+wires 2 and 4 report `no model source`: Cowork is not set up, the rest of the
+install stands. Report it that way.
 
 This registers the maintenance tasks as part of wire 1 — a **per-vault**
 launchd label `com.brainiac.nightly.<id>` (`<id>` = the vault's 8-hex slug;
@@ -142,13 +223,13 @@ wire 1 also seeds 3 generic sample notes — so this same call gives you
 content to verify search against, right here:
 
 ```
-brain search "hybrid search vs pure vector" --json
+brain --vault <workspace>/vault search "hybrid search vs pure vector" --json
 ```
 
 Confirm the JSON output has: results with `classification` tiers present, an
 egress/filter block, and **no embedder warning** in stderr/stdout. If the
-vault was NOT empty (an existing vault the user pointed at), search against
-whatever term is likely to hit their own content instead. Report ✅/❌.
+vault was NOT empty (an existing vault the user pointed at), setup did not index
+it: do Step 3b, then search for their own content instead. Report ✅/❌.
 
 **Wire 6 may need one manual step.** If its status is `pending` or the report
 carries a `reload` field, the plist changed underneath a nightly job that is
@@ -160,6 +241,50 @@ the printed line runs `bootout` first.
 
 Report each wire's status + which vault it points at in the final report.
 
+## Step 3b — existing notes only: index or import
+
+Setup does not index notes that were already there. Skip this for a new vault.
+
+**The folder is already a vault:**
+
+```
+brain --vault <workspace>/vault rebuild --json
+```
+
+`indexed` counts the notes search can see. A Markdown file with no `---` header
+block is not read. If `indexed` is lower than the number of notes, say how many
+are missing. To add them, copy only those files into a new folder outside the
+vault and import that folder as below.
+
+**A plain folder of notes:** first list the files whose label is not `Public` or `Internal` (an
+empty or list label shows too, and import counts it as `MNPI`):
+
+```bash
+grep -rioE "^[\"']?classification[\"']? *:.*" <folder> | grep -viE ": *[\"']?(public|internal|interno|interna)[\"']? *$"
+```
+
+```powershell
+Get-ChildItem <folder> -Recurse -File | Select-String '^\W?classification\W?\s*:' | Where-Object { $_.Line -notmatch ':\s*\W?(public|internal|interno|interna)\W?\s*$' }
+```
+
+Import keeps that label: a file's own label is never lowered, and a label that
+is not one of the five tiers counts as `MNPI` (`Interno` counts as `Internal`).
+Name those files: Claude Desktop at `Internal` will not see them. Then ask, and
+wait: "Import copies your notes into the vault; the originals stay as they are.
+Each copy is labelled `Internal` (emails `MNPI`) unless its own header says
+something higher, which it keeps. Claude Desktop can read the `Internal` ones.
+Import them? [yes/no]" It needs its own yes. **no** →
+import nothing. **yes** → the first command only lists what would be imported
+(it exits 2), the second imports:
+
+```
+brain --vault <workspace>/vault init --full --import-from <folder> --json
+brain --vault <workspace>/vault init --full --import-from <folder> --yes --json
+brain --vault <workspace>/vault rebuild --json
+```
+
+Name every file the report lists as quarantined: it was not imported.
+
 ## Step 4 — audit signing key (idempotent — PRESERVE, never rotate)
 
 Step 3's `provision-local` (wire 1, `init --full --apply`) already provisions
@@ -170,7 +295,8 @@ ADR-0017). Read wire 1's `init` sub-report for the `audit_key` field:
 
 **An install refuses (exit 3) until a usable key file exists.** A host with a key
 in an older place (OS key store, plist PEM, key command) runs
-`brain keystore migrate`; a new host runs `brain audit-key`. `brain audit-key`
+`brain keystore migrate`, only after its own yes (Step 3's question); a new host
+runs `brain audit-key`. `brain audit-key`
 refuses a key that comes only from the environment or a command, because a
 scheduled job cannot see it.
 
@@ -248,6 +374,63 @@ how to find and check it), and the skill-upload order
 `/brainiac-cowork-setup` if it's installed and the user wants the fuller
 walkthrough (it re-runs `provision-local` too, which is a no-op here).
 
+## Step 8 — Owner profile: offer to fill the overlay
+
+`brain init` scaffolds `<vault>/overlay/` with template comments only. Until
+`keywords/glossary.md` lists the owner's private names, the outbound guard
+catches no term (`brain check-egress` says "maps NO keyword tiers"). Ask ONE
+question: "Fill your profile now (about 5 short questions) or later?" On
+"now", follow `docs/install/LLM-INSTALL.md` §7 "Q5 = now" exactly (it
+writes `people/`, `keywords/` and `voice/`, puts `MNPI` on each private
+term unless the owner names a tier, then runs `brain init --validate-overlay`
+and one `brain check-egress` probe that must refuse). On "later", change
+nothing and report the profile as empty.
+
+## Step 9 — connect the person's client, then search through it
+
+Connect the client the person uses, from the folder they will open it in:
+
+```
+brain --vault <workspace>/vault connect --client claude-code --target <workspace> --yes
+```
+
+`--client` is `claude-code`, `claude-desktop`, `codex` or `gemini`; the option
+is required. The Consent step covers this write. For `claude-desktop`, Step 3
+already added this vault's server: run no `connect` here.
+
+Then read through the connected client. Run this in `<workspace>`, with no
+`BRAIN_VAULT` set, so the folder alone picks the vault:
+
+```bash
+cd <workspace> && env -u BRAIN_VAULT brain search "welcome" --json
+```
+
+```powershell
+Set-Location <workspace>; Remove-Item Env:BRAIN_VAULT -ErrorAction SilentlyContinue; brain search "welcome" --json
+```
+
+For a new vault, the hits must include `welcome-to-your-second-brain`. For an
+existing folder of notes, search a word that one of those notes holds. Pass only
+when that note is a hit and `brain get <id> --json` shows its text.
+Tell the person to open their assistant in `<workspace>`.
+
+**Claude Desktop reads less than this search.** Its server, added in Step 3,
+reads only notes labelled `Public` or `Internal`; a note with no label counts as
+`MNPI` and is hidden. So also run the search with `--max-tier Internal`, using a
+word from a note with no label if the vault has one. If any of their notes has
+no label or a higher one, ask: "Claude Desktop cannot see notes with no label or
+a higher one. Let it read every note in this vault? [yes/no]" It needs its own
+yes.
+
+- **yes** → use the server name that wire 5 printed, then search again with
+  `--max-tier MNPI`:
+  `brain --vault <workspace>/vault connect --client claude-desktop --name <name> --max-tier MNPI --yes`
+- **no** → change nothing. Report that Claude Desktop cannot see those notes.
+
+Running `provision-local` again sets the limit back to `Internal`; ask again
+then. Last, ask the person to restart Claude Desktop, then to ask it to search
+for that word.
+
 ## Final report — mandatory template
 
 Always end with this exact shape, one line per check, ✅ or ❌ (never
@@ -263,7 +446,15 @@ Brainiac install report
 ✅/⏳/❌ audit key: present (preserved) | created (by user) | pending user command
 ✅/❌ workspace registry: recorded <vault_path> (target: host)
 ✅/❌ session-start alert hook: registered | already-registered (~/.claude/settings.json)
+✅/❌ client connected: <client>, and a search from <workspace> returned a known note
+✅/⏸ weekly synthesis: on (can cost money) | already on for this Mac, covers this vault | off (declined)
+✅/⚠️ Claude Desktop: reads every note | reads Public and Internal only (<what it cannot see>) | not used
+✅/⚠️ owner profile: filled (<files>) | empty — the outbound guard catches no term until keywords/glossary.md lists private names
 ```
+
+Then give three things to ask the assistant next (for example "what do my
+notes say about <topic>?", "save this conversation to my brain", "ingest
+this file"): the owner never runs `brain` by hand.
 
 If ANY line is ❌, say so plainly and do not claim the install is done.
 `/brainiac-install` is safely re-runnable — if the user hits a failure, tell

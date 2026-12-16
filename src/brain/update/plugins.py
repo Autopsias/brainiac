@@ -33,6 +33,7 @@ def probe_cli_capability(run: Runner = _default_runner) -> dict:
     if claude_bin is None:
         return {
             "ok": False,
+            "code": "cli-missing",
             "reason": "`claude` CLI not found on PATH",
             "manual_commands": [
                 "install/repair the Claude Code CLI, then re-run `brain update`",
@@ -40,7 +41,7 @@ def probe_cli_capability(run: Runner = _default_runner) -> dict:
         }
     try:
         out = run([claude_bin, "plugin", "--help"])
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — returns ok=False with the manual commands to run
         return {
             "ok": False,
             "reason": f"`claude plugin --help` failed: {type(exc).__name__}: {exc}",
@@ -79,7 +80,7 @@ def refresh_marketplace(marketplace_name: str, run: Runner = _default_runner) ->
     claude_bin = resolve_claude_bin() or "claude"
     try:
         out = run([claude_bin, "plugin", "marketplace", "update", marketplace_name])
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — returns ok=False with the error as the refresh step result
         return {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
     ok = out.returncode == 0
     return {"ok": ok, "detail": (out.stdout or out.stderr or "").strip()}

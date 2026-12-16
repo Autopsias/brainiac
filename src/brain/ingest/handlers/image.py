@@ -57,7 +57,7 @@ class ImageHandler(Handler):
                 width, height = img.size
                 mode = img.mode
                 ocr_text, warnings = _ocr(img, retry_blank=True)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — quarantines the file as image_open_error, admitting no text
             return ExtractResult.quarantine(
                 "image_open_error", warnings=[f"{type(exc).__name__}: {exc}"]
             )

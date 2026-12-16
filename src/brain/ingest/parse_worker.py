@@ -77,11 +77,11 @@ def _child(module: str, qualname: str, path: str, cpu_s: str) -> None:
         handler = getattr(handler, part)
     try:
         payload = ("ok", handler.extract(Path(path)))
-    except Exception as exc:  # the parent re-raises it, as an in-process call would
+    except Exception as exc:  # the parent re-raises it, as an in-process call would  # noqa: BLE001 — sends the exception to the parent, which re-raises it
         payload = ("raise", exc)
     try:
         data = pickle.dumps(payload)
-    except Exception as exc:  # an unpicklable exception: keep its text
+    except Exception as exc:  # an unpicklable exception: keep its text  # noqa: BLE001 — sends a RuntimeError carrying the pickling error text instead
         data = pickle.dumps(("raise", RuntimeError(f"{type(exc).__name__}: {exc}")))
     out.write(data)
     out.flush()

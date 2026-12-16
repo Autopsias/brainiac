@@ -131,6 +131,22 @@ if [ "$CAPTURE_RC" -ne 0 ]; then
   exit "$CAPTURE_RC"
 fi
 
+# EV-01: a capture with failed queries is never pinned or compared.
+if ! "$PY" - "$TMP_OUT" <<'PYEOF'
+import json, sys
+oc = json.load(open(sys.argv[1], encoding="utf-8")).get("outcomes") or {}
+n = sum(1 for o in oc.values() if o.get("status") == "error")
+if n:
+    print(f"{n} query error(s) in the capture", file=sys.stderr)
+    sys.exit(1)
+PYEOF
+then
+  rm -f "$TMP_OUT"
+  log "ERROR — capture recorded query errors; refusing to create, replace or compare against a baseline"
+  state ERROR
+  exit 2
+fi
+
 write_baseline_atomic() {
   TMP_BASE="$(mktemp "${BASE}.tmp.XXXXXX")"
   cp "$TMP_OUT" "$TMP_BASE"

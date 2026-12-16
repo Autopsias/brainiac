@@ -2,7 +2,7 @@
 """S05 GATE 0, part 2 — WHY is ``cross_lingual_pt_en`` exactly 0.000 on the real
 reference corpus, if the shipped embedder demonstrably does Portuguese?
 
-Gate 0's fixture (``eval/pt_capacity_probe.py``) shows ``multilingual-e5-small``
+Gate 0's fixture (probe removed 2026-12-12, see git history) shows ``multilingual-e5-small``
 answering monolingual-PT questions at rank 1 (5/5) and PT->EN cross-lingual
 questions at hit@1 0.8 / MRR 0.90 at the embedder level.  So the exact zero on
 the golden set is not an embedder-capacity signature.  This probe reads the

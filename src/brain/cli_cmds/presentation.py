@@ -41,7 +41,7 @@ def _run_capture(args, ctx) -> int:
             classification=args.classification,
             reason=args.reason,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — prints the capture error and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -121,6 +121,33 @@ def _run_digest(args, ctx) -> int:
 
 def _run_health_report(args, ctx) -> int:
     core = ctx.core
+    days = getattr(args, "days", None)
+    if days is not None:
+        if days < 1:
+            _emit(
+                {"error": "invalid_days", "detail": "--days must be >= 1"}
+                if args.json
+                else "error: --days must be >= 1",
+                args.json,
+            )
+            return 2
+        res = core.health_report(days=days)
+        if args.json:
+            _emit(res, True)
+        else:
+            mr = res["month_report"]
+            al = mr["alerts"]
+            _emit(
+                None,
+                False,
+                f"health report ({days}d) [{res['verdict']} / {mr['month_status']}] "
+                f"observed {mr['observed_days']}/{days}d, "
+                f"interventions={mr['interventions']['total']}, "
+                f"alert usefulness={al['usefulness_label']} "
+                f"(unknown={al['unknown']}), "
+                f"missed critical={al['missed_critical_faults']} -> {res['path']}",
+            )
+        return 0 if res["verdict"] != "BROKEN" else 1
     res = core.health_report()
     if args.json:
         _emit(res, True)

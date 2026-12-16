@@ -359,7 +359,7 @@ def ocr_lang() -> str | None:
         _point_at_tesseract()
         try:
             installed = set(pytesseract.get_languages(config=""))
-        except Exception:  # no tesseract binary, or it refused to answer
+        except Exception:  # no tesseract binary, or it refused to answer  # noqa: BLE001 — treats no OCR language as installed, so lang is None
             installed = set()
         _OCR_LANG = "+".join(lang for lang in ("eng", "por") if lang in installed) or None
     return _OCR_LANG
@@ -435,7 +435,7 @@ def ocr_image(img: Any, retry_blank: bool = False) -> tuple[str, list[str]]:
             return read_image(pytesseract, img, lang, ocr_timeout())
         text = pytesseract.image_to_string(img, lang=lang, timeout=ocr_timeout())
         return text.strip(), []
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — returns empty text with an ocr_unavailable warning
         return "", [f"ocr_unavailable: {type(exc).__name__}: {exc}"]
 
 

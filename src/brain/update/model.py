@@ -26,7 +26,7 @@ def rebuild_dist(engine_src: Path, run: Runner = _default_runner) -> dict:
     packager = engine_src / "tools" / "package_clients.py"
     try:
         out = run([sys.executable, str(packager)], cwd=str(engine_src))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — returns ok=False with the error as the rebuild step result
         return {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
     ok = out.returncode == 0
     return {"ok": ok, "detail": (out.stdout or out.stderr or "").strip()}

@@ -327,3 +327,4 @@ def render_health_report_html(data: dict[str, Any]) -> str:
 
 
 from .healthreport_sections import _corpus_invariants_html as _corpus_invariants_html, _read_trend_rows as _read_trend_rows, collect_health_report_data as collect_health_report_data  # noqa: E402
+from .month_report import collect_month_report_data as collect_month_report_data, evaluate_alert_outcomes as evaluate_alert_outcomes, render_month_report_html as render_month_report_html  # noqa: E402

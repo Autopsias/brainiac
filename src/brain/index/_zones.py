@@ -70,7 +70,7 @@ class ZoneService(HostBound):
                 configured: object = None
                 try:
                     configured = _json.loads(raw)
-                except Exception as exc:
+                except (ValueError, RecursionError) as exc:
                     problems.append(f"not valid JSON ({type(exc).__name__})")
                 if configured is not None and not isinstance(configured, dict):
                     problems.append('must be a JSON object like {"brain": 2.5, "raw": 1.0}')

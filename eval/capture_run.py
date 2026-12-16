@@ -66,10 +66,10 @@ def _fingerprint(index_stats: dict, golden_path: str) -> dict:
     # it is the truthful stamp in both cases.
     try:
         from brain._version import __version__ as engine_version
-    except Exception:  # fail-open: falls back to the package version
+    except Exception:  # fail-open: falls back to the package version  # noqa: BLE001 — falls back to brain.__version__ for the fingerprint
         try:
             from brain import __version__ as engine_version
-        except Exception:  # fail-open: engine version unknown
+        except Exception:  # fail-open: engine version unknown  # noqa: BLE001 — records engine_version as None instead of failing the capture
             engine_version = None
     return {
         "notes": index_stats.get("notes"),
@@ -265,7 +265,7 @@ def _open_search(args, vault_root: str):
         status = core.status()
         index_stats = status.get("index") or {}
         index_state = {"index": index_stats}
-    except Exception:  # fail-open: status is optional metadata
+    except Exception:  # fail-open: status is optional metadata  # noqa: BLE001 — records an empty index_state and the capture goes on
         index_state = {}
     search_fn = core.hybrid_search_with_trace if args.rerank else core.hybrid_search
     return search_fn, index_state, index_stats
@@ -301,8 +301,13 @@ def _verify_rerank_trace(qid: str, hits: list, trace) -> None:
 
 
 def _capture_one(search, q: dict, args, vault_root: str,
-                 mapping: dict[str, str] | None) -> tuple[float, dict[str, float]]:
-    """One query's median latency and its best score per canonical doc key."""
+                 mapping: dict[str, str] | None,
+                 outcome: dict | None = None) -> tuple[float, dict[str, float]]:
+    """One query's median latency and its best score per canonical doc key.
+
+    EV-01/EV-02: when ``outcome`` is given it is filled with the RAW hit count
+    (before the document-key de-duplication below) and the top hit's evidence
+    label, so the scorecard can count empty and capped queries honestly."""
     for _ in range(args.warmup):
         search(q["text"], k=args.k, rerank=args.rerank,
                rerank_top=args.rerank_top, rrf_k=args.rrf_k,
@@ -321,6 +326,9 @@ def _capture_one(search, q: dict, args, vault_root: str,
 
     doc_scores: dict[str, float] = {}
     n_hits = len(hits)
+    if outcome is not None:
+        outcome["raw_hits"] = n_hits
+        outcome["top_evidence"] = (getattr(hits[0], "evidence", None) or None) if hits else None
     for position, h in enumerate(hits):
         rel = os.path.relpath(h.path, vault_root) if os.path.isabs(h.path) else h.path
         # ``src`` is the frozen canonical key, often a pre-migration path
@@ -339,6 +347,25 @@ def _capture_one(search, q: dict, args, vault_root: str,
         if src not in doc_scores or score > doc_scores[src]:
             doc_scores[src] = score
     return round(statistics.median(samples), 2), doc_scores
+
+
+def _run_queries(search, qmeta: dict, args, vault_root: str, mapping):
+    """Run every query. A query that raises is recorded as an error with its
+    exception type and an empty run; SystemExit (a failed rerank) still stops
+    the capture."""
+    runs: dict[str, dict[str, float]] = {}
+    latency: dict[str, float] = {}
+    outcomes: dict[str, dict] = {}
+    for qid, q in qmeta.items():
+        oc: dict = {"raw_hits": 0, "top_evidence": None, "error_type": None}
+        try:
+            latency[qid], runs[qid] = _capture_one(search, q, args, vault_root, mapping, oc)
+            oc["status"] = "ok" if oc["raw_hits"] else "empty"
+        except Exception as exc:  # noqa: BLE001 — recorded as a query error; the scorecard and gate refuse it
+            latency[qid], runs[qid] = 0.0, {}
+            oc.update(status="error", error_type=type(exc).__name__)
+        outcomes[qid] = oc
+    return runs, latency, outcomes
 
 
 def main() -> int:
@@ -377,10 +404,13 @@ def main() -> int:
     if args.rerank:
         index_state["score_semantics"] = "rank-derived (n - position), preserves reranked order"
 
-    runs: dict[str, dict[str, float]] = {}
-    latency: dict[str, float] = {}
-    for qid, q in qmeta.items():
-        latency[qid], runs[qid] = _capture_one(search, q, args, vault_root, mapping)
+    runs, latency, outcomes = _run_queries(search, qmeta, args, vault_root, mapping)
+    if outcomes and all(o["status"] == "error" for o in outcomes.values()):
+        # Every query raised: the index is unusable, not one bad query. Fatal.
+        print("ERROR: every query raised (first error type: "
+              f"{next(iter(outcomes.values()))['error_type']}); index unusable.",
+              file=sys.stderr)
+        return 2
 
     out = {
         "system": args.system,
@@ -389,6 +419,7 @@ def main() -> int:
         "index_state": index_state,
         "k": args.k,
         "runs": runs,
+        "outcomes": outcomes,
         "latency_ms": latency,
         "timing": {
             "warmup_per_query": args.warmup,

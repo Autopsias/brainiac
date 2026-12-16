@@ -74,4 +74,4 @@ means "not yet seen."
 ## Where this fits
 
 Full standing-system record (what's live, what's shadow, every knob, how to
-revert each piece): [`INBOX-ZERO-CLOSEOUT.md`](../../INBOX-ZERO-CLOSEOUT.md).
+revert each piece): INBOX-ZERO-CLOSEOUT.md (a local file, not tracked).

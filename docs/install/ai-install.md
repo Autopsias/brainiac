@@ -1,4 +1,4 @@
-# Install Brainiac — 3 commands, no terminal skills needed
+# Install Brainiac — let your assistant do it
 
 > **Entry point / platform picker: [`./README.md`](./README.md)** — start
 > there if you haven't already picked your path.
@@ -15,7 +15,10 @@ one Cowork question — all in one command.
 > run commands at all — use Claude Code, Codex (fallback below), or a
 > colleague running `./install.sh`.
 
-## The 3 commands
+You type no terminal command: the two lines below are typed to the assistant.
+It asks before the first write (see [`LLM-INSTALL.md`](./LLM-INSTALL.md) §C).
+
+## The 2 commands
 
 ```text
 claude> /plugin install brainiac-manager --marketplace Autopsias/brainiac
@@ -28,9 +31,10 @@ step (Claude Code 2.1.275 or later). On an older version, run
 `/plugin install brainiac-manager@brainiac`. In Claude Desktop, add the
 marketplace under Customize › Plugins instead.
 
-`/brainiac-install` then asks you one question: *"Do you also use Claude
-Desktop's Cowork and want this brain available there?"* Answer yes and it
-runs `/brainiac-cowork-setup` for you; answer no and you're done.
+`/brainiac-install` asks before the first write: it lists what changes, the
+download size and the scheduled jobs. The weekly synthesis, which can cost
+money, and the move of an older key each need their own yes. Profile questions
+are optional. It ends with a search through your client.
 
 **Note:** `/brainiac-install` installs the `brain` CLI engine straight from
 **PyPI** (`brainiac-cli` — tries `uv tool install`, then `pipx`, then `pip
@@ -86,8 +90,8 @@ Every AI client that can run commands on your computer (Codex, Gemini CLI,
 Claude Code without the plugin, …) can execute the whole install from the
 **machine runbook** — a step-by-step instruction set written *for the
 assistant*, with detection logic, verification gates, a failure playbook,
-and a strict four-question budget (most installs ask you just one: where
-the vault should live). Paste this:
+and a fixed list of questions it may ask, including your consent before the
+first write. Paste this:
 
 ```text
 Install Brainiac for me. Your complete instruction set is here — fetch it and

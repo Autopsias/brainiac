@@ -113,7 +113,14 @@ class LifecycleProtocol(Protocol):
     @staticmethod
     def _vault_fingerprint_projection(pairs: 'Iterable[tuple[str, str]]') -> str: ...
 
-    def rebuild(self, vault: Path, *, json_mode: bool = ...) -> dict[str, Any]: ...
+    def rebuild(
+        self,
+        vault: Path,
+        *,
+        json_mode: bool = ...,
+        signed_hashes: dict[str, str] | None = ...,
+        dispositions: dict[str, dict] | None = ...,
+    ) -> dict[str, Any]: ...
 
     def _discard_staging(self, tmp_path: Path, manifest_path: Path) -> None: ...
 
@@ -129,6 +136,7 @@ class LifecycleProtocol(Protocol):
         *,
         resume: '_ResumeState | None' = ...,
         json_mode: bool = ...,
+        guard: dict[str, Any] | None = ...,
     ) -> dict[str, Any]: ...
 
     def sync(

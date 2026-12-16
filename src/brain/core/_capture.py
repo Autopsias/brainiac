@@ -32,7 +32,7 @@ def _notes_count(p: Path) -> int | None:
             return int(c.execute("SELECT count(*) FROM notes").fetchone()[0])
         finally:
             c.close()
-    except Exception:  # fail-open: unreadable snapshot counts as -1
+    except Exception:  # fail-open: unreadable snapshot counts as -1  # noqa: BLE001 — returns -1 for a present but unreadable index
         return -1  # present but unreadable/corrupt
 
 
@@ -78,7 +78,10 @@ class CoreCaptureService(CoreBound):
     def rebuild(self, *, json_mode: bool = False) -> dict[str, Any]:
         self._host._require_host("rebuild the index")
         with vault_writer_lock(self._host.vault, verb="rebuild"):
-            res = self._host.index.rebuild(self._host.vault, json_mode=json_mode)
+            res = self._host.index.rebuild(
+                self._host.vault, json_mode=json_mode,
+                **self._host._sync_guard_facts(),
+            )
         # INT-01 durability: the index dir is a disposable cache EXCEPT for the
         # approved queue, which is the only copy of owner-accepted content until
         # it is signed. Rebuild guidance ("just delete it and rebuild") is
@@ -161,7 +164,7 @@ class CoreCaptureService(CoreBound):
             progress_note("warmup: resolving the reranker...",
                           json_mode=json_mode, verb="warmup")
             rerank_info = dict(warm_reranker_weights())
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — reports the reranker as not downloaded with the error; warmup goes on
             # Never fail the embedder warm because the optional precision
             # booster could not be fetched — report it and move on.
             rerank_info = {"downloaded": False, "cached": False,
@@ -285,7 +288,7 @@ class CoreCaptureService(CoreBound):
             if drain:
                 try:
                     ingest_res = self._host.ingest_dropzone()
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 — records the error in ingest_res so index sync and publish still run
                     # C2: run_ingest's own per-file retry/quarantine machinery
                     # isolates a single poison file WITHOUT raising, but this is
                     # the last-resort backstop for anything that still escapes it

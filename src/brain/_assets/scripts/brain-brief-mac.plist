@@ -50,8 +50,10 @@
     <key>StandardErrorPath</key>
     <string>HOME_DIR/.brain/logs/launchd-brief-stderr.log</string>
 
-    <!-- Do NOT run immediately on load — wait for the first scheduled time. -->
+    <!-- Run on load: launchd skips a fire during sleep and never catches up
+         after power-off, so the load at login is the catch-up. brain-brief.sh
+         returns early when the last success started under 50 minutes ago. -->
     <key>RunAtLoad</key>
-    <false/>
+    <true/>
 </dict>
 </plist>

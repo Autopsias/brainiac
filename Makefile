@@ -4,7 +4,19 @@
 
 LOCK_EXTRAS = --extra mcp --extra ingest --extra embed
 
-.PHONY: lock audit sbom
+# Empty = tools/run_check.py finds them: this tree's .venv, else the primary
+# checkout's .venv (a worktree has none of its own).
+PY ?=
+RUFF ?=
+GOVRUN_WAIT ?= 0
+
+.PHONY: lock audit sbom check gate
+
+check:  ## Proof: ruff, vault validator, fast tests (call tools/run_check.py directly to see exit 75)
+	python3 tools/run_check.py $(if $(PY),--python "$(PY)") $(if $(RUFF),--ruff "$(RUFF)") --wait "$(GOVRUN_WAIT)"
+
+gate:  ## Run the merge gate for HEAD in the foreground (landings the post-merge hook does not see)
+	@[ -f tools/merge_gate.py ] || { echo "merge gate: not in this tree"; exit 0; }; python3 tools/merge_gate.py --now
 
 lock:  ## Regenerate the hash-pinned dependency lock from pyproject.toml
 	uv pip compile pyproject.toml $(LOCK_EXTRAS) --generate-hashes -o requirements.lock

@@ -49,6 +49,7 @@ _models/
 _evidence/
 eval/_expand/
 eval/golden_set*.json
+!eval/golden_set.manifest.json
 # s03 (PWR-01/PWR-02): the staged expansion draft. Same content class as
 # golden_set.json — real corpus paths plus verbatim spans quoted out of MNPI
 # meeting notes, audits and decks — so it never enters a commit either.
@@ -118,3 +119,6 @@ _plans/*/_worktrees/
 
 # Claude Code local scheduled-tasks lockfile (runtime state, never committed).
 .claude/scheduled_tasks.lock
+
+# DH-05: one-off verification reports written at the repo root (never committed).
+/verify-s*.md

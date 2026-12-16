@@ -10,14 +10,26 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
 
+from .. import config
+from ..atomic_temp import atomic_temp_path
+from ..retrieval.review_relevance import (
+    RELATION_RANK,
+    _norm_text,
+    _read_note_safe,
+    classify_tension,
+    review_relevance_enabled,
+)
 from ..frontmatter import normalize_identity, parse_text
 from ..interview import (EXPIRE_DAYS, OPTIONS, SKIP, OPEN, blocked, is_loop_id,
-                        note_excerpt, question_key)
+                        note_excerpt, question_key, state_path)
 from ..provenance import sanitize_value
+
+HELD_BACK_FILENAME = "held-back-reviews.json"
 
 #: COS mail-thread records: the bulk of `brain/resources/` and never the
 #: note an orphan "belongs with".
@@ -80,55 +92,299 @@ def indexed_source(core: Any, sid: str) -> tuple[str, str] | None:
             rel_path(core.vault, str(hit.get("path") or "")))
 
 
-def _tension_candidates(core: Any, state: dict[str, Any], today: _dt.date,
-                        limit: int = 2):
-    """Latest decisions with NEWER sources against them (``dossier`` tensions).
-    The one detector that needs the embedder, so it sweeps at most ``limit``
-    decisions a night, most recently updated first."""
-    decisions = core.bases_query({"type": "decision"}, k=60, latest_only=True)
-    decisions.sort(key=lambda d: str(d.get("updated") or ""), reverse=True)
+def read_held_back_reviews(vault: Any) -> dict[str, Any]:
+    """Read the latest host-private held-back review counts (no note content)."""
+    empty = {"date": "", "total": 0, "by_reason": {}, "rule_active": review_relevance_enabled()}
+    try:
+        p = state_path(vault).parent / HELD_BACK_FILENAME
+    except (config.HostPathUnsafe, OSError, TypeError):
+        return empty
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return empty
+    if not isinstance(data, dict) or not isinstance(data.get("by_reason"), dict):
+        return empty
+    return {
+        "date": str(data.get("date") or ""),
+        "total": int(data.get("total") or 0),
+        "by_reason": {str(k): int(v) for k, v in data["by_reason"].items()},
+        "rule_active": bool(data.get("rule_active", True)),
+    }
+
+
+def _record_held_back_reviews(
+    vault: Any,
+    state: dict[str, Any],
+    today: _dt.date,
+    by_reason: dict[str, int],
+    *,
+    rule_active: bool,
+) -> dict[str, Any]:
+    """Record held-back review counts in state and host-private storage (no note content)."""
+    clean_reasons = {str(k): int(v) for k, v in sorted(by_reason.items()) if int(v) > 0}
+    summary = {
+        "date": today.isoformat(),
+        "total": sum(clean_reasons.values()),
+        "by_reason": clean_reasons,
+        "rule_active": rule_active,
+    }
+    state["held_back_reviews"] = summary
+    if not vault:
+        return summary
+    try:
+        p = state_path(vault).parent / HELD_BACK_FILENAME
+        p.parent.mkdir(parents=True, exist_ok=True)
+        config.secure_file_permissions(p.parent, 0o700)
+        tmp = atomic_temp_path(p)
+        tmp.write_text(json.dumps(summary, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, p)
+    except (config.HostPathUnsafe, OSError, TypeError):
+        pass
+    return summary
+
+
+def _dedup_tensions(
+    core: Any,
+    tensions: list[dict[str, Any]],
+    sources_by_id: dict[str, dict[str, Any]],
+    note_cache: dict[str, tuple[dict[str, Any], str]],
+    *,
+    dedup_body: bool,
+) -> list[dict[str, Any]]:
+    """Remove duplicate tension IDs and, when enabled, identical duplicate bodies.
+
+    When deduplicating identical bodies, keep the oldest ``(date, id)`` copy so
+    a forwarded duplicate never changes the question key of an answered review,
+    while preserving the highest strength across copies.
+    """
+    seen_ids: set[str] = set()
+    unique: list[dict[str, Any]] = []
+    for t in tensions:
+        tid = str(t.get("id") or "")
+        if not tid or tid in seen_ids or is_loop_id(tid):
+            continue
+        seen_ids.add(tid)
+        unique.append(t)
+    if not dedup_body:
+        return unique
+    by_body: dict[str, dict[str, Any]] = {}
+    out: list[dict[str, Any]] = []
+    for t in unique:
+        tid = str(t.get("id") or "")
+        spath = str((sources_by_id.get(tid) or {}).get("path") or "") or note_path(core, tid)
+        _, body = _read_note_safe(core.vault, spath, note_cache)
+        norm_body = _norm_text(body)
+        if not norm_body:
+            out.append(t)
+            continue
+        prev = by_body.get(norm_body)
+        if prev is None:
+            copy = dict(t)
+            by_body[norm_body] = copy
+            out.append(copy)
+            continue
+        prev_key = (str(prev.get("date") or ""), str(prev.get("id") or ""))
+        cur_key = (str(t.get("date") or ""), tid)
+        best_strength = max(int(prev.get("strength") or 0), int(t.get("strength") or 0))
+        if cur_key < prev_key:
+            prev.clear()
+            prev.update(t)
+        prev["strength"] = best_strength
+    return out
+
+
+def _annotate_tensions(
+    core: Any,
+    decision: dict[str, Any],
+    d_date: str,
+    tensions: list[dict[str, Any]],
+    sources_by_id: dict[str, dict[str, Any]],
+    note_cache: dict[str, tuple[dict[str, Any], str]],
+) -> list[dict[str, Any]]:
+    """Attach relation/eligibility when not already supplied by ``core.dossier``."""
+    d_meta, d_body = _read_note_safe(core.vault, str(decision.get("path") or ""), note_cache)
+    annotated: list[dict[str, Any]] = []
+    for t in tensions:
+        t_date = str(t.get("date") or "")
+        if d_date and t_date and t_date <= d_date:
+            continue
+        tid = str(t["id"])
+        if "relation" in t and "review_eligible" in t:
+            annotated.append(dict(t))
+            continue
+        src = sources_by_id.get(tid) or {"id": tid, "title": ""}
+        spath = str(src.get("path") or "") or note_path(core, tid)
+        s_meta, s_body = _read_note_safe(core.vault, spath, note_cache)
+        if not d_body and not s_body and not str(src.get("title") or ""):
+            annotated.append(dict(t, relation="possible_change", review_eligible=True))
+            continue
+        verdict = classify_tension(
+            decision,
+            src,
+            decision_meta=d_meta,
+            decision_body=d_body,
+            source_meta=s_meta,
+            source_body=s_body,
+            query_targets_decision=True,
+        )
+        annotated.append(dict(t, relation=verdict["relation"],
+                              review_eligible=verdict["review_eligible"],
+                              strength=verdict["strength"]))
+    return annotated
+
+
+def _dossier_ungraded(core: Any, query: str, k: int = 12) -> dict[str, Any]:
+    """Call ``core.dossier`` without decision-support reranking when supported."""
+    try:
+        return core.dossier(query, k=k, grade_support=False)
+    except TypeError:
+        return core.dossier(query, k=k)
+
+
+def _legacy_tension_candidates(
+    core: Any,
+    state: dict[str, Any],
+    today: _dt.date,
+    decisions: list[dict[str, Any]],
+    limit: int,
+):
+    """Exact pre-MEMORY-11 date-only detector restored by ``BRAIN_REVIEW_RELEVANCE_DISABLED=1``."""
     swept = 0
-    for d in decisions:
-        if swept >= limit:
-            return
-        did = str(d.get("id") or "")
-        # A loop note never costs one of the night's `limit` slots: the
-        # interview's own decisions are the newest, and would starve the rest.
-        if not did or is_loop_id(did) or blocked(state, "", did, today):
-            continue
-        swept += 1
-        sweep = core.dossier(str(d.get("title") or did), k=12)
-        titles = {str(s.get("id")): str(s.get("title") or "")
-                  for s in sweep.get("sources") or []}
-        mine = next((x for x in sweep.get("decisions") or []
-                     if str(x.get("id")) == did), None)
-        # The interview's OWN record is not new evidence: it quotes the
-        # question, so every answer made the next night's tension (measured
-        # 2026-09-22: 3 of 3 tensions on the loop's decisions were records).
-        tensions = [t for t in (mine or {}).get("tensions") or []
-                    if not is_loop_id(t.get("id"))]
-        if not tensions:
-            continue
-        tensions.sort(key=lambda t: str(t.get("date") or ""), reverse=True)
-        evidence = [{"id": str(t["id"]), "date": str(t.get("date") or ""),
-                     "title": titles.get(str(t["id"]), "")} for t in tensions[:4]]
-        newest = evidence[0]
-        when = str((mine or {}).get("date") or d.get("updated") or "")[:10]
-        dpath = rel_path(core.vault, str(d.get("path") or ""))
-        said = note_excerpt(core.vault, dpath, 300)
-        against = note_excerpt(core.vault, note_path(core, newest["id"]), 300)
-        context = "\n".join(
-            ([f"The decision: {said}"] if said else [])
-            + ([f"The newest source ({newest['id']}): {against}"] if against else []))
-        yield _row("tension", evidence=evidence, today=today, context=context,
-                   target={"id": did, "path": dpath,
-                           "title": str(d.get("title") or did)},
-                   question=(f"You decided [[{did}]] on {when}: "
-                             f"{d.get('title') or did}. {len(tensions)} newer "
-                             f"source(s) touch it, the latest [[{newest['id']}]] "
-                             f"({newest['date']}). Does the decision still stand?"),
-                   change=f"[[{did}]] gets an owner-review line, or an owner-update "
-                          "section naming what changed.")
+    try:
+        for d in decisions:
+            if swept >= limit:
+                return
+            did = str(d.get("id") or "")
+            if not did or is_loop_id(did) or blocked(state, "", did, today):
+                continue
+            swept += 1
+            sweep = _dossier_ungraded(core, str(d.get("title") or did), k=12)
+            titles = {str(s.get("id")): str(s.get("title") or "")
+                      for s in sweep.get("sources") or []}
+            mine = next((x for x in sweep.get("decisions") or []
+                         if str(x.get("id")) == did), None)
+            tensions = [t for t in (mine or {}).get("tensions") or []
+                        if not is_loop_id(t.get("id"))]
+            if not tensions:
+                continue
+            tensions.sort(key=lambda t: str(t.get("date") or ""), reverse=True)
+            evidence = [{"id": str(t["id"]), "date": str(t.get("date") or ""),
+                         "title": titles.get(str(t["id"]), "")} for t in tensions[:4]]
+            newest = evidence[0]
+            when = str((mine or {}).get("date") or d.get("updated") or "")[:10]
+            dpath = rel_path(core.vault, str(d.get("path") or ""))
+            said = note_excerpt(core.vault, dpath, 300)
+            against = note_excerpt(core.vault, note_path(core, newest["id"]), 300)
+            context = "\n".join(
+                ([f"The decision: {said}"] if said else [])
+                + ([f"The newest source ({newest['id']}): {against}"] if against else []))
+            yield _row("tension", evidence=evidence, today=today, context=context,
+                       target={"id": did, "path": dpath,
+                               "title": str(d.get("title") or did)},
+                       question=(f"You decided [[{did}]] on {when}: "
+                                 f"{d.get('title') or did}. {len(tensions)} newer "
+                                 f"source(s) touch it, the latest [[{newest['id']}]] "
+                                 f"({newest['date']}). Does the decision still stand?"),
+                       change=f"[[{did}]] gets an owner-review line, or an owner-update "
+                              "section naming what changed.")
+    finally:
+        _record_held_back_reviews(core.vault, state, today, {}, rule_active=False)
+
+
+def _tension_row(
+    core: Any,
+    d: dict[str, Any],
+    did: str,
+    when: str,
+    evidence: list[dict[str, str]],
+    total_eligible: int,
+    today: _dt.date,
+) -> dict[str, Any]:
+    lead = evidence[0]
+    dpath = rel_path(core.vault, str(d.get("path") or ""))
+    said = note_excerpt(core.vault, dpath, 300)
+    against = note_excerpt(core.vault, note_path(core, lead["id"]), 300)
+    context = "\n".join(
+        ([f"The decision: {said}"] if said else [])
+        + ([f"The leading source ({lead['id']}): {against}"] if against else []))
+    return _row("tension", evidence=evidence, today=today, context=context,
+                target={"id": did, "path": dpath,
+                        "title": str(d.get("title") or did)},
+                question=(f"You decided [[{did}]] on {when}: "
+                          f"{d.get('title') or did}. {total_eligible} newer "
+                          f"source(s) touch it, led by [[{lead['id']}]] "
+                          f"({lead['date']}). Does the decision still stand?"),
+                change=f"[[{did}]] gets an owner-review line, or an owner-update "
+                       "section naming what changed.")
+
+
+def _tension_candidates(core: Any, state: dict[str, Any], today: _dt.date,
+                        limit: int = 2, max_sweeps: int | None = None):
+    """Latest decisions with NEWER sources against them (``dossier`` tensions).
+    ``limit`` caps yielded questions while ``max_sweeps`` + a rotating cursor
+    bounds embedder calls without starving older decisions."""
+    decisions = core.bases_query({"type": "decision"}, k=60, latest_only=True)
+    decisions.sort(key=lambda d: (str(d.get("updated") or ""), str(d.get("id") or "")), reverse=True)
+    if not review_relevance_enabled():
+        yield from _legacy_tension_candidates(core, state, today, decisions, limit)
+        return
+    sweep_cap = max_sweeps if max_sweeps is not None else max(limit * 4, 8)
+    start = int(state.get("tension_cursor") or 0) % len(decisions) if decisions else 0
+    ordered_decisions = decisions[start:] + decisions[:start] if decisions else []
+    yielded = swept = inspected = 0
+    by_reason: dict[str, int] = {}
+    note_cache: dict[str, tuple[dict[str, Any], str]] = {}
+    try:
+        for d in ordered_decisions:
+            if yielded >= limit or swept >= sweep_cap:
+                return
+            inspected += 1
+            did = str(d.get("id") or "")
+            if not did or is_loop_id(did) or blocked(state, "", did, today):
+                continue
+            swept += 1
+            sweep = _dossier_ungraded(core, str(d.get("title") or did), k=12)
+            sources_by_id = {str(s.get("id")): s for s in sweep.get("sources") or [] if s.get("id")}
+            titles = {sid: str(s.get("title") or "") for sid, s in sources_by_id.items()}
+            mine = next((x for x in sweep.get("decisions") or []
+                         if str(x.get("id")) == did), None)
+            raw_tensions = _dedup_tensions(
+                core, list((mine or {}).get("tensions") or []), sources_by_id,
+                note_cache, dedup_body=False,
+            )
+            if not raw_tensions:
+                continue
+            when = str((mine or {}).get("date") or d.get("updated") or "")[:10]
+            annotated = _annotate_tensions(core, d, when, raw_tensions, sources_by_id, note_cache)
+            if not annotated:
+                continue
+            eligible = [t for t in annotated if t.get("review_eligible")]
+            if not eligible:
+                primary = min(
+                    (str(t.get("relation") or "related_update") for t in annotated),
+                    key=lambda r: RELATION_RANK.get(r, 99),
+                )
+                by_reason[primary] = by_reason.get(primary, 0) + 1
+                _record_held_back_reviews(core.vault, state, today, by_reason, rule_active=True)
+                continue
+            eligible.sort(key=lambda t: str(t.get("date") or ""), reverse=True)
+            eligible.sort(key=lambda t: -int(t.get("strength") or 0))
+            ordered = _dedup_tensions(
+                core, eligible, sources_by_id, note_cache, dedup_body=True,
+            )
+            evidence = [{"id": str(t["id"]), "date": str(t.get("date") or ""),
+                         "title": titles.get(str(t["id"]), "")} for t in ordered[:4]]
+            key = question_key("tension", [e["id"] for e in evidence])
+            if blocked(state, key, did, today):
+                continue
+            yielded += 1
+            yield _tension_row(core, d, did, when, evidence, len(ordered), today)
+    finally:
+        if decisions:
+            state["tension_cursor"] = (start + inspected) % len(decisions)
+        _record_held_back_reviews(core.vault, state, today, by_reason, rule_active=True)
 
 
 def _decision_candidates(core: Any, state: dict[str, Any], today: _dt.date):
@@ -385,4 +641,4 @@ DETECTORS = {
 }
 
 
-__all__ = ["DETECTORS", "indexed_source", "note_excerpt", "note_path", "rel_path"]
+__all__ = ["DETECTORS", "indexed_source", "note_excerpt", "note_path", "read_held_back_reviews", "rel_path"]

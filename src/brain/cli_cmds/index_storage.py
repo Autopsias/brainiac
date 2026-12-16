@@ -43,7 +43,7 @@ def _run_rebuild(args, ctx) -> int:
         os.environ["BRAIN_PROGRESS"] = "1"
     try:
         res = core.rebuild(json_mode=args.json)
-    except Exception as exc:  # H-4: no raw tracebacks from maintenance cmds
+    except Exception as exc:  # H-4: no raw tracebacks from maintenance cmds  # noqa: BLE001 — prints the rebuild error and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -56,7 +56,11 @@ def _run_rebuild(args, ctx) -> int:
         if args.json
         else f"indexed {res['indexed']} notes ({res['chunks']} chunks) via "
         f"{res['backend']} [{res['embed_model']} d={res['embed_dim']}] -> {res['db']}"
-        + _excluded_note(res),
+        + _excluded_note(res)
+        + (f"\nKEPT the old label on {len(res['refused_downgrades'])} note(s) "
+           "lowered outside the audit chain (triage via `brain verify-audit "
+           "--check-content` or rewrite through `brain write`)"
+           if res.get("refused_downgrades") else ""),
         args.json,
     )
     return 0
@@ -68,7 +72,7 @@ def _run_warmup(args, ctx) -> int:
         os.environ["BRAIN_PROGRESS"] = "1"
     try:
         res = core.warmup(json_mode=args.json)
-    except Exception as exc:  # H-4: no raw tracebacks from maintenance cmds
+    except Exception as exc:  # H-4: no raw tracebacks from maintenance cmds  # noqa: BLE001 — prints the warmup error and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -99,7 +103,7 @@ def _run_sync(args, ctx) -> int:
         res = core.sync(
             drain=not args.no_drain, publish=args.publish, json_mode=args.json
         )
-    except Exception as exc:  # H-4
+    except Exception as exc:  # H-4  # noqa: BLE001 — prints the sync error and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -161,7 +165,7 @@ def _run_snapshot(args, ctx) -> int:
     core = ctx.core
     try:
         res = core.publish_snapshot(args.dest)
-    except Exception as exc:  # H-4
+    except Exception as exc:  # H-4  # noqa: BLE001 — prints the snapshot error and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -183,7 +187,7 @@ def _run_restore_index(args, ctx) -> int:
     core = ctx.core
     try:
         res = core.restore_index_from_snapshot(force=args.force, dry_run=args.dry_run)
-    except Exception as exc:  # H-4
+    except Exception as exc:  # H-4  # noqa: BLE001 — prints the restore-index error and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -301,7 +305,8 @@ def _run_status(args, ctx) -> int:
                 else ""
             )
             + ("\n" + "\n".join(skew_lines) if skew_lines else "")
-            + f"\n{deliverables_line}",
+            + f"\n{deliverables_line}"
+            + (f"\nWARNING: {res['care_warning']}" if res.get("care_warning") else ""),
         )
     return 0
 

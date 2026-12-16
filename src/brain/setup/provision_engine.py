@@ -43,7 +43,7 @@ def _run_engine(vault: Path, argv: list[str], *, timeout: int,
                           + os.environ.get("PYTHONPATH", "")).rstrip(os.pathsep)}
     try:
         proc = runner(cmd, capture_output=True, text=True, timeout=timeout, env=env)
-    except Exception as exc:  # spawn failure / timeout
+    except Exception as exc:  # spawn failure / timeout  # noqa: BLE001 — returns ok=False with the error as the step report
         return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
     out: dict[str, Any] = {"ok": proc.returncode == 0, "exit": proc.returncode}
     if proc.returncode != 0:
@@ -126,7 +126,7 @@ def _stage_cowork_runtime(vault: Path, model_src: Path | None, workspace: Path, 
                        str(workspace)],
                       capture_output=True, text=True, timeout=_STAGE_TIMEOUT_S,
                       cwd=str(checkout), env=env)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — returns status=failed with the error, never claims staged
         return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"}
     if proc.returncode != 0:
         return {"status": "failed", "exit": proc.returncode,

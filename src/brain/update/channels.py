@@ -18,6 +18,8 @@ from ..doctor import (
     CHANNEL_VENV_WHEEL,
 )
 from .pycache_cleanup import prune_orphan_cos_pycache
+from . import rollback
+from .. import config
 
 
 #: A workspace re-stage runs a REAL vault sync, and the shared runner's
@@ -59,7 +61,7 @@ def _read_installed_version(
         return "unknown"
     try:
         output = run([str(bin_path), "--version"])
-    except Exception:  # fail-open: version probe; 'unknown' is returned
+    except Exception:  # fail-open: version probe; 'unknown' is returned  # noqa: BLE001 — returns 'unknown' so a probe error never gates
         return "unknown"
     return (output.stdout or output.stderr or "unknown").strip() or "unknown"
 
@@ -117,6 +119,138 @@ def upgrade_editable(
     return run([str(pip_path), "install", "--upgrade", "-e", f"{engine_src}[mcp]"], timeout=ENGINE_INSTALL_TIMEOUT_S)
 
 
+def _refusal(old_version, channel, why):
+    return {"ok": False, "old_version": old_version, "new_version": old_version,
+            "channel": channel, "detail": f"nothing installed: {why}"}
+
+
+def _keep_working_copy(env_dir, brainiac_home, brain_bin, run, vault, old_version, channel,
+                       to_version=None):
+    """CARE-08: keep a copy of the engine before an install, always, when the
+    channel has an environment of its own. The read before the install is
+    recorded even when it fails: the new engine is then held to a fresh read.
+    Returns ``(kept, refusal)``; a refusal means nothing may be installed."""
+    if env_dir is None:
+        return None, None
+    baseline = rollback.known_read(brain_bin, run, vault=vault)
+    try:
+        return rollback.take_snapshot(env_dir, brainiac_home, from_version=old_version,
+                                      baseline=baseline, brain_bin=brain_bin, vault=vault,
+                                      to_version=to_version), None
+    except OSError as exc:
+        if not rollback.journal_present(brainiac_home):
+            rollback.discard(brainiac_home)  # only a copy cut short; never a journalled one
+        return None, _refusal(old_version, channel, (
+            "could not keep a copy of the working engine to switch back to "
+            f"({type(exc).__name__}: {exc})"))
+
+
+def _tool_that_owns_the_copy(channel, brainiac_home, run, windows=os.name == "nt"):
+    """On Windows, uv tool and pipx copy brain.exe into a bin folder without a
+    link, so the path alone reads as pip --user. Ask each tool for its own
+    environment, as the Windows installer does; pip --user stays the answer
+    when neither holds the engine. Both holding one is ambiguous: raises
+    EnvUnknown, because updating the one the job does not run proves nothing."""
+    if channel != CHANNEL_PIP_USER or not windows:
+        return channel
+    owners = []
+    for tool in (CHANNEL_PYPI_UV, CHANNEL_PIPX):
+        try:
+            env = rollback.engine_env_dir(tool, brainiac_home, run)
+        except rollback.EnvUnknown:
+            continue
+        if env is not None and (env / "Scripts" / "brain.exe").is_file():
+            owners.append(tool)
+    if len(owners) > 1:
+        raise rollback.EnvUnknown(
+            f"the engine is installed by both {' and '.join(owners)}; remove one of them")
+    return owners[0] if owners else channel
+
+
+def _install_on_channel(channel, run, *, engine_src, has_checkout, legacy_venv_dir, legacy_bin,
+                        brain_bin, venv_bin, python_executable, pin_version, pin_artifact):
+    """Run one channel's upgrade. Returns ``(install_out, brain_bin)``;
+    ``install_out`` is None when the editable channel has no checkout."""
+    try:
+        if channel == CHANNEL_PYPI_UV:
+            return upgrade_uv_tool(run, pin_version, pin_artifact), brain_bin
+        if channel == CHANNEL_PIPX:
+            return upgrade_pipx(run, pin_version, pin_artifact), brain_bin
+        if channel == CHANNEL_PIP_USER:
+            return upgrade_pip_user(run, python_executable, pin_version, pin_artifact), brain_bin
+        pip_path = venv_bin(legacy_venv_dir, "pip")
+        if channel == CHANNEL_VENV_WHEEL:
+            target = (f"{engine_src}[mcp]" if has_checkout
+                      else _pinned(pin_version, pin_artifact) if pin_version else "brainiac-cli[mcp]")
+            return upgrade_venv_wheel(run, pip_path, target), legacy_bin
+        if not has_checkout:
+            return None, brain_bin
+        if not pip_path.exists():
+            run(["python3", "-m", "venv", str(legacy_venv_dir)])
+        return upgrade_editable(run, pip_path, engine_src), legacy_bin
+    except (OSError, subprocess.SubprocessError) as exc:  # a timeout too: switch back later
+        return subprocess.CompletedProcess([], 1, "", f"{type(exc).__name__}: {exc}"), brain_bin
+
+
+def _version_matches(seen: str, pin: Optional[str]) -> bool:
+    return pin is None or (seen.split() or [""])[-1] == pin
+
+
+def _check_or_switch_back(kept, ok, brain_bin, run, vault, brainiac_home, old_version, detail,
+                          pin_version=None):
+    """Verify the new engine with the kept read and the pinned version; the
+    copy is dropped only on that proof. Runs verification even when no copy
+    was kept (Claude F1: pip --user / editable channels are never unchecked)."""
+    baseline = kept["baseline"] if kept is not None else None
+    check = (rollback.known_read(brain_bin, run, vault=vault, baseline=baseline)
+             if ok else {"ok": False, "reason": "the install failed"})
+    if check["ok"] and not _version_matches(check.get("version", ""), pin_version):
+        check = {**check, "ok": False, "reason": (
+            f"the engine on disk is {check.get('version')!r}, not the release {pin_version}")}
+    if kept is None:
+        if check["ok"]:
+            return ok, detail, {
+                "kept": False,
+                "used": False,
+                "reason": "no environment of its own on this channel",
+                "check": check,
+            }
+        reason = f"post-install check failed ({check.get('reason')}); no kept copy to switch back to. {detail}".strip()
+        return False, reason, {
+            "kept": False,
+            "used": False,
+            "reason": "no environment of its own on this channel",
+            "check": check,
+        }
+    if check["ok"]:
+        if check.get("version") != kept.get("from_version"):
+            rollback.mark_job_refresh(brainiac_home, check.get("version") or "")
+        rollback.discard(brainiac_home)
+        return ok, detail, {"kept": True, "used": False, "check": check}
+    back = {"kept": True, "used": True, "check": check}
+    try:
+        back.update(rollback.restore(brainiac_home))
+    except OSError as exc:
+        back.update(restored=False, reason=f"{type(exc).__name__}: {exc}")
+    if back.get("restored"):
+        detail = f"switched back to {old_version}: {check.get('reason')}. {detail}".strip()
+    else:
+        detail = (f"the switch back to {old_version} FAILED ({back.get('reason')}); the kept "
+                  f"copy stays for the next run. Cause: {check.get('reason')}. {detail}").strip()
+    return False, detail, back
+
+
+def _unattended_env_refusal(
+    unattended: bool, env_dir: Optional[Path], old_version: str, channel: str,
+) -> Optional[dict]:
+    if unattended and env_dir is None:
+        return _refusal(
+            old_version, channel,
+            f"unattended update refused on {channel}: no isolated environment to switch back to",
+        )
+    return None
+
+
 def refresh_engine_channel(
     engine_src: Optional[Path],
     brainiac_home: Path,
@@ -133,57 +267,114 @@ def refresh_engine_channel(
     exact PyPI release; an editable checkout installs local source and ignores it)."""
     legacy_venv_dir = brainiac_home / "venv"
     legacy_bin = venv_bin(legacy_venv_dir, "brain")
-    brain_bin: Optional[Path] = legacy_bin if legacy_bin.exists() else (
-        Path(which_brain) if which_brain else None
-    )
+    # CARE-08: finish a switch an earlier run left half done BEFORE choosing the
+    # engine and channel: a killed install can remove the `brain` file the
+    # restore puts back. The journal's engine is tried first.
+    journal = rollback.read_journal(brainiac_home) or {}
+    if rollback.journal_present(brainiac_home) and config.is_managed():
+        # ADR-0005 Ruling 6: on a managed machine the administrator restores.
+        return {"ok": False, "old_version": "unknown", "new_version": "unknown",
+                "channel": "unknown", "detail": (
+                    "nothing installed: an engine update was cut short on this managed "
+                    "machine; tell your IT administrator. The kept copy is in "
+                    f"{rollback.rollback_dir(brainiac_home)}")}
+    recovered = rollback.recover_interrupted(brainiac_home, run)
+    candidates = [Path(journal["brain_bin"]) if journal.get("brain_bin") else None,
+                  legacy_bin, Path(which_brain) if which_brain else None]
+    brain_bin: Optional[Path] = next((p for p in candidates if p and p.exists()), None)
     channel = detect_channel(brain_bin) if brain_bin else CHANNEL_EDITABLE
     old_version = _read_installed_version(brain_bin, run)
-    has_checkout = engine_src is not None and (engine_src / "pyproject.toml").exists()
+    try:
+        channel = _tool_that_owns_the_copy(channel, brainiac_home, run)
+    except rollback.EnvUnknown as exc:
+        return _refusal(old_version, channel, str(exc))
+    if recovered and not recovered.get("recovered"):
+        out = _refusal(old_version, channel, (
+            f"an earlier switch is not finished ({recovered.get('action')}); "
+            "the kept copy stays until it is"))
+        return {**out, "recovered": recovered}
+    unattended = os.environ.get("BRAIN_AUTO_UPDATE") == "1"
+    if unattended and (pin_version is None or channel == CHANNEL_EDITABLE):
+        # A-03: unattended installs only the attested release, never local source.
+        return _refusal(old_version, channel, (
+            "an unattended update installs only the attested release; "
+            "this engine updates by hand"))
+    has_checkout = (not unattended and engine_src is not None
+                    and (engine_src / "pyproject.toml").exists())
+    vault = rollback.probe_vault(brainiac_home)
+    try:
+        env_dir = rollback.engine_env_dir(channel, brainiac_home, run)
+    except rollback.EnvUnknown as exc:
+        return _refusal(old_version, channel, f"{exc}; no copy could be kept to switch back to")
+    kept, refusal = _keep_working_copy(env_dir, brainiac_home, brain_bin, run, vault,
+                                       old_version, channel,
+                                       to_version=None if has_checkout else pin_version)
+    refusal = refusal or _unattended_env_refusal(unattended, env_dir, old_version, channel)
+    if refusal is not None:
+        return refusal
 
-    if channel == CHANNEL_PYPI_UV:
-        install_out = upgrade_uv_tool(run, pin_version, pin_artifact)
-    elif channel == CHANNEL_PIPX:
-        install_out = upgrade_pipx(run, pin_version, pin_artifact)
-    elif channel == CHANNEL_PIP_USER:
-        install_out = upgrade_pip_user(run, python_executable, pin_version, pin_artifact)
-    elif channel == CHANNEL_VENV_WHEEL:
-        pip_path = venv_bin(legacy_venv_dir, "pip")
-        target = (f"{engine_src}[mcp]" if has_checkout
-                  else _pinned(pin_version, pin_artifact) if pin_version else "brainiac-cli[mcp]")
-        install_out = upgrade_venv_wheel(run, pip_path, target)
-        brain_bin = legacy_bin
-    else:
-        if not has_checkout:
-            return {
-                "ok": False,
-                "old_version": old_version,
-                "new_version": old_version,
-                "detail": (
-                    "editable-checkout channel but no engine checkout resolved — "
-                    "pass --engine-src <clone> or set $BRAINIAC_ENGINE_SRC to a "
-                    "checkout with pyproject.toml"
-                ),
-                "channel": channel,
-            }
-        pip_path = venv_bin(legacy_venv_dir, "pip")
-        if not pip_path.exists():
-            run(["python3", "-m", "venv", str(legacy_venv_dir)])
-        install_out = upgrade_editable(run, pip_path, engine_src)
-        brain_bin = legacy_bin
+    install_out, brain_bin = _install_on_channel(
+        channel, run, engine_src=engine_src, has_checkout=has_checkout,
+        legacy_venv_dir=legacy_venv_dir, legacy_bin=legacy_bin, brain_bin=brain_bin,
+        venv_bin=venv_bin, python_executable=python_executable,
+        pin_version=pin_version, pin_artifact=pin_artifact)
+    if install_out is None:
+        return {
+            "ok": False,
+            "old_version": old_version,
+            "new_version": old_version,
+            "detail": (
+                "editable-checkout channel but no engine checkout resolved — "
+                "pass --engine-src <clone> or set $BRAINIAC_ENGINE_SRC to a "
+                "checkout with pyproject.toml"
+            ),
+            "channel": channel,
+        }
 
     ok = install_out.returncode == 0
+    detail = (install_out.stdout or install_out.stderr or "").strip()
+    if not ok and install_out.stdout and install_out.stderr:
+        # pip prints the cause on stderr after a long stdout; keep it in view.
+        detail = f"{install_out.stderr.strip()[-600:]} | {detail}"
     pruned_orphan_cos = prune_orphan_cos_pycache(brain_bin) if ok else []
-    new_version = _read_installed_version(brain_bin, run) if ok else old_version
+    ok, detail, back = _check_or_switch_back(
+        kept, ok, brain_bin, run, vault, brainiac_home, old_version, detail,
+        pin_version=None if has_checkout else pin_version)
+    # Always the engine ON DISK: a failed install may have changed it anyway.
+    new_version = _read_installed_version(brain_bin, run)
     result = {
         "ok": ok,
         "old_version": old_version,
         "new_version": new_version,
-        "detail": (install_out.stdout or install_out.stderr or "").strip(),
+        "detail": detail,
         "channel": channel,
+        "rollback": back or {"kept": False, "reason": (
+            "no environment of its own on this channel")},
     }
+    if recovered:
+        result["recovered"] = recovered
+    if ok and (new_version != old_version or rollback.job_refresh_pending(brainiac_home)):
+        result["job_refresh"] = rollback.refresh_jobs(
+            brainiac_home, env_dir, brain_bin, run,
+            version=new_version, python_executable=python_executable)
     if pruned_orphan_cos:
         result["pruned_orphan_cos"] = pruned_orphan_cos
     return result
+
+
+def _stage_agents_with_reference(engine_src: Path, brain_dir: Path) -> None:
+    """Stage AGENTS.md and the page its pointer names, reference first.
+
+    A failed reference copy must leave the prior AGENTS.md in place.
+    """
+    agents_src = engine_src / "AGENTS.md"
+    if not agents_src.exists():
+        return
+    knobs_src = engine_src / "docs" / "retrieval-knobs.md"
+    if knobs_src.exists():
+        (brain_dir / "docs").mkdir(parents=True, exist_ok=True)
+        put_file_nofollow(knobs_src, brain_dir / "docs" / "retrieval-knobs.md")
+    put_file_nofollow(agents_src, brain_dir / "AGENTS.md")
 
 
 def stage_engine_and_skills(
@@ -247,7 +438,7 @@ def stage_engine_and_skills(
 
         vendor_deps.write_shim(brain_dir)  # itself link-safe (same rename idiom)
         vendor_status = vendor_deps.stage_vendor(brain_dir)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — puts the error in vendor_status and staging continues
         vendor_status = {"error": f"{type(exc).__name__}: {exc}"}
 
     prompt_src = engine_src / "docs" / "install" / "cowork-session-prompt.md"
@@ -256,9 +447,7 @@ def stage_engine_and_skills(
         routines_dst.mkdir(parents=True, exist_ok=True)
         put_file_nofollow(prompt_src, routines_dst / "cowork-session-prompt.md")
 
-    agents_src = engine_src / "AGENTS.md"
-    if agents_src.exists():
-        put_file_nofollow(agents_src, brain_dir / "AGENTS.md")
+    _stage_agents_with_reference(engine_src, brain_dir)
 
     for script_name in ("vm-selftest.sh", "vm-boundary-probe.sh"):
         script_src = callbacks.packaged_script(script_name, engine_src)
@@ -348,7 +537,7 @@ def _restage_cowork_workspace(
         if model_source is None and model_source_error is None:
             try:
                 model_source = resolve_model_source()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — stores the error, which the next lines raise as RuntimeError to fail this workspace
                 model_source_error = f"{type(exc).__name__}: {exc}"
         if model_source_error is not None:
             raise RuntimeError(
@@ -415,7 +604,8 @@ def restage_workspaces(
     results: list[dict] = []
     model_source: tuple[Path, str] | None = None
     model_source_error: str | None = None
-    brain_bin = brainiac_home / "venv" / "bin" / "brain"
+    brain_bin = brainiac_home / "venv" / (
+        "Scripts/brain.exe" if os.name == "nt" else "bin/brain")
     for entry in workspace_registry_module.list_entries():
         vault_path = entry.get("vault_path", "")
         workspace_path = entry.get("workspace_path", "")

@@ -150,7 +150,7 @@ if [ -n "$APP_DATA" ]; then
 fi
 # The legacy key-store NAMES (never a key) the check above ran with: the jobs must
 # resolve the key file with the same ones, or they refuse the file the check accepted.
-for _name in BRAIN_AUDIT_KEYCHAIN_SERVICE BRAIN_AUDIT_KEYCHAIN_ACCOUNT \
+for _name in BRAIN_NO_AUTO_UPDATE BRAIN_AUDIT_KEYCHAIN_SERVICE BRAIN_AUDIT_KEYCHAIN_ACCOUNT \
              BRAIN_ENCRYPTION_KEYCHAIN_SERVICE BRAIN_ENCRYPTION_KEYCHAIN_ACCOUNT; do
     if [ -n "${!_name:-}" ]; then
         APP_DATA_ENTRY="$APP_DATA_ENTRY<key>$_name</key><string>$(xml_sed_escape "${!_name}")</string>"
@@ -194,7 +194,39 @@ if [ "$LEGACY_PLIST" != "$PLIST_DST" ] && [ -f "$LEGACY_PLIST" ]; then
     fi
 fi
 
-if [ -f "$PLIST_DST" ] && cmp -s "$PLIST_NEW" "$PLIST_DST"; then
+# Recorded before the early exit below, or a "no" on an unchanged nightly is lost.
+SYNTH_NO="${BRAINIAC_HOME:-$HOME/.brainiac}/synthesis-declined"
+case "${BRAIN_SYNTHESIS:-}" in
+    off) mkdir -p "$(dirname "$SYNTH_NO")" && : > "$SYNTH_NO" ;;
+    on)  rm -f "$SYNTH_NO" ;;
+esac
+
+# When this vault's job was registered. `brain alerts` reports a job with no
+# successful run after two hours of use since then (src/brain/alerts/scheduled.py).
+REGISTRATION="$VAULT/.brain/scheduled-registration.json"
+record_registration() {
+    mkdir -p "$VAULT/.brain"
+    TMP="$(mktemp "$REGISTRATION.XXXXXX")"
+    printf '{"registered_at": "%s", "registered_epoch": %s, "label": "%s"}\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(date +%s)" "$LABEL" > "$TMP"
+    chmod 644 "$TMP"
+    [ ! -L "$REGISTRATION" ] || rm -f "$REGISTRATION"
+    mv -f "$TMP" "$REGISTRATION"
+}
+
+# Loaded in launchd now? A dry run never loads, so it does not ask.
+job_loaded() {
+    [ "${BRAIN_LAUNCHD_DRY_RUN:-0}" = "1" ] || launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1
+}
+PLIST_SAME=0
+[ -f "$PLIST_DST" ] && cmp -s "$PLIST_NEW" "$PLIST_DST" && PLIST_SAME=1
+
+# An explicit BRAIN_SYNTHESIS=on still has to reach the synthesis block below.
+# An unchanged plist whose job is not loaded (unloaded, or a failed load) is
+# loaded again below, never reported as installed.
+if [ "${BRAIN_SYNTHESIS:-}" != on ] && [ "$PLIST_SAME" = 1 ] && job_loaded; then
+    # A job installed before this record existed gets one now.
+    [ -f "$REGISTRATION" ] || record_registration
     echo "nightly: unchanged (label: $LABEL) — nothing to reload"
     echo "  Status: launchctl list $LABEL"
     exit 0
@@ -202,6 +234,9 @@ fi
 
 cp "$PLIST_NEW" "$PLIST_DST"
 chmod 600 "$PLIST_DST"
+# A reload of the same job keeps the first registration time, so running setup
+# again never pushes the never-ran alert back. A changed job is a new one.
+{ [ "$PLIST_SAME" = 1 ] && [ -f "$REGISTRATION" ]; } || record_registration
 
 if [ "${BRAIN_LAUNCHD_DRY_RUN:-0}" = "1" ]; then
     echo "DRY-RUN (sandboxed HOME or BRAIN_LAUNCHD_DRY_RUN=1) — plist written, launchd NOT reloaded. Would run:"
@@ -222,7 +257,16 @@ echo "✓ Installed: $LABEL (hourly umbrella, vault: $VAULT)"
 # second vault just refreshes the same host-level agent. Weekly Sun 08:00.
 SYNTH_SRC="$SCRIPTS/brain-synthesis-mac.plist"
 SYNTH_DST="$LAUNCH_AGENTS_DIR/com.brainiac.synthesis.plist"
-if [ -f "$SYNTH_SRC" ]; then
+# Weekly synthesis runs a paid model, so a "no" must outlive this run: every
+# later update re-runs this script. BRAIN_SYNTHESIS=off records it, =on clears
+# it, unset obeys the record. A task already installed is left as it is.
+if [ -f "$SYNTH_NO" ]; then
+    if [ -f "$SYNTH_DST" ]; then
+        echo "synthesis: declined, but com.brainiac.synthesis is already installed — left as it is"
+    else
+        echo "synthesis: declined — weekly task not installed (BRAIN_SYNTHESIS=on installs it)"
+    fi
+elif [ -f "$SYNTH_SRC" ]; then
     SYNTH_NEW="$(mktemp "${TMPDIR:-/tmp}/brain-synthesis-mac.plist.XXXXXX")"
     # Same two-stage escaping as the nightly block above: a raw $SCRIPTS or
     # $HOME carrying `&`, `<` or `|` corrupts this plist too (see the worked

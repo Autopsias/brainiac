@@ -126,7 +126,7 @@ def _licence(dist_name: str) -> str:
             if c.startswith("License :: OSI Approved :: "):
                 return c.split(":: ")[-1]
         return "UNKNOWN"
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logs a warning and reports the licence as UNKNOWN
         logging.getLogger(__name__).warning("sbom: license lookup failed: %s", exc)
         return "UNKNOWN"
 
@@ -148,7 +148,7 @@ def _file_hashes(dist_name: str) -> list[dict]:
             h = parts[1] if len(parts) > 1 else ""
             if h.startswith("sha256="):
                 out.append({"path": path, "sha256": h[7:]})
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logs a warning and returns the file hashes collected so far
         logging.getLogger(__name__).warning("sbom: file hash listing failed: %s", exc)
         pass
     return out
@@ -162,7 +162,7 @@ def _metadata_sha256(dist_name: str) -> str:
         meta = base / "METADATA"
         if meta.exists():
             return hashlib.sha256(meta.read_bytes()).hexdigest()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logs a warning and returns an empty metadata hash
         logging.getLogger(__name__).warning("sbom: metadata hash failed: %s", exc)
         pass
     return ""

@@ -89,6 +89,10 @@ class ReadRefused(RuntimeError):
     """The entry is not a regular file we may read. Never ingest it."""
 
 
+class ReadFailed(ReadRefused):
+    """The operating system did not let us read it: a failed import."""
+
+
 class ReadTooLarge(ReadRefused):
     """The entry is bigger than the caller's cap; the read stopped at it."""
 
@@ -116,7 +120,8 @@ def read_nofollow(path: Path, *, max_bytes: int | None = None, dir_fd: int | Non
     try:
         fd = os.open(path, flags, dir_fd=dir_fd)
     except OSError as exc:
-        raise ReadRefused(f"{path.name} unreadable: {type(exc).__name__}") from None
+        refusal = ReadRefused if exc.errno == errno.ELOOP else ReadFailed  # ELOOP: a swapped-in link
+        raise refusal(f"{path.name} unreadable: {type(exc).__name__}") from None
     try:
         if not _stat.S_ISREG(os.fstat(fd).st_mode):
             raise ReadRefused(f"{path.name} is not a regular file — refused")
@@ -320,6 +325,7 @@ def sweep_stale_processing(
     vault: Path,
     quarantine_dir: Path,
     failures: dict[str, int],
+    report: dict[str, list[Any]] | None = None,
 ) -> None:
     """Return abandoned claims to the inbox or quarantine repeated crashes."""
     import stat as _stat
@@ -366,6 +372,8 @@ def sweep_stale_processing(
                 ],
             )
             failures.pop(key, None)
+            if report is not None:
+                report["quarantined"].append({"file": stuck.name, "reason": "repeated_ingest_failure"})
         else:
             move_path(stuck, unique_destination(inbox, stuck.name))
     if touched:

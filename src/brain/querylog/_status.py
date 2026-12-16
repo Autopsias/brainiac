@@ -87,7 +87,7 @@ def _prepare_capture_location(
     """Resolve and verify the private query-log directory."""
     try:
         vault_root, _index_root, log_dir, unsafe = source._resolve_location(vault)
-    except Exception:  # fail-open: unresolvable location means no query log
+    except Exception:  # fail-open: unresolvable location means no query log  # noqa: BLE001 — logs at debug and returns None, so no query log is written
         logger.debug("query-log location unresolvable; no query log written", exc_info=True)
         return None
     if unsafe:
@@ -326,7 +326,7 @@ def status(
         return {"enabled": False, "state": "disabled", "reason": "disabled_by_env"}
     try:
         vault_root, _index_root, log_dir, unsafe = source._resolve_location(vault)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — returns an error status that names the exception type
         return {
             "enabled": False,
             "state": "error",

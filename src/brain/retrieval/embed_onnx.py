@@ -268,7 +268,7 @@ class OnnxEmbedder:
             import tokenizers  # noqa: F401
 
             return True
-        except Exception:  # fail-open: optional dependency probe; False means unavailable
+        except Exception:  # fail-open: optional dependency probe; False means unavailable  # noqa: BLE001 — returns False, meaning the ONNX embedder is unavailable
             return False
 
     def _ensure(self):

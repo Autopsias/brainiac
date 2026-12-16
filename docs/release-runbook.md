@@ -63,6 +63,10 @@ X.Y.Z" — that's expected; in that case just verify the CHANGELOG already has
 the dated section (it does if `release.py` produced it) and skip straight to
 validation below.
 
+Then set `extraKnownMarketplaces.brainiac.source.ref` in `.claude/settings.json`
+to `v` plus `[project].version` and check `git diff .claude/settings.json`
+shows only that ref changed.
+
 **Verify packaging lockstep:**
 
 ```
@@ -89,16 +93,21 @@ postcondition.
    git status --porcelain
    ```
    Only the version-bump + CHANGELOG + `docs/release-runbook.md` +
-   package_clients-derived stamps (plugin.json ×3, any `dist/COMPAT`/
-   `SKILL_VERSION` stamps that are git-tracked) should be pending. Stop and
+   package_clients-derived stamps (plugin.json ×3, `.claude/settings.json` ref,
+   `src/brain/_version.py`, `packaging/npm/brainiac-install/package.json`, any
+   `dist/COMPAT`/`SKILL_VERSION` stamps that are git-tracked) should be pending. Stop and
    investigate if anything else is dirty.
 
 2. **Commit the release commit — ONE commit.**
    ```
    git add pyproject.toml CHANGELOG.md docs/release-runbook.md \
+       .claude/settings.json src/brain/_version.py \
+       packaging/npm/brainiac-install/package.json \
        plugins/*/.claude-plugin/plugin.json
    git commit -m "release: cut v<X.Y.Z>"
    ```
+   Also stage any tracked `SKILL.md` whose only change is the generated
+   `SKILL_VERSION` stamp.
 
 3. **Assert HEAD's version == target.**
    ```

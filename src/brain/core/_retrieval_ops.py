@@ -355,6 +355,15 @@ class RetrievalOpsService(CoreBound):
         hits = _rank_variant_hits(plan, fused)
         hits = _pin_original_identity(plan, hits, original_top)
         hits = _rerank_pooled_hits(self._host, plan, hits, fused_pool)
+        if not plan.trace["pin"]["applied"] and hits:
+            from ..index_stages.search_finalization import promote_single_chain_for_query
+
+            before_first = hits[0].id
+            hits = promote_single_chain_for_query(
+                getattr(self._host, "index", None), plan.variants[0], hits
+            )
+            if hits[0].id != before_first and len(hits) > 1 and hits[0].score <= hits[1].score:
+                hits[0] = replace(hits[0], score=hits[1].score + 1.0 / (plan.fanout_k + 1))
         final = hits[:k]
         kept_ids = {hit.id for hit in final}
         plan.trace["contributions"] = {

@@ -75,7 +75,7 @@ def _ocr_page(page: Any, budget: int,
     deadline = None if remaining is None else time.monotonic() + remaining
     try:
         images = list(page.images)
-    except Exception:  # coverage-audit: no OCR text is admitted from this page, so none is claimed
+    except Exception:  # coverage-audit: no OCR text is admitted from this page, so none is claimed  # noqa: BLE001 — logs and skips OCR for this page
         logger.warning("PDF page image list unreadable; OCR text for this page skipped", exc_info=True)
         return "", 0, 0
     texts = []
@@ -89,7 +89,7 @@ def _ocr_page(page: Any, budget: int,
         ocred += 1
         try:
             text, _ = ocr_image(embedded.image)
-        except Exception:  # coverage-audit: no OCR text is admitted from this image, so none is claimed
+        except Exception:  # coverage-audit: no OCR text is admitted from this image, so none is claimed  # noqa: BLE001 — logs and skips this embedded image
             logger.warning("OCR failed on an embedded PDF image; its text is not admitted", exc_info=True)
             continue
         if text:
@@ -116,7 +116,7 @@ def _open_empty_password(reader: Any, note: list[str]) -> bool:
         return False
     try:
         outcome = reader.decrypt("")
-    except Exception as exc:  # coverage-audit: treated as still encrypted; the document is quarantined
+    except Exception as exc:  # coverage-audit: treated as still encrypted; the document is quarantined  # noqa: BLE001 — notes the failure and returns False, so the PDF stays encrypted
         note.append(f"decrypt attempt failed: {type(exc).__name__}: {exc}")
         return False
     if outcome == PasswordType.USER_PASSWORD:
@@ -155,7 +155,7 @@ def _page_text(page: Any, page_no: int, concealed: list[dict],
         text = page.extract_text(
             visitor_operand_before=concealment.pdf_operand_visitor(
                 page_no, concealed, seen, page)) or ""
-    except Exception as exc:  # coverage-audit: warns, and the lost coverage
+    except Exception as exc:  # coverage-audit: warns, and the lost coverage  # noqa: BLE001 — warns, then retries plain extraction unless the time budget is spent
         # is what stops this page's text reading `full` (V15).
         warnings.append(
             f"concealment_scan_warning: page {page_no}: {type(exc).__name__}: {exc}")
@@ -247,7 +247,7 @@ def _open_reader(path: Path) -> Any | ExtractResult:
         )
     try:
         return PdfReader(str(path))
-    except Exception as exc:  # coverage-audit: quarantines; no text is admitted, so none is claimed
+    except Exception as exc:  # coverage-audit: quarantines; no text is admitted, so none is claimed  # noqa: BLE001 — quarantines the file as pdf_extraction_error, admitting no text
         return ExtractResult.quarantine(
             "pdf_extraction_error",
             warnings=[f"{type(exc).__name__}: {exc}"],
@@ -278,7 +278,7 @@ def _render_pdf(reader: Any) -> ExtractResult:
                        admitted, can_ocr=can_ocr))
     except _BudgetExceeded as exc:  # coverage-audit: whole file quarantined with the limit named; no text is admitted, so none is claimed
         return ExtractResult.quarantine("pdf_budget_exceeded", warnings=[str(exc)])
-    except Exception as exc:  # coverage-audit: quarantines; no text is admitted, so none is claimed
+    except Exception as exc:  # coverage-audit: quarantines; no text is admitted, so none is claimed  # noqa: BLE001 — quarantines the file as pdf_extraction_error, admitting no text
         return ExtractResult.quarantine(
             "pdf_extraction_error",
             warnings=[f"{type(exc).__name__}: {exc}"],

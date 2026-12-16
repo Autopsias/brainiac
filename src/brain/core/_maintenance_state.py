@@ -66,26 +66,9 @@ class MaintenanceStateService(CoreBound):
     @staticmethod
     def _maintain_lock_holder_is_dead(existing: dict[str, Any]) -> bool:
         """True only when THIS host wrote the lock and that pid is gone."""
-        import os as _os
-        import socket as _socket
+        from .._support.maintain_state_read import maintain_lock_holder_is_dead
 
-        pid = existing.get("pid")
-        host = existing.get("host")
-        if not isinstance(pid, int) or pid <= 0:
-            return False  # pre-2026-08-18 lock, or malformed — let the timer rule
-        if host != _socket.gethostname():
-            return False  # another machine's pid number is not ours to interpret
-        if pid == _os.getpid():
-            return False
-        try:
-            _os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        except PermissionError:
-            return False  # alive, owned by another user
-        except OSError:
-            return False
-        return False
+        return maintain_lock_holder_is_dead(existing)
 
     def _read_maintain_lock(self, lock_path: Path) -> dict[str, Any]:
         import json as _json

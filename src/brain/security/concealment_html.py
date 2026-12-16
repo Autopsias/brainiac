@@ -402,7 +402,7 @@ def html_runs_lxml(doc: Any, raw_html: str = "",
         # element's own styling, never the rest of the document's runs.
         try:
             style = inherited.resolve(el.get("style"), tag, el.attrib, sheet)
-        except Exception:
+        except Exception:  # noqa: BLE001 — notes degraded coverage and uses the inherited style
             note_degraded()
             style = inherited
         if tag in _CONTAINER_TAGS:
@@ -472,7 +472,7 @@ class _ConcealedHtmlParser(html.parser.HTMLParser):
         try:
             style = parent.resolve(dict(attrs).get("style"), tag,
                                    dict(attrs), self._sheet)
-        except Exception:
+        except Exception:  # noqa: BLE001 — notes degraded coverage and uses the parent style
             note_degraded()
             style = parent
         if tag in _CONTAINER_TAGS:

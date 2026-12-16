@@ -46,10 +46,34 @@ class ReportingFoldsService(CoreBound):
                 vault, Path(workspace_path) if workspace_path else None)
 
     def health_history_fold(self, run: MaintenanceRun) -> None:
-        """Append exactly one OBS health record before evaluating notifications."""
+        """Evaluate findings and append ONE OBS health record with post-evaluation alert counts."""
         health_record: dict[str, Any] | None = None
         trend_findings: list[dict[str, Any]] = []
         notifications: list[str] = []
+        vault = Path(self._host.vault)
+        if not run.dry_run:
+            # CARE-08 (Codex M10): surface pending update recovery or job refresh
+            # BEFORE metrics and notifications run so alerts reach the feed in the same run.
+            try:
+                import os as _os
+                from ..update import rollback as _rb
+
+                _bhome = Path(_os.environ.get("BRAINIAC_HOME", Path.home() / ".brainiac"))
+                if _rb.journal_present(_bhome):
+                    run.blocked.append(maintenance.blocked_item(
+                        "an engine update was cut short and is not finished",
+                        "update pipeline",
+                        "run `brain update` manually",
+                    ))
+                if _rb.job_refresh_pending(_bhome):
+                    run.blocked.append(maintenance.blocked_item(
+                        "the engine was updated but the scheduled job still runs the old "
+                        "definition",
+                        "update pipeline",
+                        "run `brain update` manually",
+                    ))
+            except Exception:  # noqa: BLE001 — best-effort pre-notify check
+                pass
         try:
             health_record = maintenance.collect_health_metrics(
                 self._host,
@@ -57,9 +81,7 @@ class ReportingFoldsService(CoreBound):
                 results=run.results,
                 run_id=maintenance.new_health_run_id(),
             )
-            if not run.dry_run:
-                maintenance.append_health_record(Path(self._host.vault), health_record)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item; trend and notification steps still run
             run.blocked.append(
                 maintenance.blocked_item(
                     f"health-history/trend/notify fold failed: {exc}",
@@ -68,16 +90,86 @@ class ReportingFoldsService(CoreBound):
                 )
             )
         if not run.dry_run:
-            trend_findings = self._host._read_health_trend(run)
-            notifications = self._host._fire_health_notifications(run, trend_findings)
+            trend_findings = self._host._read_health_trend(run, current_record=health_record)
+            alert_eval: dict[str, Any] = {}
+            notifications = self._host._fire_health_notifications(
+                run, trend_findings, eval_out=alert_eval,
+            )
+            check_rec = self._record_post_eval_alerts(
+                vault, run, alert_eval, ts=health_record.get("ts") if health_record else None,
+            )
+            if health_record is not None:
+                if check_rec is not None:
+                    health_record["alerts_raised"] = len(check_rec["pre_router_keys"])
+                    health_record["alerts_shown"] = len(check_rec["shown_keys"])
+                    health_record["alerts_hidden"] = len(check_rec["hidden_keys"])
+                    health_record["critical_faults_raised"] = len(check_rec["critical_keys"])
+                    health_record["critical_faults_missed"] = len(check_rec["missed_critical_keys"])
+                try:
+                    from ..maintenance import interview_detect as _iv_det  # noqa: PLC0415
+
+                    hb = _iv_det.read_held_back_reviews(vault)
+                    health_record["held_back_reviews"] = int(hb.get("total") or 0)
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    maintenance.append_health_record(vault, health_record)
+                except Exception as exc:  # noqa: BLE001
+                    run.blocked.append(
+                        maintenance.blocked_item(
+                            f"health-history/trend/notify fold failed: {exc}",
+                            "metrics collection or file I/O",
+                            "next maintain run",
+                        )
+                    )
+                    notifications.extend(
+                        self._host._fire_health_notifications(run, trend_findings)
+                    )
         run.results["health_history"] = health_record
         run.results["health_trend"] = trend_findings
         run.results["notifications"] = notifications
 
-    def _read_health_trend(self, run: MaintenanceRun) -> list[dict[str, Any]]:
+    def _record_post_eval_alerts(
+        self, vault: Path, run: MaintenanceRun, alert_eval: dict[str, Any],
+        *, ts: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Persist post-evaluation alert keys and channel visibility for local month tracking."""
+        if not alert_eval:
+            return None
+        try:
+            from ..maintenance import healthlog as _hlog  # noqa: PLC0415
+
+            pre_keys = list(alert_eval.get("pre_router_keys") or [])
+            routed_keys = list(alert_eval.get("routed_keys") or [])
+            hidden_keys = list(alert_eval.get("hidden_keys") or [])
+            feed_ok = bool(alert_eval.get("alerts_feed_ok", False))
+            desktop_enabled = bool(alert_eval.get("desktop_enabled", False))
+            shown: set[str] = set()
+            if feed_ok:
+                shown.update(routed_keys)
+            if desktop_enabled:
+                shown.update(alert_eval.get("desktop_keys") or [])
+            return _hlog.record_alert_check(
+                vault,
+                day=run.date,
+                ts=ts,
+                pre_router_keys=pre_keys,
+                shown_keys=sorted(shown),
+                hidden_keys=hidden_keys,
+                alerts_feed_ok=feed_ok,
+                desktop_enabled=desktop_enabled,
+            )
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _read_health_trend(
+        self, run: MaintenanceRun, *, current_record: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Read best-effort health trends from dense and sparse histories."""
         try:
             history = maintenance.read_health_history(Path(self._host.vault))
+            if current_record is not None:
+                history = [*history, current_record]
             sparse_history = maintenance.read_sparse_history(Path(self._host.vault))
             return maintenance.health_trend(
                 history, run.date, sparse_history=sparse_history
@@ -86,7 +178,8 @@ class ReportingFoldsService(CoreBound):
             return []
 
     def _fire_health_notifications(
-        self, run: MaintenanceRun, trend_findings: list[dict[str, Any]]
+        self, run: MaintenanceRun, trend_findings: list[dict[str, Any]],
+        *, eval_out: dict[str, Any] | None = None,
     ) -> list[str]:
         """Fire best-effort alarms from the post-fold outcome snapshot.
 
@@ -119,10 +212,14 @@ class ReportingFoldsService(CoreBound):
                 run.date,
                 maintain_state=run.state,
                 router=router,
+                eval_out=eval_out,
             )
-            return maintenance.fire_and_mark_notifications(
+            sent = maintenance.fire_and_mark_notifications(
                 Path(self._host.vault), candidates, run.date
             )
+            if eval_out is not None:
+                eval_out["desktop_keys"] = [k for k, _ in candidates]
+            return sent
         except Exception:  # noqa: BLE001
             return []
 
@@ -160,6 +257,14 @@ class ReportingFoldsService(CoreBound):
                     self._host._publish_exceptions_to_workspaces()
                 except Exception:  # noqa: BLE001
                     pass
+        try:
+            from ..maintenance import interview_detect as _iv_det  # noqa: PLC0415
+
+            run.results["held_back_reviews"] = _iv_det.read_held_back_reviews(
+                self._host.vault,
+            )
+        except Exception:  # noqa: BLE001
+            pass
         return {
             "ritual": "maintain",
             "dry_run": run.dry_run,
@@ -175,6 +280,24 @@ class ReportingFoldsService(CoreBound):
         try:
             result = self._host._maybe_auto_update(run.date)
             run.results["auto_update"] = result
+            # CARE-08: two states only a person can finish; never only in the JSON.
+            recovered = result.get("recovered") or {}
+            if recovered and recovered.get("recovered") is False:
+                finding = (
+                    f"an engine update was cut short and is not finished: "
+                    f"{recovered.get('action')} ({recovered.get('detail') or recovered.get('reason')})"
+                )
+                if not any("cut short and is not finished" in str(b.get("finding", "")) for b in run.blocked):
+                    run.blocked.append(maintenance.blocked_item(
+                        finding,
+                        "update pipeline",
+                        "tell your IT administrator" if recovered.get("action") == "left for the administrator"
+                        else "run `brain update` manually"))
+            if (result.get("job_refresh") or {}).get("status") in ("pending", "failed"):
+                if not any("still runs the old definition" in str(b.get("finding", "")) for b in run.blocked):
+                    run.blocked.append(maintenance.blocked_item(
+                        "the engine was updated but the scheduled job still runs the old "
+                        "definition", "update pipeline", "run `brain update` manually"))
             if result.get("auto_update") == "applied":
                 run.auto_fixed.append(
                     maintenance.auto_fixed_item(

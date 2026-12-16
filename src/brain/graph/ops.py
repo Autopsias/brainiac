@@ -124,7 +124,7 @@ def _build_graph_artifact(
             link_graph,
             today=day,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — records the failure marker and returns a build_failed report
         error = f"{type(exc).__name__}: {exc}"
         _record_graph_failure(
             core,
@@ -236,7 +236,7 @@ def _publish_graph_artifact(
     core._note_graphify_build_outcome(status="ok", attempted_at=day.isoformat())
     try:
         core.graph_report(today=day)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logs a warning so a published build is not failed by its report
         logging.getLogger(__name__).warning("graphify: graph_report failed after a good build: %s", exc)
         pass
 
@@ -387,7 +387,7 @@ class GraphOpsService(CoreBound):
             self._host._save_maintain_state(state)
         try:
             result = build(force=force, dry_run=dry_run, today=today)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — bumps the graphify marker and returns a build_error report
             _bump_graphify_marker(self._host, state, marker, today=today, dry_run=dry_run)
             return {
                 "ritual": "graphify",

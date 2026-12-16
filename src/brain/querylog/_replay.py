@@ -86,11 +86,24 @@ def _gated_hybrid(core: Any, record: dict[str, Any]) -> tuple[list[dict[str, Any
 
 
 def _gated_dossier(core: Any, record: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    result = core.dossier(record["query"], k=record["k"])
-    max_tier = record.get("max_tier", cls.DEFAULT_MAX_TIER)
-    decisions, _drep = egress.apply_gate(result.get("decisions", []), str(max_tier))
-    sources, _srep = egress.apply_gate(result.get("sources", []), str(max_tier))
-    surfaced = decisions + sources
+    from ..retrieval.decision_support import finalize_dossier
+
+    result = core.dossier(record["query"], k=record["k"], grade_support=False)
+    max_tier = str(record.get("max_tier", cls.DEFAULT_MAX_TIER))
+    payload = finalize_dossier(
+        core,
+        record["query"],
+        result,
+        max_tier=max_tier,
+        gate_fn=egress.apply_gate,
+        k=record["k"],
+        surface="cli",
+    )
+    surfaced = (
+        payload.get("decisions", [])
+        + payload.get("unconfirmed_decisions", [])
+        + payload.get("sources", [])
+    )
     return surfaced, empty_digest([item.get("id", "") for item in surfaced])
 
 

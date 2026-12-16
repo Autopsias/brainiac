@@ -99,6 +99,94 @@ def _derive_document_date(name: str, today: str) -> str | None:
     return None
 
 
+# Localized labels that mean one of the five tiers (casefolded). Anything else a
+# file declares is unreadable and counts as the top tier: it may only raise.
+_LOCALIZED_TIERS = {
+    "interno": "Internal", "interna": "Internal",
+    "público": "Public", "publico": "Public",
+    "confidencial": "Confidential",
+    "restrito": "Restricted", "restrita": "Restricted", "restringido": "Restricted",
+}
+def _is_classification_key(key: object) -> bool:
+    return str(key).strip().strip("\"'").strip().casefold() == "classification"
+
+
+# Any mention counts: an unreadable block can spell the key in YAML forms a pattern misses
+# (``? classification`` / ``: MNPI``), so the word alone denies.
+_WRITTEN_LABEL = re.compile(r"(?i)classification")
+
+
+def _leading_region(text: str) -> str:
+    """An unclosed block ends at its first column-0 ``---``/``...`` line (a blank line may still hold keys).
+
+    The opening line's own content stays (``--- {classification: MNPI}``), and an
+    indented marker is scalar text, not an end, so the region only ever grows.
+    """
+    # Split on real line ends only: splitlines() also cuts at \x0c or \u2028, which forges a marker.
+    first, *lines = re.split(r"\r\n|\r|\n", text)
+    end = next((i for i, ln in enumerate(lines) if ln.rstrip(" \t") in ("---", "...")), len(lines))
+    return "\n".join([first[3:], *lines[:end]])
+
+
+def _label_count(block: str) -> int | None:
+    """Label keys as YAML composes the block, duplicates included, in any style
+    or indent. None: the block is not a mapping that YAML can read."""
+    from .. import frontmatter
+
+    if len(block) > frontmatter.MAX_BLOCK_CHARS:
+        return None
+    try:
+        import yaml
+
+        node = yaml.compose(block, Loader=yaml.SafeLoader)
+    except Exception:  # noqa: BLE001 — unreadable, so the caller denies
+        return None
+    if node is None:
+        return 0
+    if not isinstance(node, yaml.MappingNode):
+        return None
+    return sum(_is_classification_key(key.value) for key, _ in node.value)
+
+
+def declared_classification(markdown: str) -> str | None:
+    """The tier a source declares in its OWN leading frontmatter, or None.
+
+    Import uses it as a floor, never as a ceiling: the stored label is the
+    higher of the default and this. It reads the block with the engine's own
+    parser (``frontmatter.parse``), so list and next-line values, quoted and
+    capitalised keys read as the vault reads them. Anything not read with
+    certainty -- a value outside the five tiers and known localized names
+    (``Interno``), an empty or non-text value, a key spelled more than once --
+    returns the top tier, so an unclear label never lets a file in low.
+    """
+    from .. import frontmatter
+    from ..classification import RANK, TIERS, rank
+
+    text = (markdown or "").lstrip("﻿ \t\r\n")
+    block = frontmatter.split(text)
+    if block is None and not text.startswith("---"):
+        return None
+    spelled = None if block is None else _label_count(block[0])
+    if spelled is None:
+        # Nothing here is certain: a written label is enough to deny.
+        region = block[0] if block else _leading_region(text)
+        # Escapes can spell the key without the word (``"classific\\u0061tion"``): deny them too.
+        return TIERS[-1] if _WRITTEN_LABEL.search(region) or "\\" in region or _label_count(region) else None
+    parsed = frontmatter.parse(block[0])
+    values = [v for k, v in parsed.items() if _is_classification_key(k)]
+    if not values and not spelled:
+        return None
+    if len(values) != 1 or spelled > 1:
+        return TIERS[-1]
+    items = values[0] if isinstance(values[0], list) else [values[0]]
+    found: list[str] = []
+    for item in items:
+        folded = str(item).strip().casefold() if isinstance(item, str) else ""
+        tier = next((t for t in RANK if t.casefold() == folded), None)
+        found.append(tier or _LOCALIZED_TIERS.get(folded, TIERS[-1]))
+    return max(found, key=rank) if found else TIERS[-1]
+
+
 def _meta(
     slug: str,
     today: str,

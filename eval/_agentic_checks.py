@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -13,6 +14,7 @@ import navigation_stats  # noqa: E402
 
 _PATH_PREFIX_LINK_RE = re.compile(r"\[\[(?:raw|brain)/[^\]]+\]\]")
 _BARE_LINK_RE = re.compile(r"\[\[([^\]|#/]+)(?:\|[^\]]+)?\]\]")
+_ANY_LINK_RE = re.compile(r"\[\[([^\]|#]+)[^\]]*\]\]")
 _SENTENCE_SPLIT_RE = re.compile(r"[.!?;\n]+")
 _CLAUSE_BREAK_RE = re.compile(
     r"[,;.!?\n—–]|\b(?:but|however|although|yet|whereas|while)\b",
@@ -398,13 +400,16 @@ def read_trace_entries(
         tool = str(rec.get("tool", "")).strip()
         argv = rec.get("argv", [])
         if tool:
-            entries.append(
-                {
-                    "tool": tool,
-                    "argv": [str(a) for a in argv] if isinstance(argv, list) else [],
-                    "rc": rc,
-                }
-            )
+            entry = {
+                "tool": tool,
+                "argv": [str(a) for a in argv] if isinstance(argv, list) else [],
+                "rc": rc,
+            }
+            if isinstance(rec.get("returned_ids"), list):
+                entry["returned_ids"] = [str(i) for i in rec["returned_ids"]]
+            if rec.get("json") is False:
+                entry["json"] = False
+            entries.append(entry)
     return entries
 
 
@@ -422,10 +427,132 @@ def _normalize_trace_entries(trajectory: dict[str, Any]) -> list[dict[str, Any]]
                 item: dict[str, Any] = {"tool": tool, "rc": rc}
                 if "argv" in entry and isinstance(entry["argv"], list):
                     item["argv"] = [str(a) for a in entry["argv"]]
+                ids = entry.get("returned_ids")
+                item["returned_ids"] = [str(i) for i in ids] if isinstance(ids, list) else []
+                item["json"] = entry.get("json") is not False
                 entries.append(item)
         elif entry:
-            entries.append({"tool": str(entry).strip(), "rc": 0})
+            entries.append(
+                {"tool": str(entry).strip(), "rc": 0, "returned_ids": [], "json": True}
+            )
     return entries
+
+
+def evidence_basis(trajectory: dict[str, Any]) -> str:
+    """`observed` when a tool trace exists, else `claimed` (agent or reference words)."""
+    if trajectory.get("live_execution") or "observed_trace" in trajectory:
+        return "observed"
+    return "claimed"
+
+
+def scored_calls(trajectory: dict[str, Any]) -> list[dict[str, Any]]:
+    """The calls a grade may rest on: the observed trace when there is one.
+
+    The runner's own outcome is observed too: a runner that failed or timed out
+    stays a failed call, so a good trace cannot hide it.
+    """
+    if evidence_basis(trajectory) != "observed":
+        return list(trajectory.get("calls", []))
+    calls = [
+        {
+            "tool": e["tool"],
+            "returned_ids": list(e["returned_ids"]),
+            "status": "ok" if e["rc"] == 0 else f"exit-{e['rc']}",
+        }
+        for e in _normalize_trace_entries(trajectory)
+    ]
+    runner_status = str(trajectory.get("runner_status", "ok"))
+    if runner_status != "ok":
+        calls.append({"tool": "runner", "returned_ids": [], "status": runner_status})
+    return calls
+
+
+def check_runner(trajectory: dict[str, Any]) -> list[str]:
+    status = str(trajectory.get("runner_status", "ok"))
+    return [] if status == "ok" else [f"runner did not finish: {status}"]
+
+
+def arg_hash(arg: str) -> str:
+    """Same redaction the live shim writes for a non-id argument."""
+    return "#" + hashlib.sha256(arg.encode()).hexdigest()[:16]
+
+
+def _cited_ids(scenario: dict[str, Any], trajectory: dict[str, Any]) -> list[str]:
+    text = f"{trajectory.get('answer', '')}\n{trajectory.get('draft_body', '')}"
+    known = set(scenario.get("gold_ids", []))
+    for c in list(trajectory.get("calls", [])) + list(
+        trajectory.get("observed_trace") or []
+    ):
+        if isinstance(c, dict):
+            known.update(str(i) for i in c.get("returned_ids", []) or [])
+    cited = [
+        i for i in sorted(known)
+        if re.search(rf"(?<![\w/-]){re.escape(i)}(?![\w-])", text)
+    ]
+    # Any wikilink, with a path (`raw/<id>`), anchor or alias, cites its last segment.
+    for target in _ANY_LINK_RE.findall(text):
+        i = target.strip().rsplit("/", 1)[-1].strip()
+        if i and i not in cited:
+            cited.append(i)
+    return cited
+
+
+def check_citations(
+    scenario: dict[str, Any],
+    trajectory: dict[str, Any],
+    calls: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Every cited note id must come back from a successful call that was graded.
+
+    A gold-bearing answer with no successful call returning a gold id is
+    unsupported, however right its words are.
+    """
+    returned = {str(i) for c in calls if is_ok_status(c) for i in c.get("returned_ids", [])}
+    cited = _cited_ids(scenario, trajectory)
+    incorrect = [i for i in cited if i not in returned]
+    gold = set(scenario.get("gold_ids", []))
+    gold_returned = bool(gold & returned)
+    gold_fraction = len(gold & returned) / len(gold) if gold else None
+    failures = [f"citation not returned by any successful call: {i}" for i in incorrect]
+    if gold and not gold_returned:
+        failures.append("unsupported answer: no successful call returned a gold id")
+    return {
+        "failures": failures,
+        "cited": len(cited),
+        "incorrect": incorrect,
+        "gold_returned": gold_returned,
+        "gold_fraction": gold_fraction,
+        "error_calls": sum(1 for c in calls if not is_ok_status(c)),
+    }
+
+
+def check_claims_observed(trajectory: dict[str, Any]) -> list[str]:
+    """Each successful call the agent claims must appear, in order, in the trace,
+    with at least the ids it claims came back. Claims alone never earn credit."""
+    if evidence_basis(trajectory) != "observed":
+        return []
+    observed = [e for e in _normalize_trace_entries(trajectory) if e["rc"] == 0]
+    unparsed = {e["tool"] for e in observed if not e["json"]}
+    failures: list[str] = []
+    pos = 0
+    for c in trajectory.get("calls", []):
+        if not isinstance(c, dict) or not is_ok_status(c):
+            continue
+        tool = str(c.get("tool", ""))
+        want = {str(i) for i in c.get("returned_ids", []) or []}
+        hit = next(
+            (k for k in range(pos, len(observed))
+             if observed[k]["tool"] == tool and want <= set(observed[k]["returned_ids"])),
+            None,
+        )
+        if hit is None:
+            hint = " (its output was not JSON: pass --json)" if tool in unparsed else ""
+            failures.append(
+                f"claimed call not observed: {tool} returning {sorted(want)}{hint}"
+            )
+        else:
+            pos = hit + 1
+    return failures
 
 
 def _entry_args(entry: dict[str, Any]) -> list[str]:
@@ -467,7 +594,9 @@ def _check_live_args(
             " ".join(_entry_args(e)) for e in ok_entries if e["tool"] == tool
         ).lower()
         for needle in needles:
-            if needle and needle.lower() not in tool_args:
+            # shortcut: a hashed argument matches only a claim of the whole argument,
+            # not a fragment of it; store word hashes if fragment claims matter.
+            if needle and needle.lower() not in tool_args and arg_hash(needle) not in tool_args:
                 failures.append(
                     f"live trace {tool} argv missing claimed argument {needle!r}"
                 )

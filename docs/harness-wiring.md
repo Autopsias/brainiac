@@ -181,7 +181,7 @@ mechanism it has:
 | **Claude Code (CLI)** | `SessionStart` hook in `~/.claude/settings.json` → `~/.claude/hooks/brainiac-alerts.sh` → `brain alerts --one-line`, placed and registered by `brain install-hook` (and re-placed by every `brain update`) | **hard** — the harness injects it |
 | **Codex** | `SessionStart` in `~/.codex/hooks.json` (same schema as Claude Code) → the same script | **hard** — the harness injects it |
 | **Cowork (Desktop VM)** | AGENTS.md §9 instruction, inlined into the workspace `CLAUDE.md` BRAIN-CONTRACT block → desk `alerts` tool | **soft** — Cowork has no hook mechanism; the model must follow the line |
-| **Gemini CLI / Desktop Code tab** | AGENTS.md §9 instruction | **soft** |
+| **Gemini CLI / Desktop Code tab** | This repo registers no Gemini CLI session-start hook; Gemini CLI relies on the `brain alerts` instruction in AGENTS.md §9 | **soft** |
 
 Two consequences worth stating plainly. **Cowork cannot be made hard** — there
 is no hook surface to register, so the contract line is the mechanism, and a
@@ -206,7 +206,11 @@ bounded desk transport for sandboxed and shell-less surfaces.
 Both **Claude Code CLI** (`.claude/settings.json` + `.claude/hooks/`) and
 **Codex** (`.codex/hooks.json` + `.codex/hooks/`) wire the same three hook
 events (`SessionStart`, `PreCompact`, `PreToolUse` on `Bash`). Gemini CLI and
-Cowork do not run repo hooks; those harnesses rely on `AGENTS.md` instructions.
+Cowork do not run repo hooks; those harnesses rely on `AGENTS.md` instructions
+(this repo registers no Gemini CLI session-start hook).
+The SEC-07 web-query guard is wired in the user-level settings, not in the project:
+a project copy was removed on purpose on 2026-11-23 because it ran twice.
+`brain-grill` and `publish-release` are Claude-only skills.
 Full memory contract (file locations, rotation rule, entry formats):
 `docs/session-memory.md`.
 

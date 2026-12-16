@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import itertools as itertools
 import json
 import logging as logging
@@ -257,8 +258,50 @@ def read_sparse_history(vault: Path) -> list[dict[str, Any]]:
     return sorted(records.values(), key=lambda r: str(r.get("ts") or ""))
 
 
+def _archive_cutoff_epoch(
+    window_days: int | None,
+    start_date: datetime.date | None,
+    end_date: datetime.date | None,
+) -> float:
+    if window_days is not None:
+        win = window_days
+    elif start_date is not None and end_date is not None:
+        win = max(DEFAULT_HEALTH_HISTORY_READ_WINDOW_DAYS, (end_date - start_date).days + 2)
+    else:
+        win = DEFAULT_HEALTH_HISTORY_READ_WINDOW_DAYS
+    ref_epoch = time.time()
+    if end_date is not None:
+        end_epoch = datetime.datetime.combine(
+            end_date, datetime.time(23, 59, 59), tzinfo=datetime.timezone.utc,
+        ).timestamp()
+        ref_epoch = min(ref_epoch, end_epoch)
+    return ref_epoch - win * 86400.0
+
+
+def _filter_records_by_date(
+    ordered: list[dict[str, Any]],
+    start_date: datetime.date | None,
+    end_date: datetime.date | None,
+) -> list[dict[str, Any]]:
+    if start_date is None and end_date is None:
+        return ordered
+    out: list[dict[str, Any]] = []
+    for rec in ordered:
+        rec_day = _record_date(rec)
+        if rec_day is None:
+            continue
+        if start_date is not None and rec_day < start_date:
+            continue
+        if end_date is not None and rec_day > end_date:
+            continue
+        out.append(rec)
+    return out
+
+
 def read_health_history(
     vault: Path, *, window_days: int | None = None,
+    start_date: datetime.date | None = None,
+    end_date: datetime.date | None = None,
 ) -> list[dict[str, Any]]:
     """Merge the live ``health-history.jsonl`` with RECENT rotated archive
     segments — bounded to the last ``window_days`` by file mtime (default
@@ -267,14 +310,15 @@ def read_health_history(
     run does not scale as segments accumulate). De-duplicated by ``run_id``
     and sorted by ``ts``. Read-only — safe to call from ``health_trend`` on
     every run without touching state. The live file is always included
-    regardless of age (it is small until it next rotates)."""
-    import time
+    regardless of age (it is small until it next rotates).
 
+    When ``start_date`` and ``end_date`` are given, the archive mtime window
+    expands to cover the full requested range (including segments rotated more
+    than 14 days ago) and returned records are filtered to ``[start_date,
+    end_date]`` inclusive."""
     from .. import config as _config
 
-    win = window_days if window_days is not None else DEFAULT_HEALTH_HISTORY_READ_WINDOW_DAYS
-    cutoff = time.time() - win * 86400.0
-
+    cutoff = _archive_cutoff_epoch(window_days, start_date, end_date)
     records: dict[str, dict[str, Any]] = {}
     paths: list[Path] = []
     archive_dir = _config.health_archive_dir(vault)
@@ -296,7 +340,256 @@ def read_health_history(
         for rec in parse_recommendation_lines(text):
             key = rec.get("run_id") or f"__no_run_id__{p}__{rec.get('ts')}"
             records[key] = rec
-    return sorted(records.values(), key=lambda r: str(r.get("ts") or ""))
+    ordered = sorted(records.values(), key=lambda r: str(r.get("ts") or ""))
+    return _filter_records_by_date(ordered, start_date, end_date)
+
+
+# ---------------------------------------------------------------------------
+# FIELD-17 — local count-only logs (interventions, alert outcomes, filter counts).
+# Strict privacy boundary: NEVER store note contents, names, paths, prompts,
+# identifiers, or answers. Only command classes, static alert keys, dates, and
+# integer counts.
+# ---------------------------------------------------------------------------
+INTERVENTION_COMMAND_CLASSES = frozenset({
+    "rebuild", "update", "restore", "maintain", "repair",
+})
+FILTER_COUNT_METRICS = frozenset({
+    "held_back_reviews", "unconfirmed_decisions", "user_decisions",
+})
+CRITICAL_FAULT_PREFIXES = ("fault:", "branch-escalate:")
+CRITICAL_FAULT_KEYS = frozenset({
+    "blocked",
+    "synthesis-watchdog",
+    "maintain:never-ran",
+    "maintain:overdue",
+    "backup:destination-missing",
+})
+_SAFE_ALERT_KEY_RE = re.compile(r"^[A-Za-z0-9:_-]{1,80}$")
+
+
+def is_critical_alert_key(key: str) -> bool:
+    """True when ``key`` names a critical fault that must reach at least one alert channel."""
+    k = str(key or "").strip()
+    return k in CRITICAL_FAULT_KEYS or any(k.startswith(p) for p in CRITICAL_FAULT_PREFIXES)
+
+
+_DYNAMIC_KEY_PREFIXES = (
+    "quarantine:", "cos-attachment-", "cos-unreadable-threads:",
+    "cos-night-stopped:", "cos-night-died:", "branch-escalate:",
+    "trend:", "invariant:",
+)
+
+
+def sanitize_alert_key(key: str | None) -> str | None:
+    """Return a static alert-key token or ``None`` if empty or unsafe.
+
+    Replaces dynamic suffixes after ``:`` on parameterized key prefixes with a
+    short non-reversible digest so distinct keys never collide while no hash,
+    slug, or identifier enters local count logs.
+    """
+    if not key:
+        return None
+    cleaned = str(key).strip()
+    if not _SAFE_ALERT_KEY_RE.match(cleaned):
+        return None
+    if ":" in cleaned and any(cleaned.startswith(p) for p in _DYNAMIC_KEY_PREFIXES):
+        prefix = cleaned.split(":", 1)[0]
+        digest = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:8]
+        return f"{prefix}:{digest}"
+    return cleaned
+
+
+def _local_log_dir(vault: Path) -> Path:
+    from .. import config as _config
+
+    return _config.health_history_path(vault).parent
+
+
+def _append_local_jsonl(path: Path, record: dict[str, Any]) -> bool:
+    """Best-effort JSONL append for local count-only logs."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, sort_keys=True) + "\n")
+        return True
+    except OSError:
+        return False
+
+
+def _read_local_jsonl(
+    path: Path,
+    *,
+    start_date: datetime.date | None = None,
+    end_date: datetime.date | None = None,
+) -> list[dict[str, Any]]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    out: list[dict[str, Any]] = []
+    for rec in parse_recommendation_lines(text):
+        day_str = str(rec.get("day") or rec.get("ts") or "")[:10]
+        try:
+            rec_day = datetime.date.fromisoformat(day_str)
+        except ValueError:
+            continue
+        if start_date is not None and rec_day < start_date:
+            continue
+        if end_date is not None and rec_day > end_date:
+            continue
+        out.append(rec)
+    return out
+
+
+def record_intervention(
+    vault: Path,
+    command_class: str,
+    *,
+    day: datetime.date | None = None,
+) -> bool:
+    """Record ONE non-scheduled, non-dry-run rescue intervention (command class + day only)."""
+    if command_class not in INTERVENTION_COMMAND_CLASSES:
+        return False
+    rec = {
+        "command_class": command_class,
+        "day": (day or datetime.date.today()).isoformat(),
+    }
+    return _append_local_jsonl(_local_log_dir(vault) / "interventions.jsonl", rec)
+
+
+def read_interventions(
+    vault: Path,
+    *,
+    start_date: datetime.date | None = None,
+    end_date: datetime.date | None = None,
+) -> list[dict[str, Any]]:
+    """Read local intervention records (command_class + day only) in ``[start_date, end_date]``."""
+    return [
+        r for r in _read_local_jsonl(
+            _local_log_dir(vault) / "interventions.jsonl",
+            start_date=start_date,
+            end_date=end_date,
+        )
+        if r.get("command_class") in INTERVENTION_COMMAND_CLASSES
+    ]
+
+
+def record_alert_check(
+    vault: Path,
+    *,
+    day: datetime.date,
+    ts: str | None = None,
+    pre_router_keys: list[str] | tuple[str, ...],
+    shown_keys: list[str] | tuple[str, ...],
+    hidden_keys: list[str] | tuple[str, ...],
+    alerts_feed_ok: bool,
+    desktop_enabled: bool,
+    skipped_checks: list[str] | tuple[str, ...] = (),
+    critical_keys: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """Record one post-evaluation alert check (keys and channel booleans only)."""
+    raw_pre = {str(r).strip() for r in pre_router_keys if sanitize_alert_key(r)}
+    raw_shown = {str(r).strip() for r in shown_keys if sanitize_alert_key(r)}
+    raw_crit = {r for r in raw_pre if is_critical_alert_key(r)}
+    if critical_keys is not None:
+        raw_crit.update(str(r).strip() for r in critical_keys if sanitize_alert_key(r))
+    raw_missed = {r for r in raw_crit if r not in raw_shown}
+
+    pre = sorted({k for r in raw_pre if (k := sanitize_alert_key(r))})
+    shown = sorted({k for r in raw_shown if (k := sanitize_alert_key(r))})
+    hidden = sorted({k for r in hidden_keys if (k := sanitize_alert_key(r))})
+    skipped = sorted({k for r in skipped_checks if (k := sanitize_alert_key(r))})
+    crit = sorted({k for r in raw_crit if (k := sanitize_alert_key(r))})
+    missed = sorted({k for r in raw_missed if (k := sanitize_alert_key(r))})
+    stamp = ts or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rec = {
+        "kind": "check",
+        "day": day.isoformat(),
+        "ts": stamp,
+        "pre_router_keys": pre,
+        "shown_keys": shown,
+        "hidden_keys": hidden,
+        "critical_keys": crit,
+        "missed_critical_keys": missed,
+        "alerts_feed_ok": bool(alerts_feed_ok),
+        "desktop_enabled": bool(desktop_enabled),
+        "skipped_checks": skipped,
+    }
+    _append_local_jsonl(_local_log_dir(vault) / "alert-events.jsonl", rec)
+    return rec
+
+
+def record_alert_action(
+    vault: Path,
+    *,
+    command_class: str,
+    alert_key: str | None = None,
+    day: datetime.date | None = None,
+    ts: str | None = None,
+) -> bool:
+    """Record one action execution for alert outcome attribution (class + optional key only)."""
+    if command_class not in INTERVENTION_COMMAND_CLASSES:
+        return False
+    d = day or datetime.date.today()
+    stamp = ts or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rec = {
+        "kind": "action",
+        "day": d.isoformat(),
+        "ts": stamp,
+        "command_class": command_class,
+        "alert_key": sanitize_alert_key(alert_key),
+    }
+    return _append_local_jsonl(_local_log_dir(vault) / "alert-events.jsonl", rec)
+
+
+def read_alert_events(
+    vault: Path,
+    *,
+    start_date: datetime.date | None = None,
+    end_date: datetime.date | None = None,
+) -> list[dict[str, Any]]:
+    """Read local alert check/action events in ``[start_date, end_date]``, ordered by ``ts``."""
+    rows = _read_local_jsonl(
+        _local_log_dir(vault) / "alert-events.jsonl",
+        start_date=start_date,
+        end_date=end_date,
+    )
+    return sorted(rows, key=lambda r: (str(r.get("ts") or ""), str(r.get("day") or "")))
+
+
+def record_filter_count(
+    vault: Path,
+    *,
+    metric: str,
+    count: int,
+    day: datetime.date | None = None,
+) -> bool:
+    """Record a daily count-only observation for held-back reviews, unconfirmed decisions, or user decisions."""
+    if metric not in FILTER_COUNT_METRICS or int(count) <= 0:
+        return False
+    rec = {
+        "day": (day or datetime.date.today()).isoformat(),
+        "metric": metric,
+        "count": int(count),
+    }
+    return _append_local_jsonl(_local_log_dir(vault) / "filter-counts.jsonl", rec)
+
+
+def read_filter_counts(
+    vault: Path,
+    *,
+    start_date: datetime.date | None = None,
+    end_date: datetime.date | None = None,
+) -> list[dict[str, Any]]:
+    """Read local filter/decision counts in ``[start_date, end_date]``."""
+    return [
+        r for r in _read_local_jsonl(
+            _local_log_dir(vault) / "filter-counts.jsonl",
+            start_date=start_date,
+            end_date=end_date,
+        )
+        if r.get("metric") in FILTER_COUNT_METRICS
+    ]
 
 
 DEFAULT_LATENCY_REGRESSION_PCT = 0.50

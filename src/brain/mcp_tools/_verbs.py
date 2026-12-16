@@ -10,6 +10,7 @@ from .. import classification as cls
 from .. import egress
 from .. import querylog
 from ..retrieval import search_deadline
+from ..retrieval.decision_support import finalize_dossier as _finalize_dossier
 from ..retrieval.rerank import RERANK_TOP_DEFAULT, rerank_enabled
 
 
@@ -130,6 +131,17 @@ def _capture_rerank_metadata(
     }
 
 
+def _add_care_warning(output: dict[str, Any], core: Any) -> None:
+    """``care_warning`` only when background care is known to have stopped;
+    absent otherwise. The check never raises, so the reply stays as it was."""
+    from ..alerts.care import stopped_warning
+
+    warning = stopped_warning(getattr(core, "vault", None),
+                              role=getattr(core, "role", "host"))
+    if warning:
+        output["care_warning"] = warning
+
+
 def dispatch_search(
     tool: str,
     args: dict[str, Any],
@@ -187,6 +199,7 @@ def dispatch_search(
         output["deadline"] = hit
     if len(variants) > 1:
         output["variants"] = {"issued": variants, "fanout": True}
+    _add_care_warning(output, core)
     dates = [hit.get("date", "") for hit in surfaced if hit.get("date")]
     if dates:
         try:
@@ -275,33 +288,29 @@ def dispatch_dossier(
     role = getattr(core, "role", "host")
     capture_enabled = querylog.capture_requested(role)
     started = time.perf_counter() if capture_enabled else None
-    result = core.dossier(str(args["query"]), k=int(args.get("k", 12)))
-    decisions, decision_report = _filtered(result["decisions"], max_tier)
-    sources, source_report = _filtered(result["sources"], max_tier)
-    egress.gate_dossier_tensions(decisions, sources)
-    core.annotate_create_safety(str(args["query"]), decisions + sources, max_tier)
-    report: dict[str, Any] = {
-        key: decision_report[key] + source_report[key]
-        for key in ("total", "surfaced", "withheld", "withheld_unlabelled_default_deny")
-    }
-    report["max_tier"] = decision_report["max_tier"]
-    casing = sorted(
-        set(decision_report.get("casing_mismatch_warnings", []))
-        | set(source_report.get("casing_mismatch_warnings", []))
+    k = int(args.get("k", 12))
+    try:
+        result = core.dossier(str(args["query"]), k=k, grade_support=False)
+    except TypeError:
+        result = core.dossier(str(args["query"]), k=k)
+    output = _finalize_dossier(
+        core,
+        str(args["query"]),
+        result,
+        max_tier=max_tier,
+        gate_fn=_filtered,
+        k=k,
+        include_egress_hint=False,
+        suppress_elevation_hint=(role == "vm"),
+        surface="mcp",
     )
-    if casing:
-        report["casing_mismatch_warnings"] = casing
-    output: dict[str, Any] = {
-        "query": result["query"],
-        "decisions": decisions,
-        "sources": sources,
-        "own_outputs": egress.own_outputs(sources),
-        "retired_excluded": result["retired_excluded"],
-        "egress": report,
-    }
+    decisions = output["decisions"]
+    unconfirmed = output.get("unconfirmed_decisions", [])
+    sources = output["sources"]
+    _add_care_warning(output, core)
     if capture_enabled and started is not None:
         capture_top, capture_digest = querylog.projection_from_gated(
-            decisions + sources,
+            decisions + unconfirmed + sources,
         )
         querylog.capture_post_egress(
             vault=core.vault,

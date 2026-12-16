@@ -150,7 +150,7 @@ def _extract_members(
     for info in infos:
         try:
             data = _read_member_bounded(zf, info, MAX_MEMBER_BYTES)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — quarantines the file as zip_extraction_error, admitting no text
             return ExtractResult.quarantine(
                 "zip_extraction_error",
                 warnings=[

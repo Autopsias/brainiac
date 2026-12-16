@@ -460,7 +460,7 @@ def main():
             production_run(args, run_dir, outcome)
     except WriterLockBusy:
         outcome.update(rc=75, outcome="writer-busy-skip", error="Vault writer busy; retry later (see private run artifacts)")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — records rc=1 session-failed with the error, then result.json is still written
         outcome.update(rc=1, outcome="session-failed", error=f"{type(exc).__name__}: {exc}")
     atomic_json(run_dir / "result.json", outcome)
     # A dry-run/smoke test must never earn the production watchdog heartbeat.

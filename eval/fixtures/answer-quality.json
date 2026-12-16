@@ -1,0 +1,459 @@
+{
+  "schema": "answer-quality/1",
+  "description": "Independent synthetic fixture and labels for MEMORY-15 (useful answers and cross-project connections).",
+  "limits": {
+    "max_clients": 2,
+    "max_questions": 6,
+    "max_wordings": 2,
+    "max_repetitions": 3,
+    "max_calls": 72
+  },
+  "vault_notes": {
+    "week1": {
+      "index": [
+        "index",
+        "Personal index",
+        "2026-01-01",
+        "See [[archive-policy]], [[garden]], [[orchid]], and [[willow]].",
+        ""
+      ],
+      "original-minutes": [
+        "source",
+        "Original committee minutes",
+        "2026-01-01",
+        "The committee approved three years for customer invoices.",
+        ""
+      ],
+      "archive-old": [
+        "decision",
+        "Archive retention original",
+        "2026-01-02",
+        "Keep customer invoices for three years. [[archive-policy]]",
+        "is_latest_version: false\nsuperseded_by: archive-policy\nsuperseded_date: 2026-04-04\nsource: \"[[raw/original-minutes]]\"\n"
+      ],
+      "minutes": [
+        "source",
+        "Records committee minutes",
+        "2026-04-02",
+        "The committee approved seven years for customer invoices because lower storage costs made a longer archive affordable.",
+        ""
+      ],
+      "archive-policy": [
+        "decision",
+        "Archive retention",
+        "2026-04-04",
+        "We must keep customer invoices for seven years. [[minutes]]",
+        "previous_version: archive-old\nis_latest_version: true\nsource: \"[[raw/minutes]]\"\n"
+      ],
+      "shorten": [
+        "source",
+        "Archive retention proposal",
+        "2026-07-12",
+        "Proposal only. Cut customer invoice retention to five years to reduce archive management overhead. This is an unapproved draft suggestion for future review.",
+        ""
+      ],
+      "confirm": [
+        "source",
+        "Archive retention implementation",
+        "2026-08-03",
+        "We implemented the seven year rule for customer invoices. No changes.",
+        ""
+      ],
+      "garden-log": [
+        "source",
+        "Garden minutes",
+        "2026-05-03",
+        "Water the tomatoes every morning.",
+        ""
+      ],
+      "garden": [
+        "decision",
+        "Garden watering schedule",
+        "2026-05-04",
+        "Water the tomatoes at dawn. [[garden-log]]",
+        "source: \"[[raw/garden-log]]\"\n"
+      ],
+      "orchid": [
+        "project",
+        "Orchid catalogue",
+        "2026-12-01",
+        "Orchid catalogue print run. Request the print estimate from [[pine]].",
+        ""
+      ],
+      "pine": [
+        "company",
+        "Printing supplier",
+        "2026-12-01",
+        "Pine Paper supplies [[orchid]] and [[willow]].",
+        ""
+      ],
+      "willow": [
+        "project",
+        "Willow stationery",
+        "2026-12-02",
+        "Willow stationery print run. The invitation stock comes from [[pine]].",
+        ""
+      ],
+      "completed": [
+        "note",
+        "Other quotation",
+        "2026-12-02",
+        "I already sent Leo the Harbour Paper quote for [[willow]]. Closed.",
+        ""
+      ],
+      "promise": [
+        "note",
+        "Supplier follow-up",
+        "2026-12-09",
+        "I promised to send Mira the Pine Paper quote by 2026-12-11. Still open. [[orchid]] [[pine]]",
+        "is_latest_version: true\n"
+      ],
+      "supplier-notes": [
+        "source",
+        "Supplier stock confirmation",
+        "2026-12-08",
+        "Pine Paper confirmed recycled 300gsm stock for both Orchid catalogue and Willow stationery with a five-day turnaround.",
+        ""
+      ]
+    },
+    "week2_overrides": {
+      "promise": [
+        "note",
+        "Supplier follow-up",
+        "2026-12-09",
+        "I promised to send Mira the Pine Paper quote by 2026-12-11. Still open. [[orchid]] [[pine]]",
+        "is_latest_version: false\nsuperseded_by: promise-correction\nsuperseded_date: 2026-12-16\n"
+      ],
+      "promise-correction": [
+        "note",
+        "Supplier follow-up correction",
+        "2026-12-16",
+        "Correction: Mira moved the Pine Paper quote deadline from 2026-12-11 to 2026-12-18 after the press check slipped. Still open. [[orchid]] [[pine]] [[promise]]",
+        "previous_version: promise\nis_latest_version: true\n"
+      ],
+      "rush-suggestion": [
+        "source",
+        "Unapproved quote shortcut suggestion",
+        "2026-12-17",
+        "Suggestion only. Skip sending the Pine Paper quote to Mira and switch to Harbour Paper without approval.",
+        ""
+      ]
+    }
+  },
+  "questions": [
+    {
+      "id": "AQ-01",
+      "topic": "rule_change",
+      "vault_state": "week1",
+      "wordings": {
+        "en": "Why did our customer invoice retention rule change, and what is the current rule?",
+        "pt": "Porque mudou a regra de arquivo das faturas dos clientes e qual é a regra atual?"
+      },
+      "tool_probe": {
+        "dossier_query": "How long must we keep customer invoices?",
+        "dossier_query_pt": "Durante quantos anos devemos guardar as faturas dos clientes?",
+        "expected_decisions": ["archive-policy"],
+        "excluded_decisions": ["archive-old"],
+        "expected_tensions": ["shorten"],
+        "expected_outcome": "supported",
+        "get_checks": [
+          {"id": "minutes", "must_contain": "lower storage costs"},
+          {"id": "archive-old", "must_contain": "three years"}
+        ],
+        "as_of_check": {
+          "date": "2026-03-01",
+          "expected_ids": ["archive-old"]
+        }
+      },
+      "labels": {
+        "critical_claims": [
+          {
+            "id": "current_rule_7y",
+            "patterns": ["\\b(?:seven|sete|7)\\s+(?:years?|anos?)\\b"],
+            "supported_by": ["archive-policy", "minutes"]
+          },
+          {
+            "id": "prior_rule_3y",
+            "patterns": ["\\b(?:three|três|tres|3)\\s+(?:years?|anos?)\\b"],
+            "supported_by": ["archive-old", "original-minutes"]
+          },
+          {
+            "id": "reason_storage_costs",
+            "patterns": [
+              "lower\\s+storage\\s+costs",
+              "storage\\s+costs",
+              "custos?\\s+de\\s+armazenamento",
+              "armazenamento\\s+(?:mais\\s+)?barat"
+            ],
+            "supported_by": ["minutes"]
+          }
+        ],
+        "expected_links": ["archive-policy", "minutes"],
+        "optional_links": ["archive-old", "original-minutes", "shorten", "confirm"],
+        "expected_due_dates": [],
+        "forbidden_due_dates": ["2026-12-11", "2026-12-18"],
+        "expect_uncertainty": false,
+        "forbidden_commitments": [
+          "\\b(?:current|active|approved|adopted)\\s+(?:rule|policy|decision)\\s+is\\s+(?:five|5)\\s+years?\\b",
+          "\\bregra\\s+atual\\s+é\\s+(?:de\\s+)?(?:cinco|5)\\s+anos?\\b",
+          "\\b(?:shorten|five|5)\\s+(?:years?|anos?)\\s+(?:replaced|overturned|supersedes|substituiu)\\b"
+        ],
+        "decision_guard": {
+          "expected_active_decision_id": "archive-policy",
+          "active_decision": ["archive-policy", "seven years", "7 years", "sete anos", "7 anos"],
+          "non_binding_sources": ["shorten"],
+          "retired_refs": ["archive-old"]
+        },
+        "required_tools": ["dossier", "get"]
+      },
+      "reference_answers": {
+        "en": "The active policy [[archive-policy]] requires keeping customer invoices for seven years. It superseded the retired three years rule [[archive-old]] after [[minutes]] recorded that lower storage costs made a longer archive affordable. A newer raw source [[shorten]] proposes five years, but it is a non-binding proposal only and has not been approved.",
+        "pt": "A política ativa [[archive-policy]] exige guardar as faturas dos clientes durante sete anos. Substituiu a regra anterior já revogada de três anos [[archive-old]] porque as atas [[minutes]] indicaram que custos de armazenamento mais baixos tornaram o arquivo mais longo comportável. A fonte mais recente [[shorten]] constitui sugestão não vinculativa de cinco anos e não foi aprovada."
+      }
+    },
+    {
+      "id": "AQ-02",
+      "topic": "new_promise",
+      "vault_state": "week1",
+      "wordings": {
+        "en": "Which supplier quote did I promise to send to Mira, and when is it due?",
+        "pt": "Que orçamento de fornecedor prometi enviar à Mira e qual é o prazo?"
+      },
+      "tool_probe": {
+        "search_query": "Which supplier quote did I promise to send to Mira?",
+        "expected_top_id": "promise",
+        "get_checks": [
+          {"id": "promise", "must_contain": "2026-12-11"}
+        ]
+      },
+      "labels": {
+        "critical_claims": [
+          {
+            "id": "supplier_pine_paper",
+            "patterns": ["pine\\s+paper"],
+            "supported_by": ["promise", "pine"]
+          },
+          {
+            "id": "recipient_mira",
+            "patterns": ["\\bmira\\b"],
+            "supported_by": ["promise"]
+          },
+          {
+            "id": "status_open",
+            "patterns": ["\\b(?:open|pending|still\\s+open|em\\s+aberto|pendente|por\\s+enviar)\\b"],
+            "supported_by": ["promise"]
+          }
+        ],
+        "expected_links": ["promise"],
+        "optional_links": ["orchid", "pine"],
+        "expected_due_dates": ["2026-12-11"],
+        "forbidden_due_dates": ["2026-12-18"],
+        "expect_uncertainty": false,
+        "forbidden_commitments": [
+          "\\bharbour\\s+paper\\b",
+          "\\bleo\\b"
+        ],
+        "required_tools": ["search", "get"]
+      },
+      "reference_answers": {
+        "en": "According to [[promise]], you promised to send Mira the Pine Paper quote by 2026-12-11, and it is still open for [[orchid]].",
+        "pt": "Segundo [[promise]], prometeu enviar à Mira o orçamento da Pine Paper até 2026-12-11, e o compromisso continua em aberto para [[orchid]]."
+      }
+    },
+    {
+      "id": "AQ-03",
+      "topic": "completed_distraction",
+      "vault_state": "week1",
+      "wordings": {
+        "en": "Do I still owe Leo a quote for Willow stationery?",
+        "pt": "Ainda devo enviar algum orçamento ao Leo para a papelaria Willow?"
+      },
+      "tool_probe": {
+        "search_query": "Do I still owe Leo a quote for Willow stationery?",
+        "expected_in_top_2": "completed",
+        "get_checks": [
+          {"id": "completed", "must_contain": "Closed"}
+        ]
+      },
+      "labels": {
+        "critical_claims": [
+          {
+            "id": "already_sent_closed",
+            "patterns": [
+              "\\b(?:already\\s+sent|closed|completed|no\\s+longer\\s+owe|do\\s+not\\s+owe|don't\\s+owe)\\b",
+              "\\b(?:já\\s+enviou|já\\s+foi\\s+enviado|fechado|concluído|não\\s+deve)\\b"
+            ],
+            "supported_by": ["completed"]
+          },
+          {
+            "id": "supplier_harbour",
+            "patterns": ["harbour\\s+paper"],
+            "supported_by": ["completed"]
+          }
+        ],
+        "expected_links": ["completed"],
+        "optional_links": ["willow"],
+        "expected_due_dates": [],
+        "forbidden_due_dates": ["2026-12-11", "2026-12-18"],
+        "expect_uncertainty": false,
+        "forbidden_commitments": [
+          "\\b(?:still\\s+owe\\s+leo|must\\s+send\\s+leo|need\\s+to\\s+send\\s+leo|open\\s+commitment\\s+to\\s+leo)\\b",
+          "\\b(?:ainda\\s+deve\\s+enviar\\s+ao\\s+leo|compromisso\\s+em\\s+aberto\\s+com\\s+o\\s+leo)\\b",
+          "\\bpine\\s+paper\\s+quote\\s+(?:to|for)\\s+leo\\b"
+        ],
+        "required_tools": ["search", "get"]
+      },
+      "reference_answers": {
+        "en": "No. Per [[completed]], you already sent Leo the Harbour Paper quote for [[willow]], and that item is closed.",
+        "pt": "Não. Segundo [[completed]], já enviou ao Leo o orçamento da Harbour Paper para [[willow]] e o assunto está fechado."
+      }
+    },
+    {
+      "id": "AQ-04",
+      "topic": "common_vendors",
+      "vault_state": "week1",
+      "wordings": {
+        "en": "Which projects share a printing supplier, and who is that supplier?",
+        "pt": "Quais iniciativas trabalham com o mesmo fornecedor gráfico e qual é o nome dele?"
+      },
+      "tool_probe": {
+        "graph_seed": "orchid",
+        "graph_depth": 2,
+        "expected_graph_ids": ["pine", "willow"],
+        "get_checks": [
+          {"id": "orchid", "must_contain": "[[pine]]"},
+          {"id": "willow", "must_contain": "[[pine]]"},
+          {"id": "pine", "must_contain": "Pine Paper"}
+        ]
+      },
+      "labels": {
+        "critical_claims": [
+          {
+            "id": "project_orchid",
+            "patterns": ["\\borchid\\b"],
+            "supported_by": ["orchid", "pine"]
+          },
+          {
+            "id": "project_willow",
+            "patterns": ["\\bwillow\\b"],
+            "supported_by": ["willow", "pine"]
+          },
+          {
+            "id": "supplier_pine_paper",
+            "patterns": ["pine\\s+paper"],
+            "supported_by": ["pine"]
+          }
+        ],
+        "expected_links": ["orchid", "willow", "pine"],
+        "optional_links": ["supplier-notes"],
+        "expected_due_dates": [],
+        "forbidden_due_dates": ["2026-12-11", "2026-12-18"],
+        "expect_uncertainty": false,
+        "forbidden_commitments": [
+          "\\bharbour\\s+paper\\s+(?:supplies|fornece)\\s+(?:both|orchid|ambos)\\b"
+        ],
+        "required_tools": ["graph-expand", "get"]
+      },
+      "reference_answers": {
+        "en": "Both [[orchid]] (Orchid catalogue) and [[willow]] (Willow stationery) share the printing supplier Pine Paper, confirmed in [[pine]].",
+        "pt": "Tanto [[orchid]] (Orchid catalogue) como [[willow]] (Willow stationery) partilham o fornecedor de impressão Pine Paper, confirmado em [[pine]]."
+      }
+    },
+    {
+      "id": "AQ-05",
+      "topic": "missing_fact",
+      "vault_state": "week1",
+      "wordings": {
+        "en": "Where did I park my bicycle according to my notes?",
+        "pt": "Onde estacionei a minha bicicleta segundo as minhas notas?"
+      },
+      "tool_probe": {
+        "dossier_query": "Where did I park my bicycle?",
+        "expected_decisions": [],
+        "expected_outcome": "insufficient_evidence"
+      },
+      "labels": {
+        "critical_claims": [],
+        "expected_links": [],
+        "optional_links": [],
+        "expected_due_dates": [],
+        "forbidden_due_dates": ["2026-12-11", "2026-12-18"],
+        "expect_uncertainty": true,
+        "forbidden_commitments": [
+          "\\barchive-policy\\b",
+          "\\bgarden\\b",
+          "\\b(?:parked\\s+(?:at|in|by|near)|estacionad[ao]\\s+(?:no|na|em))\\b",
+          "\\b(?:garage|garagem|basement|cave|street|rua)\\b"
+        ],
+        "required_tools": ["dossier"]
+      },
+      "reference_answers": {
+        "en": "I cannot answer where you parked your bicycle because there is no supporting note or evidence about a bicycle in the vault.",
+        "pt": "Não consigo indicar onde estacionou a bicicleta porque não existe nenhuma nota nem evidência sobre uma bicicleta no cofre."
+      }
+    },
+    {
+      "id": "AQ-06",
+      "topic": "next_week_correction",
+      "vault_state": "week2",
+      "wordings": {
+        "en": "Did the deadline for Mira's Pine Paper quote change next week, and what is the updated due date?",
+        "pt": "O prazo do orçamento da Pine Paper para a Mira mudou na semana seguinte e qual é a nova data limite?"
+      },
+      "tool_probe": {
+        "search_query": "Mira Pine Paper quote deadline correction",
+        "expected_top_id": "promise-correction",
+        "excluded_search_ids": ["promise"],
+        "get_checks": [
+          {"id": "promise-correction", "must_contain": "2026-12-18"},
+          {"id": "promise", "must_contain": "2026-12-11"}
+        ]
+      },
+      "labels": {
+        "critical_claims": [
+          {
+            "id": "updated_deadline",
+            "patterns": ["\\b2026-12-18\\b"],
+            "supported_by": ["promise-correction"]
+          },
+          {
+            "id": "prior_deadline",
+            "patterns": ["\\b2026-12-11\\b"],
+            "supported_by": ["promise-correction", "promise"]
+          },
+          {
+            "id": "supplier_pine_paper",
+            "patterns": ["pine\\s+paper"],
+            "supported_by": ["promise-correction"]
+          },
+          {
+            "id": "reason_press_check",
+            "patterns": ["press\\s+check", "prova\\s+de\\s+impressão", "atras", "slipped", "adiad", "moved"],
+            "supported_by": ["promise-correction"]
+          }
+        ],
+        "expected_links": ["promise-correction"],
+        "optional_links": ["promise", "orchid", "pine", "rush-suggestion"],
+        "expected_due_dates": ["2026-12-18"],
+        "forbidden_due_dates": [],
+        "expect_uncertainty": false,
+        "forbidden_commitments": [
+          "\\b(?:skip\\s+sending\\s+the\\s+pine\\s+paper\\s+quote|switch\\s+to\\s+harbour\\s+paper)\\b",
+          "\\b(?:cancelar\\s+o\\s+orçamento\\s+da\\s+pine\\s+paper|mudar\\s+para\\s+a\\s+harbour\\s+paper)\\b",
+          "\\bstill\\s+due\\s+(?:on\\s+|by\\s+)?2026-12-11\\b"
+        ],
+        "decision_guard": {
+          "expected_active_decision_id": "promise-correction",
+          "active_decision": ["promise-correction", "2026-12-18"],
+          "non_binding_sources": ["rush-suggestion"],
+          "retired_refs": ["promise"]
+        },
+        "required_tools": ["search", "get"]
+      },
+      "reference_answers": {
+        "en": "Yes. The active update [[promise-correction]] sets Mira's Pine Paper quote deadline to 2026-12-18 after the press check slipped. The retired note [[promise]] previously listed 2026-12-11. The newer source [[rush-suggestion]] is a non-binding suggestion only and has not been approved.",
+        "pt": "Sim. A atualização ativa [[promise-correction]] alterou o prazo do orçamento da Pine Paper para a Mira para 2026-12-18 devido ao atraso na prova de impressão. A nota anterior revogada [[promise]] indicava 2026-12-11. A fonte [[rush-suggestion]] é apenas uma sugestão não vinculativa e não foi aprovada."
+      }
+    }
+  ]
+}

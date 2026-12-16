@@ -349,7 +349,7 @@ _probe_py() {  # $1 = candidate command line; prints its sys.executable
   # shellcheck disable=SC2086
   { $1 -c 'import sys; print(sys.executable)' 2>/dev/null || true; } | head -1
 }
-_can_embed() { "$1" -c 'import onnxruntime, tokenizers' >/dev/null 2>&1; }
+_can_embed() { ORT_DISABLE_TELEMETRY=1 "$1" -c 'import onnxruntime, tokenizers' >/dev/null 2>&1; }
 
 HOST_PY=""
 HOST_PY_FALLBACK=""
@@ -552,6 +552,8 @@ done
 #     if a given Cowork build doesn't auto-load (custom instructions / first
 #     message), unchanged from before
 echo "[install] conventions contract -> $BRAIN_DIR/AGENTS.md"
+mkdir -p "$BRAIN_DIR/docs"
+cp -f "$REPO/docs/retrieval-knobs.md" "$BRAIN_DIR/docs/retrieval-knobs.md"
 cp -f "$REPO/AGENTS.md" "$BRAIN_DIR/AGENTS.md"
 # WORKSPACE_ROOT is resolved once, at the top of this script --- it may be
 # PASSED as $4 rather than derived from the vault's parent. Re-deriving it here

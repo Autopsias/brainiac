@@ -285,7 +285,7 @@ evidence a change helps."
   Ruling e (overlay-data egress tier), and the 2026-07-05/s09 Amendment
   (the `eval/runs/autoresearch-*.json` filename + `captured`-field contract
   the brief's staleness line depends on)
-- `src/brain/core/_briefing.py` `_autoresearch_status` / `src/brain/maintenance.py`
+- `src/brain/core/_briefing.py` `_autoresearch_status` / `src/brain/maintenance/__init__.py`
   `autoresearch_staleness` — the reader this skill's evidence artifacts feed
 - `eval/capture_run.py`, `eval/harness_direct.py`, `eval/gate.py` — the real,
   verified interface this loop drives

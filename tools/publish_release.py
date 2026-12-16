@@ -32,6 +32,8 @@ a release, then a full ``--denylist`` run once before cutting the tag.
 from __future__ import annotations
 
 import argparse
+import csv
+import io
 import re
 import subprocess
 import sys
@@ -82,7 +84,21 @@ def split_identifier_boundaries(text: str) -> str:
     return _CAMEL_BOUNDARY.sub(r"\1 \2", text.replace("_", " "))
 
 
-def _write_split_mirror(src: Path, dest_root: Path) -> Path:
+def _drop_record_digests(text: str) -> str:
+    """A wheel RECORD with its digest column emptied (owner decision A1, 2026-12-13).
+
+    A base64 sha256 split at its case changes can form a list term by chance. Only the
+    SPLIT pass of the strict scan uses this; the direct pass still reads the whole RECORD,
+    and the path and size columns stay in the split pass."""
+    rows = list(csv.reader(io.StringIO(text)))
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    for row in rows:
+        writer.writerow([row[0], "", *row[2:]] if len(row) >= 2 else row)
+    return buf.getvalue()
+
+
+def _write_split_mirror(src: Path, dest_root: Path, strict: bool = False) -> Path:
     """A boundary-split copy of every TEXT file under ``src``.
 
     Binary files are skipped, matching the `-I` / rg behaviour of the first
@@ -109,17 +125,31 @@ def _write_split_mirror(src: Path, dest_root: Path) -> Path:
             with path.open("rb") as handle:
                 probe = handle.read(8192)
                 if b"\0" in probe:   # binary: same skip as the first pass
+                    # Strict: rg/grep skip binaries too, so an unscanned file would ship
+                    # unseen. Only the wheel container passes; its members are unpacked.
+                    if strict and not (path.suffix == ".whl" and path.parent == base):
+                        raise PublishError(f"contamination scan cannot read binary file {path}")
                     continue
                 raw = probe + handle.read()
         except OSError:
+            if strict:  # strict: a file the scan cannot read is an incomplete scan
+                raise PublishError(f"contamination scan could not read {path}") from None
             continue
+        if strict and b"\0" in raw:  # a zero byte past the probe makes rg skip it too
+            raise PublishError(f"contamination scan cannot read binary file {path}")
+        try:
+            text = raw.decode("utf-8", errors="strict" if strict else "ignore")
+        except UnicodeDecodeError:
+            raise PublishError(f"contamination scan cannot read the text of {path}") from None
+        if strict and path.name == "RECORD" and path.parent.name.endswith(".dist-info"):
+            text = _drop_record_digests(text)
         out = dest_root / path.relative_to(base)
         out.parent.mkdir(parents=True, exist_ok=True)
         try:
-            out.write_text(
-                split_identifier_boundaries(raw.decode("utf-8", errors="ignore")),
-                encoding="utf-8")
+            out.write_text(split_identifier_boundaries(text), encoding="utf-8")
         except OSError:
+            if strict:
+                raise PublishError(f"contamination scan could not write the split copy of {path}") from None
             continue
     return dest_root
 

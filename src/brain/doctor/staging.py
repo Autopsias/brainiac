@@ -137,7 +137,7 @@ def check_marketplace_cache(marketplace_dir: Path) -> dict:
         if behind.returncode != 0:
             return _row(surface, UNKNOWN, behind.stderr.strip() or "git rev-list failed")
         count = int(behind.stdout.strip() or "0")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — report path: any git or parse error returns an UNKNOWN row
         return _row(surface, UNKNOWN, f"{type(exc).__name__}: {exc}")
     # HARDEN:codex-HIGH — this is LOCAL cache state only (no fetch was run),
     # so "0 commits behind the last-known origin ref" is NOT the same claim as
@@ -172,7 +172,7 @@ def _latest_git_tag(repo_root: Path) -> Optional[str]:
             ["git", "-C", str(repo_root), "tag", "--list", "v*", "--sort=-v:refname"],
             capture_output=True, text=True, timeout=10,
         )
-    except Exception:  # fail-open: no git or no tags: version unknown
+    except Exception:  # fail-open: no git or no tags: version unknown  # noqa: BLE001 — best-effort probe: any git error returns None
         return None
     for line in (out.stdout or "").splitlines():
         line = line.strip()
@@ -193,7 +193,7 @@ def fetch_pypi_latest_version(dist_name: str = "brainiac-cli", timeout: float = 
         with urllib.request.urlopen(url, timeout=timeout) as resp:  # noqa: S310 - fixed https host
             data = json.loads(resp.read().decode("utf-8"))
         return data.get("info", {}).get("version")
-    except Exception:  # fail-open: offline or PyPI unreachable: version unknown
+    except Exception:  # fail-open: offline or PyPI unreachable: version unknown  # noqa: BLE001 — best-effort probe: any fetch or parse error returns None
         return None
 
 
@@ -208,7 +208,7 @@ def check_pypi_registry_drift(
     repo_tag = _latest_git_tag(repo_root)
     try:
         result = fetch() or {}
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — report path: the injected fetcher may raise anything; returns a NOT_DETECTABLE row
         return _row(surface, NOT_DETECTABLE, f"fetch failed: {type(exc).__name__}: {exc}",
                     raw={"repo_tag": repo_tag, "installed": installed_version})
     pypi_version = result.get("pypi_version")

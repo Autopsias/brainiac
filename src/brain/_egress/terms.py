@@ -446,7 +446,7 @@ def run_cli_args(args: Any, cfg: Any, emit: Any) -> int:
 
     try:
         vault = cfg.vault_root(args.vault)
-    except Exception:  # fail-open: no resolvable vault; the egress check runs without one
+    except Exception:  # fail-open: no resolvable vault; the egress check runs without one  # noqa: BLE001 — sets vault=None; the egress check runs without a vault
         vault = None
 
     result = check(

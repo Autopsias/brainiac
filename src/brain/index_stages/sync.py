@@ -108,7 +108,7 @@ def _upgrade_schema_in_place(index: Any, vault: Path) -> int | None:
 
 
 def _fallback_rebuild(
-    index: Any, vault: Path, json_mode: bool
+    index: Any, vault: Path, json_mode: bool, **guard: Any
 ) -> dict[str, Any] | None:
     if not index._schema_ready():
         _upgrade_schema_in_place(index, vault)
@@ -120,7 +120,7 @@ def _fallback_rebuild(
             f"index schema is {index.get_meta('schema_version')!r}, "
             f"this engine needs {SCHEMA_VERSION!r}",
         )
-        result = index.rebuild(vault, json_mode=json_mode)
+        result = index.rebuild(vault, json_mode=json_mode, **guard)
         result["mode"] = "rebuild(no-schema)"
         return result
     if not index.model_matches():
@@ -130,7 +130,7 @@ def _fallback_rebuild(
             f"(dim {index.get_meta('embed_dim')}), this process has "
             f"{index.embedder.model_id!r} (dim {index.embedder.dim})",
         )
-        result = index.rebuild(vault, json_mode=json_mode)
+        result = index.rebuild(vault, json_mode=json_mode, **guard)
         result["mode"] = "rebuild(model-change)"
         return result
     return None
@@ -225,14 +225,13 @@ def _refused_downgrade(
     through the audited write path. Unrecognised/missing labels are never
     refused here: read-time default-deny normalization already fail-closes
     them to MNPI, which is the restrictive direction."""
-    from ..classification import RANK
+    from ..classification import RANK, rank
 
-    new_tier = note.classification if isinstance(note.classification, str) else ""
     old_rank = RANK.get(old_tier)
-    new_rank = RANK.get(new_tier)
-    if old_rank is None or new_rank is None:
-        return False
-    if new_rank >= old_rank:
+    # The read filter's ranking, so a padded " Public" is Public (a rebuild's
+    # kept label must not be released by one); unknown/missing ranks MNPI.
+    new_rank = rank(note.classification)
+    if old_rank is None or new_rank >= old_rank:
         return False
     rel = _chain_key(path, vault)
     return not _bytes_are_audited(
@@ -446,7 +445,10 @@ def sync_index(
 ) -> dict[str, Any]:
     """Execute schema checks then one incremental reconciliation."""
     _clear_search_caches(index)
-    fallback = _fallback_rebuild(index, vault, json_mode)
+    fallback = _fallback_rebuild(
+        index, vault, json_mode,
+        signed_hashes=signed_hashes, dispositions=dispositions,
+    )
     if fallback is not None:
         return fallback
     on_disk, indexed, scan_stats = _scan_sync_inputs(index, vault)

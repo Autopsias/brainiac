@@ -447,7 +447,7 @@ def collect(gather: Callable[[], list[dict[str, Any]]],
     take_degraded()  # discard any count the previous document left behind
     try:
         return gather()
-    except Exception as exc:  # coverage-audit: reports directly as a warning
+    except Exception as exc:  # coverage-audit: reports directly as a warning  # noqa: BLE001 — records a concealment_scan_warning and returns no runs
         warnings.append(f"concealment_scan_warning: {type(exc).__name__}: {exc}")
         return []
     finally:

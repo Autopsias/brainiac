@@ -695,3 +695,107 @@ by both `update.stage_engine_and_skills` and `cowork_workspace_install.sh`.
 **RC6 stays a one-click residue.** The Cowork Desktop skill store is
 structurally unscriptable; `brain doctor` DETECTS its staleness and `brain
 update` prints the one-click instruction ONLY when that row is actually stale.
+
+## Ruling 6 (2026-12-14, CARE-08) — a failed engine update switches back to the engine that worked
+
+**Decision.** Before any engine install, `brain update` keeps a full copy of the
+engine's own environment on disk, so the previous version comes back without a
+network. After the install it asks the engine **on disk** to do a known read.
+When the install fails, times out, or the new engine cannot do that read, the
+copy goes back and the result says `switched back to <version>`.
+
+- **The copy.** `src/brain/update/rollback.py` copies the environment of the
+  live channel into `$BRAINIAC_HOME/engine-rollback/env` and writes
+  `journal.json` beside it. Channels with an environment of their own: uv tool
+  (`uv tool dir`), pipx (`PIPX_LOCAL_VENVS`) and the `~/.brainiac/venv` wheel.
+  pip `--user` shares the user site and the editable checkout is a developer
+  tree: both report `rollback: kept false` and install as before. When the copy
+  cannot be made (a full disk), **nothing is installed**.
+- **The known read.** Before the install, the old engine picks the newest note
+  of `BRAIN_VAULT`, searches its title with `--explain`, and records whether
+  the note came back and whether the semantic leg ranked it. After the install
+  the new engine repeats that search. It must find the note, and by meaning
+  when the old engine did: word search still answers with a broken model
+  (`index/_search.py`), so a word-only hit fails the check. Without a vault the
+  check is that the engine starts.
+- **The version.** `old_version` and `new_version` are always read from the
+  engine on disk, also after a failed install (the old code reported the old
+  version without reading it).
+- **An interrupted switch.** A kill or a crash during the install leaves the
+  journal. The next update run, and the next nightly `maintain` before any of
+  its gates (opt-out and managed machines included), take the host update lock
+  and finish the switch: the engine on disk stays when it passes the known
+  read, else the copy goes back. Limit: when the half-installed engine cannot
+  start Python at all, only the next run of an engine that has this code can
+  restore it; the scheduled wrapper does not restore on its own. The run
+  finishes the switch before it picks the engine and its channel, because a
+  killed install can remove the `brain` file. A switch back that a killed
+  install left counts as one failed try in the update record.
+- **Unattended rules are unchanged.** Managed machines skip, `BRAIN_NO_AUTO_UPDATE`
+  disables, and the nightly installs only an attested release (A-03). A switch
+  back records `status: failed`, so FIX-04's one-attempt-a-day and
+  escalate-after-3 rules keep it from prompting again and again.
+- **The scheduled job.** After a verified upgrade, the NEW engine's registrar
+  runs again for each host vault, so the job definition matches the engine.
+  The sweep list, app-data folder and opt-out are left unset for the installers,
+  so each keeps the value the installed job carries. A scheduled run cannot
+  replace the job it runs in: it writes `job-refresh-pending.json`, and the next
+  attended `brain update` does the refresh. A switch back happens before any
+  job change, so the earlier definition stays as it was.
+- **Windows.** The Task Scheduler runner now sets `BRAIN_AUTO_UPDATE=1`, as
+  `brain-brief.sh` does, so eligible attested updates apply there too. It
+  starts the engine as `python.exe -m brain`: a running `brain.exe` is locked
+  (WinError 32), so pip could not replace it from inside the task. The running
+  job also holds its environment open, so the folder cannot move back in one
+  step; the copy then goes back file by file, and a file it cannot put back
+  leaves the copy and journal for the next run. The task uses that `python.exe`
+  only when it reports the same version as the `brain` command, else it keeps
+  the `brain` command. Setup carries `BRAIN_NO_AUTO_UPDATE` into the task, and a
+  new setup keeps the value the task already has when the variable is unset.
+- **Limit.** A release that changes the index schema must still answer the
+  known read, or every update to it switches back.
+- **Amendment (2026-12-14, review round 3): unknown is never "fine".** Each
+  check that cannot tell now fails closed, and the kept copy is dropped only on
+  proof:
+  - A read that fails (timeout, bad JSON, error exit) fails the check; it is
+    never an empty vault. A failed read before the install still keeps the
+    copy, and the new engine must then pass a fresh read of the newest note.
+  - The engine on disk must also report the pinned release, or the copy goes
+    back.
+  - A channel that has an environment of its own but cannot name it (a failed
+    `uv tool dir`, no `pyvenv.cfg`) installs nothing.
+  - The journal records the vault of the first read and the attested release.
+    Recovery repeats the read there and checks the release. When that vault
+    is gone, a fresh read of another host vault decides. With no vault left, or
+    a journal it cannot read, it keeps the copy, installs nothing and names the
+    way out: move the `engine-rollback` folder aside, then run `brain update`.
+  - A launcher outside the environment (Windows uv tool and pipx `brain.exe`)
+    is kept and put back too. A file-by-file restore writes a new file and
+    swaps it in, so it never writes through a hard link.
+  - An engine installed by both uv tool and pipx on Windows is ambiguous:
+    nothing is installed until one is removed.
+  - A failed restore says `FAILED`, never `switched back`. An unfinished
+    journal stops every later install and is never overwritten.
+  - A restore removes any link or junction inside the environment on the way
+    to a file, so it never writes outside the environment.
+  - Recovery on a managed machine only reports the journal, in `maintain` and
+    in `brain update`; the administrator restores.
+  - `brain update` on a host without the Claude Code CLI runs the engine-only
+    flow, so the engine step still runs there.
+  - The unattended path installs only the attested release; a checkout or an
+    editable engine updates by hand.
+  - The known read uses `BRAIN_VAULT`, else the first host vault with a job.
+  - The job refresh runs only for vaults whose job is in the scheduler now (the
+    plist, the systemd unit, or the Windows task) under the label derived from
+    that vault; a record copied with a vault does not count. The registration
+    record alone outlives an uninstall. The pending record is written before
+    the kept copy goes, kept while a scheduler probe cannot answer, and dropped
+    only when the registrar confirms every job is registered. Every nightly
+    reports it until then, and an unfinished switch too ("run `brain update`
+    manually", or "tell your IT administrator" on a managed machine).
+  - The Linux installer keeps the installed service's app-data folder, opt-out
+    and other carried variables when they are unset, as macOS does. An empty
+    value clears one.
+  - The Windows task looks for the engine's own `python.exe` beside the
+    launcher, then in the uv tool and pipx environments. It runs these
+    probes with `Continue`, so a stray stderr line cannot stop setup.

@@ -124,7 +124,7 @@ def _log_dir(vault: str | os.PathLike[str] | None) -> tuple[Path, Path] | None:
     """
     try:
         vault_root, _index_root, query_dir, unsafe = _q._resolve_location(vault)
-    except Exception:  # fail-open: unresolvable location means no read log
+    except Exception:  # fail-open: unresolvable location means no read log  # noqa: BLE001 — logs at debug and returns None, so no read log is written
         logger.debug("read-log location unresolvable; no read log written", exc_info=True)
         return None
     if unsafe:

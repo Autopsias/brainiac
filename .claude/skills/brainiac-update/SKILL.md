@@ -21,7 +21,7 @@ pre-PyPI editable-venv shape. `brain doctor`'s "Host engine venv" row reports
 the detected channel; relay it verbatim rather than guessing.
 
 This skill is a thin driver over `brain update` (ADR-0005 Ruling 3 + the
-2026-07-25 v2 amendment, UP-01/UP-02 — `src/brain/update.py`, dispatched by
+2026-07-25 v2 amendment, UP-01/UP-02 — `src/brain/update/__init__.py`, dispatched by
 `src/brain/cli.py`). The engine does the actual work; this skill's job is to
 re-resolve the checkout, invoke `brain update`, and relay its report. It never
 reimplements the version compare, the reinstall decision, or the doctor verify
@@ -179,7 +179,7 @@ entirely and go straight to Step 2 (omit `--engine-src`).
 
 ## Step 2 — run `brain update`
 
-This ONE call self-executes, in order (`src/brain/update.py`
+This ONE call self-executes, in order (`src/brain/update/__init__.py`
 `run_update()`):
 
 1. **Preflight capability probe** — confirms the `claude plugin` CLI surface
@@ -232,8 +232,9 @@ This ONE call self-executes, in order (`src/brain/update.py`
    checkout)** — if a checkout is available: `tools/package_clients.py`
    rebuilds `dist/COMPAT` + the `.skill` bundles, then every entry in
    `tools/workspace_registry.py` is re-staged, branched by `target`: `host`
-   entries rely on the engine reinstall (Step above) plus the nightly task
-   refresh; `cowork-vm` entries re-run `cowork_workspace_install.sh` then
+   entries rely on the engine reinstall (Step above). It does not
+   re-register the nightly job: a host installed before the job ran at load
+   keeps its old job until `brain init --full --apply` runs again; `cowork-vm` entries re-run `cowork_workspace_install.sh` then
    `brain sync --publish` so the VM's next read sees the just-committed
    notes and the new schema. Same host/arch guard and missing-folder
    skip-don't-delete behavior as before. If NO checkout is available (the

@@ -29,14 +29,17 @@ class GraphFoldsService(CoreBound):
                 "triggered": triggered,
                 "has_baseline": bool(old_manifest),
             }
-        except Exception as exc:
-            run.blocked.append(
-                maintenance.blocked_item(
-                    f"graphify drift check failed: {exc}",
-                    "index read",
-                    "next maintain run",
-                )
+        except Exception as exc:  # noqa: BLE001 — records a blocked item and returns the drift flag as it stands
+            from ..remediation.faults import add_once, attach_fault_key, named  # CARE-07: one item, safe step
+
+            db_path = self._host.index.db_path
+            finding, retry_when = named(
+                f"graphify drift check failed: {exc}", exc, "next maintain run",
+                index_path=db_path,
             )
+            item = maintenance.blocked_item(finding, "index read", retry_when)
+            attach_fault_key(item, exc, index_path=db_path)
+            add_once(run.blocked, item)
         return triggered
 
     def graphify_fold(self, run: MaintenanceRun, drift_triggered: bool) -> None:

@@ -113,6 +113,9 @@ def _load(p: Path) -> dict[str, Any]:
         return empty_state()
     base = empty_state()
     base.update({k: d.get(k, v) for k, v in base.items()})
+    for extra in ("held_back_reviews", "tension_cursor"):
+        if extra in d:
+            base[extra] = d[extra]
     return base
 
 
@@ -296,11 +299,18 @@ def generate(core: Any, today: _dt.date | None = None, *,
                 continue
             state["rows"].append(row)
             asked.append(row)
+    for gen in gens.values():
+        close = getattr(gen, "close", None)
+        if callable(close):
+            close()
     state["generated"] = today.isoformat()
     write_state(core.vault, state)
-    return {"date": today.isoformat(), "asked": len(asked),
-            "keys": [r["key"] for r in asked], "expired": expired,
-            "budget": budget, "errors": errors}
+    out = {"date": today.isoformat(), "asked": len(asked),
+           "keys": [r["key"] for r in asked], "expired": expired,
+           "budget": budget, "errors": errors}
+    if isinstance(state.get("held_back_reviews"), dict):
+        out["held_back_reviews"] = state["held_back_reviews"]
+    return out
 
 
 _FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---\n", re.S)

@@ -31,21 +31,36 @@ DEFAULT_NOTIFY_MARKER_RETENTION_DAYS = 30
 
 
 def _blocked_pairs(outcomes: dict[str, Any]) -> list[tuple[str, str]]:
-    blocked = (outcomes.get("counts") or {}).get("blocked", 0)
-    if not blocked:
+    blocked_items = outcomes.get("blocked") or []
+    blocked_count = (outcomes.get("counts") or {}).get("blocked", 0)
+    if not blocked_count and not blocked_items:
         return []
-    # NAME them. Only the COUNT ever reached the health record, so the
-    # exceptions page told the owner "ask your assistant to look at these"
-    # about findings whose text no artifact still held — the run results
-    # are not persisted, and `hot.md` never receives a blocked item. The
-    # items are right here in `outcomes`; the count alone is a finding
-    # that cannot be acted on.
-    why = "; ".join(
-        str(it.get("finding", "")) for it in (outcomes.get("blocked") or [])
-        if it.get("finding"))
-    return [("blocked",
-             f"{blocked} blocked finding(s) this maintain run"
-             + (f": {why}" if why else ""))]
+    pairs: list[tuple[str, str]] = []
+    seen_fault_keys: set[str] = set()
+    generic_findings: list[str] = []
+    generic_count = 0
+    for it in blocked_items:
+        if not isinstance(it, dict):
+            generic_count += 1
+            continue
+        fkey = str(it.get("fault_key") or "")
+        finding = str(it.get("finding", ""))
+        if fkey.startswith("fault:"):
+            if fkey not in seen_fault_keys:
+                seen_fault_keys.add(fkey)
+                pairs.append((fkey, finding or fkey))
+        else:
+            generic_count += 1
+            if finding:
+                generic_findings.append(finding)
+    if generic_count > 0 or (blocked_count > 0 and not pairs):
+        n = generic_count if generic_count > 0 else blocked_count
+        why = "; ".join(generic_findings)
+        pairs.append((
+            "blocked",
+            f"{n} blocked finding(s) this maintain run" + (f": {why}" if why else ""),
+        ))
+    return pairs
 
 
 def _action_required_pairs(outcomes: dict[str, Any]) -> list[tuple[str, str]]:
@@ -144,7 +159,7 @@ FRESHNESS_UNWRITTEN_KEY = "maintain:freshness-record-unwritten"
 
 def record_current_findings(
     vault: Path, findings: list[tuple[str, str]], today: datetime.date,
-) -> None:
+) -> bool:
     """Overwrite the currently-true findings feed that ``brain alerts`` reads.
 
     The per-day ``*.marker`` files beside this one are the GUI notification's
@@ -204,9 +219,11 @@ def record_current_findings(
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         write_text_atomic(path, json.dumps(payload, indent=1))
+        return True
     except OSError:
         _log.warning("[degradation] current-findings feed unwritable (%s); "
                      "`brain alerts` will report it as missing", path.parent)
+        return False
 
 
 def _notify_marker_dir(vault: Path) -> Path:
@@ -311,7 +328,7 @@ def fire_notification(text: str, *, title: str = "Brainiac health") -> str:
 def pending_notifications(
     vault: Path, outcomes: dict[str, Any], trend_findings: list[dict[str, Any]],
     today: datetime.date, maintain_state: dict[str, Any] | None = None,
-    router: Any = None,
+    router: Any = None, eval_out: dict[str, Any] | None = None,
 ) -> list[tuple[str, str]]:
     """The ``(key, text)`` findings still pending notification for TODAY —
     empty when ``BRAIN_NOTIFY=off`` or when every candidate was already
@@ -335,13 +352,24 @@ def pending_notifications(
     findings untouched."""
 
     _prune_notify_markers(vault)
-    findings = degradation_findings(outcomes, trend_findings, maintain_state, today)
-    if router is not None:
-        findings = router(findings)
+    raw_findings = degradation_findings(outcomes, trend_findings, maintain_state, today)
+    findings = router(raw_findings) if router is not None else raw_findings
     # Recorded BEFORE the BRAIN_NOTIFY check: `brain alerts` is a separate
     # channel from the GUI ping, and turning the ping off must not blind it.
-    record_current_findings(vault, findings, today)
-    if os.environ.get(NOTIFY_ENV, "").strip().lower() == "off":
+    feed_ok = record_current_findings(vault, findings, today)
+    desktop_enabled = os.environ.get(NOTIFY_ENV, "").strip().lower() != "off"
+    if eval_out is not None:
+        routed_keys = [k for k, _ in findings]
+        routed_set = set(routed_keys)
+        pre_keys = [k for k, _ in raw_findings]
+        eval_out.update({
+            "pre_router_keys": pre_keys,
+            "routed_keys": routed_keys,
+            "hidden_keys": [k for k in pre_keys if k not in routed_set],
+            "alerts_feed_ok": bool(feed_ok),
+            "desktop_enabled": desktop_enabled,
+        })
+    if not desktop_enabled:
         return []
     return [(k, t) for (k, t) in findings if should_notify(vault, k, today)]
 

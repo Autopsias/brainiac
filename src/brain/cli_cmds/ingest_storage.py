@@ -15,7 +15,7 @@ def _run_ingest(args, ctx) -> int:
     core = ctx.core
     try:
         res = core.ingest_dropzone(dry_run=args.dry_run)
-    except Exception as exc:  # RoleError -> fail closed, zero side effects
+    except Exception as exc:  # RoleError -> fail closed, zero side effects  # noqa: BLE001 — fail closed: prints the refusal and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -68,7 +68,7 @@ def _run_ingest_transcript(args, ctx) -> int:
             document_date=args.document_date,
             classification=args.classification,
         )
-    except Exception as exc:  # RoleError -> fail closed, zero side effects
+    except Exception as exc:  # RoleError -> fail closed, zero side effects  # noqa: BLE001 — fail closed: prints the refusal and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -106,15 +106,31 @@ def _run_ingest_transcript(args, ctx) -> int:
     return 0 if res.get("ok", True) else 3
 
 
+def _read_stdin() -> str:
+    """Bytes, not text stdin: Windows text stdin turns CRLF into LF, so the
+    signed note would differ from the bytes piped in. Input that is not UTF-8
+    is decoded as text stdin would decode it."""
+    buf = getattr(sys.stdin, "buffer", None)
+    if buf is None:
+        return sys.stdin.read()
+    raw = buf.read()
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode(sys.stdin.encoding or "utf-8", sys.stdin.errors or "strict")
+
+
 def _run_write(args, ctx) -> int:
     core = ctx.core
-    content = args.content if args.content is not None else sys.stdin.read()
+    content = args.content if args.content is not None else _read_stdin()
     if getattr(args, "untrusted_author", False):
         # Signing attests that these are the bytes; it does not attest that the
         # author was trusted. Everything the audited draft path checks before it
         # signs, this checks too — one implementation, in draft_drain.
         from ..drafts.drain import UntrustedAuthorRefusal, sanitize_untrusted_note
 
+        # Only trusted input keeps its exact bytes: the line-based checks see LF.
+        content = content.replace("\r\n", "\n").replace("\r", "\n")
         try:
             content = sanitize_untrusted_note(
                 content, path=core.vault / args.relpath, vault=core.vault
@@ -129,7 +145,7 @@ def _run_write(args, ctx) -> int:
             return 3
     try:
         res = core.write_note(args.relpath, content, reason=args.reason)
-    except Exception as exc:  # KeyUnavailable / ValueError -> fail closed
+    except Exception as exc:  # KeyUnavailable / ValueError -> fail closed  # noqa: BLE001 — fail closed: prints the refusal and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -153,7 +169,7 @@ def _run_audit_key(args, ctx) -> int:
             res = key_import.require_key_file(audit.provision_signing_key(),
                                               audit.resolve_signing_key,
                                               key_import.vault_audit_log(args.vault))
-    except Exception as exc:  # KeyUnavailable -> report, don't traceback
+    except Exception as exc:  # KeyUnavailable -> report, don't traceback  # noqa: BLE001 — reports the audit key as unavailable and returns 1
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -174,7 +190,7 @@ def _run_audit_pubkey(args, ctx) -> int:
     core = ctx.core
     try:
         res = core.audit_pubkey()
-    except Exception as exc:  # KeyUnavailable / RoleError -> report, no traceback
+    except Exception as exc:  # KeyUnavailable / RoleError -> report, no traceback  # noqa: BLE001 — reports the public key as unavailable and returns 1
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -204,7 +220,7 @@ def _run_vm_egress_tier(args, ctx) -> int:
     core = ctx.core
     try:
         res = core.set_vm_egress_tier(getattr(args, "tier", None))
-    except Exception as exc:  # KeyUnavailable / RoleError / bad tier -> closed
+    except Exception as exc:  # KeyUnavailable / RoleError / bad tier -> closed  # noqa: BLE001 — fail closed: prints the refusal and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -344,11 +360,99 @@ def _run_verify_anchor(args, ctx) -> int:
     return 0 if res["status"] in ("ok", "no-anchor") else 1
 
 
-def _run_backup(args, ctx) -> int:
+def _run_backup_schedule(args, ctx) -> int:
+    """--schedule / --status / --unschedule: the consented daily backup (CARE-09)."""
+    from ..folds import backup as _sched
+
     core = ctx.core
+    core.require_host("manage scheduled backups")
+    vault = core.vault
+    try:
+        if args.status:
+            res = _sched.status(vault, verify=bool(getattr(args, "verify", False)))
+        elif args.unschedule:
+            res = {"unscheduled": _sched.unschedule(vault)}
+        else:
+            if not args.dest:
+                raise _sched.ConsentRequired("--schedule needs --dest <folder>")
+            res = _sched.consent(vault, args.dest, keys_copied=args.keys_copied,
+                                 accept_same_device=args.accept_same_device)
+    except Exception as exc:  # noqa: BLE001 — prints the refusal and returns 2/3
+        _emit({"error": type(exc).__name__, "detail": str(exc)} if args.json
+              else f"backup refused: {exc}", args.json)
+        return 2 if isinstance(exc, _sched.ConsentRequired) else 3
+    if args.json:
+        _emit(res, True)
+    elif args.status:
+        _emit(_backup_status_text(res), False)
+    elif args.unschedule:
+        _emit("scheduled backups are off" if res["unscheduled"] else "no backup was scheduled",
+              False)
+    else:
+        _emit(_sched.explanation() + f"\nScheduled: a daily encrypted backup to {res['dest']}. "
+              "The hourly maintenance job makes the first one at its next run; check with "
+              "`brain backup --status` tomorrow.", False)
+    return 0
+
+
+def _mb(n: int) -> str:
+    return f"{n / (1 << 20):.1f} MB"
+
+
+def _backup_status_text(res: dict) -> str:
+    if not res["scheduled"]:
+        return "scheduled backups: off (turn on with `brain backup --schedule --dest <folder>`)"
+    sched, point, health = res["schedule"], res["last_verified"], res.get("health") or {}
+    days = health.get("days_without_success")
+    if health.get("stale"):
+        lines = [f"scheduled backups: consented to {sched['dest']}, but NOT running: no "
+                 f"successful backup for {days} days. Check that the backup disk is plugged "
+                 "in and that the maintenance job runs (`brain doctor`)."]
+    elif not health.get("last_success"):
+        lines = [f"scheduled backups: consented, daily to {sched['dest']}; no backup has run "
+                 "yet (the hourly maintenance job makes the first one)"]
+    else:
+        lines = [f"scheduled backups: running, daily to {sched['dest']}; last successful "
+                 f"backup {health['last_success']} ({days} days ago)"]
+    if not res["destination_present"]:
+        lines.append("destination: MISSING (plug the backup disk in)")
+    if point:
+        lines.append(f"last verified recovery point: {point['created_iso']} — {point['notes']} "
+                     f"notes, {point['files']} files, {point['audit_chain_records']} history "
+                     f"records ({point['archive']})"
+                     + (" — not re-checked now" if point.get("unchecked") else ""))
+        if point.get("engine_version"):
+            lines.append(f"restoring it needs Brainiac {point['engine_version']} or later: an "
+                         "older engine (for example after an update rollback) cannot open it "
+                         "and does not run scheduled backups")
+    else:
+        lines.append("last verified recovery point: none yet")
+    if res.get("check_error"):
+        lines.append(res["check_error"])
+    copies = res.get("copies")
+    if copies:
+        lines.append(f"copies on the disk: {copies['count']}, using {_mb(copies['bytes'])}. "
+                     "Brainiac never deletes a backup: remove old copies yourself when the "
+                     "disk fills (keep the last verified one)"
+                     + (f"; {copies['unfinished']} unfinished backup .partial files can be deleted"
+                        if copies["unfinished"] else ""))
+    if sched.get("last_error"):
+        lines.append(f"last problem: {sched['last_error']}")
+    lines.append("not in the backup: " + "; ".join(res.get("not_included", [])))
+    return "\n".join(lines)
+
+
+def _run_backup(args, ctx) -> int:
+    if args.schedule or args.status or args.unschedule:
+        return _run_backup_schedule(args, ctx)
+    core = ctx.core
+    if not args.dest:
+        _emit({"error": "UsageError", "detail": "--dest is required"} if args.json
+              else "backup refused: --dest is required", args.json)
+        return 2
     try:
         res = core.backup(args.dest, encrypt=not args.no_encrypt)
-    except Exception as exc:  # EncryptionKeyUnavailable etc. -> fail closed
+    except Exception as exc:  # EncryptionKeyUnavailable etc. -> fail closed  # noqa: BLE001 — fail closed: prints the refusal and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -370,8 +474,8 @@ def _run_backup(args, ctx) -> int:
 def _run_restore(args, ctx) -> int:
     core = ctx.core
     try:
-        res = core.restore(args.archive, args.dest)
-    except Exception as exc:
+        res = core.restore(args.archive, args.dest, audit_log=args.audit_log)
+    except Exception as exc:  # noqa: BLE001 — prints the restore error and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -383,10 +487,14 @@ def _run_restore(args, ctx) -> int:
         res
         if args.json
         else f"restored {res['files']} files -> {res['dest']} "
-        f"(sha256 {res['plaintext_sha256'][:16]}…)",
+        f"(sha256 {res['plaintext_sha256'][:16]}…); "
+        + (f"{res['audit_chain_records']} history records -> {res['audit_log']}"
+           if res.get("audit_log") else "no audit history in this archive")
+        + (f"\nsearch is NOT ready yet: {res['index_error']}" if res.get("index_error") else "")
+        + "".join(f"\nnext: {step}" for step in res.get("next_steps", [])),
         args.json,
     )
-    return 0
+    return 4 if res.get("index_error") else 0  # 4: notes restored, index still to build
 
 
 _HANDLERS = {

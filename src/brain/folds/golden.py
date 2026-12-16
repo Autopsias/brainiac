@@ -54,7 +54,7 @@ class GoldenFoldsService(CoreBound):
                 run.mark("golden", True)
                 return
             self._host._execute_golden_probe(run, probes_path, marker, now)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — persists a retry backoff, records a blocked item and marks golden failed
             self._host._persist_golden_exception_backoff(run)
             detail = f"{type(exc).__name__}: {exc}"
             run.blocked.append(

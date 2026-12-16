@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import provision_engine, workspaces
+from .init_samples import setup_unfinished
 from ..runtime.pathkey import canonical, file_lock, nfc, real_key, same_path
 from .provision_claim import CLAIM_LOST, guarded, snapshot_strayed
 from .provision_mcp import mcp_server_name, register_mcp
@@ -185,6 +186,16 @@ def nightly_task_registered(vault: Path, plist: Path, *,
     False, never a guess — ``brain init --full --apply`` is idempotent, and
     re-running it costs far less than certifying a job that is not there.
     """
+    if platform.system() == "Linux":
+        from .. import config as _config
+        timer = f"brainiac-nightly-{_config.vault_slug8(vault)}.timer"
+        try:  # enabled AND active: a stopped timer runs nothing
+            return all(getattr((runner or subprocess.run)(
+                ["systemctl", "--user", verb, timer], capture_output=True,
+                text=True, timeout=_LAUNCHCTL_TIMEOUT_S), "returncode", 1) == 0
+                for verb in ("is-enabled", "is-active"))
+        except Exception:  # noqa: BLE001 — no systemctl or no user manager: no job
+            return False
     if platform.system() != "Darwin" or not plist.is_file():
         return False
     from .. import config as _config
@@ -211,10 +222,14 @@ def vault_is_initialised(vault: Path, plist: Path, *,
     it with no audit signing key and no nightly job on precisely the
     second-machine case this command exists for. The registered nightly task
     is what only ``init --full --apply`` produces, so it joins the predicate.
+    A setup that stopped (a seed write, index build, signing or search proof
+    left unfinished) is not initialised either: ``brain rebuild`` mints the
+    vault-id too, so only a rerun of ``init`` finishes it.
     """
     return ((vault / ".brain" / "vault-id").is_file()
             and (vault / "brain").is_dir()
             and (vault / "raw").is_dir()
+            and not setup_unfinished(vault)
             and nightly_task_registered(vault, plist, runner=runner))
 
 

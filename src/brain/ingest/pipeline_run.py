@@ -90,7 +90,7 @@ def run_ingest(core: Any, *, dry_run: bool = False, lane: Any) -> dict[str, Any]
             continue
         try:
             record = stages.process_verified_claim(record)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records the failed claim, then stops or continues the drain
             if _handle_processing_exception(record, exc):
                 break
             continue
@@ -250,7 +250,8 @@ def _handle_processing_exception(record: stages.ClaimRecord, exc: Exception) -> 
             f"{type(exc).__name__}: {exc}",
             f"failed {count} time(s), giving up",
         ])
-        record.append("quarantined", {"file": record.path.name, "reason": reason})
+        # A processing failure, not a designed refusal: the run did not index it.
+        record.append("quarantined", {"file": record.path.name, "reason": reason, "failed": True})
         record.drain.failures.pop(record.original_sha, None)
         files.save_failures(record.drain.vault, record.drain.failures)
     else:
@@ -264,6 +265,7 @@ def _handle_processing_exception(record: stages.ClaimRecord, exc: Exception) -> 
                 f"processing_error:{type(exc).__name__} "
                 f"(attempt {count}/{common.MAX_INGEST_FAILURES})"
             ),
+            "failed": True,
         })
     return False
 

@@ -192,7 +192,7 @@ def _walked_html_hits(text: str) -> list[dict[str, Any]]:
 
     try:
         runs = c.html_runs_stdlib(text)
-    except Exception:  # unparseable: fail closed, the instruction check decides
+    except Exception:  # unparseable: fail closed, the instruction check decides  # noqa: BLE001 — fail closed: the whole text goes to the instruction check
         runs = [{"text": text}]
     joined = " ".join(r["text"] for r in runs)
     found = _instruction_hits(joined) if joined else []

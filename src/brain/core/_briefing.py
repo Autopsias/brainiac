@@ -137,18 +137,18 @@ class CoreBriefingService(CoreBound):
         if self._host.role == config.ROLE_HOST and drain:
             try:
                 drain_res = self._host.drain_drafts()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — records the error in drain_res and still builds the brief
                 drain_res = {"promoted": 0, "skipped": 0, "error": str(exc)}
 
         try:
             stats = self._host.index.stats()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logs a warning and reports zero index counts
             logging.getLogger(__name__).warning("brief: index.stats() failed; reporting zero counts: %s", exc)
             stats = {"notes": 0, "chunks": 0}
 
         try:
             recent = self._host.recent(limit=max_recent)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logs a warning and reports no recent notes
             logging.getLogger(__name__).warning("brief: recent() failed; reporting no recent notes: %s", exc)
             recent = []
 
@@ -206,13 +206,13 @@ class CoreBriefingService(CoreBound):
 
         try:
             stats = self._host.index.stats()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logs a warning and reports zero index counts
             logging.getLogger(__name__).warning("brief_html: index.stats() failed; reporting zero counts: %s", exc)
             stats = {"notes": 0, "chunks": 0}
 
         try:
             recent = self._host.recent(limit=500)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logs a warning and reports no recent notes
             logging.getLogger(__name__).warning("brief_html: recent() failed; reporting no recent notes: %s", exc)
             recent = []
 
@@ -246,11 +246,11 @@ class CoreBriefingService(CoreBound):
                     try:
                         data = json.loads(p.read_text(encoding="utf-8"))
                         ts = _dt.datetime.fromisoformat(str(data.get("captured")))
-                    except Exception:  # fail-open: unreadable run file is skipped
+                    except Exception:  # fail-open: unreadable run file is skipped  # noqa: BLE001 — skips this run file and reads the next
                         continue
                     if latest is None or ts > latest:
                         latest = ts
-            except Exception:  # fail-open: no runs dir means no autoresearch history
+            except Exception:  # fail-open: no runs dir means no autoresearch history  # noqa: BLE001 — keeps the newest timestamp read so far and goes on
                 pass
         return maint.autoresearch_staleness(latest.date() if latest else None, today)
     def brief_html(
@@ -280,7 +280,7 @@ class CoreBriefingService(CoreBound):
 
         try:
             stale_links = self._host.index.stale_wikilink_targets()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logs a warning and reports no stale links
             logging.getLogger(__name__).warning("brief_html: stale_wikilink_targets() failed; reporting none: %s", exc)
             stale_links = []
         stale_links = [
@@ -291,7 +291,7 @@ class CoreBriefingService(CoreBound):
 
         try:
             revisit_sample = self._host.index.revisit_sample(today=d, k=10)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logs a warning and reports an empty revisit sample
             logging.getLogger(__name__).warning("brief_html: revisit_sample() failed; reporting none: %s", exc)
             revisit_sample = []
         revisit_sample, _ = egress.apply_gate(revisit_sample, max_tier=max_tier)
@@ -301,7 +301,7 @@ class CoreBriefingService(CoreBound):
             open_path = config.recommendations_open_path(self._host.vault)
             if open_path.exists():
                 open_recs = maint.parse_recommendation_lines(open_path.read_text(encoding="utf-8"))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logs a warning and reports no open recommendations
             logging.getLogger(__name__).warning("brief_html: open recommendations unreadable; reporting none: %s", exc)
             open_recs = []
 
@@ -310,7 +310,7 @@ class CoreBriefingService(CoreBound):
             hot_path = self._host._hot_md_path()
             if hot_path.exists():
                 hot_head = brief_mod.parse_hot_entries(hot_path.read_text(encoding="utf-8"))[-5:]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logs a warning and reports no hot.md entries
             logging.getLogger(__name__).warning("brief_html: hot.md unreadable; reporting none: %s", exc)
             hot_head = []
 
@@ -358,7 +358,7 @@ class CoreBriefingService(CoreBound):
         dated.write_text(html_text, encoding="utf-8")
         latest.write_text(html_text, encoding="utf-8")
         return {"path": str(dated), "latest_path": str(latest), "bytes": len(html_text)}
-    def health_report(self, *, today: Any = None) -> dict[str, Any]:
+    def health_report(self, *, today: Any = None, days: int | None = None) -> dict[str, Any]:
         """Render + write the static HTML health report (``brain
         health-report``) to ``.brain/brief/health-latest.html`` — a single
         colored verdict (HEALTHY/DEGRADED/BROKEN) + an "act now" list +
@@ -366,15 +366,33 @@ class CoreBriefingService(CoreBound):
         data the engine already collects (maintain-state.json,
         health-history.jsonl, ``brain doctor``, ``status()``). HOST-ONLY:
         writes a file, same posture as ``brief_html``/``digest_html``. See
-        ``brain.reports.healthreport`` for the render contract."""
+        ``brain.reports.healthreport`` for the render contract.
+
+        When ``days`` is given (e.g. ``--days 30``), renders the local
+        counts-only window report (FIELD-17) instead, preserving default
+        behavior when ``days`` is omitted."""
         from ..reports import healthreport as hr
 
         self._host._require_host("render the health report")
-        data = hr.collect_health_report_data(self._host, today=today)
-        html_text = hr.render_health_report_html(data)
-
         out_dir = config.brief_dir(self._host.vault)
         out_dir.mkdir(parents=True, exist_ok=True)
+        if days is not None:
+            if days < 1:
+                raise ValueError("days must be >= 1")
+            data = hr.collect_month_report_data(
+                Path(self._host.vault), days=days, today=today,
+            )
+            html_text = hr.render_month_report_html(data)
+            path = out_dir / f"health-report-{days}d.html"
+            path.write_text(html_text, encoding="utf-8")
+            return {
+                "path": str(path),
+                "verdict": data["verdict"],
+                "act_now": [],
+                "month_report": data,
+            }
+        data = hr.collect_health_report_data(self._host, today=today)
+        html_text = hr.render_health_report_html(data)
         path = out_dir / "health-latest.html"
         path.write_text(html_text, encoding="utf-8")
         return {"path": str(path), "verdict": data["verdict"], "act_now": data["act_now"]}

@@ -37,8 +37,13 @@ on real note bodies (eval/FOLLOWUPS.md #6), not merely proportional.
 """
 from __future__ import annotations
 
+import concurrent.futures
+import contextvars
 import os
-from typing import Protocol, Sequence, runtime_checkable
+import sys
+from typing import Any, Protocol, Sequence, runtime_checkable
+
+from . import search_deadline
 
 
 # Bound the rerank window: only the coarse top-N is re-scored, never the whole
@@ -222,3 +227,98 @@ def rerank_timeout_seconds() -> float:
         except ValueError:
             pass
     return 30.0
+
+
+def resolve_cached_reranker(index: Any, supplied: Any | None = None) -> Any:
+    """Resolve and cache the reranker instance on ``index`` when supported."""
+    if supplied is not None:
+        return supplied
+    model_id = _resolve_reranker_model()
+    cache = getattr(index, "_reranker_cache", None)
+    if isinstance(cache, tuple) and len(cache) == 2 and cache[0] == model_id:
+        return cache[1]
+    reranker = get_reranker("auto")
+    if hasattr(index, "_reranker_cache"):
+        index._reranker_cache = (model_id, reranker)
+    return reranker
+
+
+def _warn_rerank_failure(index: Any, reranker: Any, detail: str) -> None:
+    if getattr(index, "_rerank_failure_logged", False):
+        return
+    if hasattr(index, "_rerank_failure_logged"):
+        index._rerank_failure_logged = True
+    print(
+        f"brain: WARNING — reranker {getattr(reranker, 'model_id', '?')!r} {detail}; "
+        "falling back to unreranked order for this query. Later failures in this "
+        "session are not logged again; count them from `rerank_applied` in the trace.",
+        file=sys.stderr,
+    )
+
+
+def _get_rerank_executor(index: Any) -> concurrent.futures.ThreadPoolExecutor:
+    executor = getattr(index, "_rerank_executor", None)
+    if executor is None:
+        executor = concurrent.futures.ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="brain-rerank",
+        )
+        if hasattr(index, "_rerank_executor"):
+            index._rerank_executor = executor
+    return executor
+
+
+def _effective_rerank_timeout(
+    index: Any, reranker: Any, warn_on_failure: bool
+) -> float | None:
+    timeout = rerank_timeout_seconds()
+    left = search_deadline.remaining()
+    if left is not None and left <= 0:
+        search_deadline.mark_hit()
+        if warn_on_failure:
+            _warn_rerank_failure(index, reranker, "skipped: the search deadline passed")
+        return None
+    return min(timeout, left) if left is not None else timeout
+
+
+def run_reranker_bounded(
+    index: Any,
+    reranker: Any,
+    query: str,
+    passages: list[str],
+    *,
+    warn_on_failure: bool = True,
+) -> tuple[list[float] | None, str]:
+    """Run ``reranker.rerank`` on the shared per-index worker under the timeout budget.
+
+    Returns ``(scores, status)`` where ``status`` is one of
+    ``"applied"``, ``"unavailable"``, ``"timeout"``, or ``"error"``.
+    """
+    if isinstance(reranker, NoopReranker):
+        return None, "unavailable"
+    if not passages:
+        return [], "applied"
+    timeout = _effective_rerank_timeout(index, reranker, warn_on_failure)
+    if timeout is None:
+        return None, "timeout"
+    executor = _get_rerank_executor(index)
+    try:
+        future = executor.submit(
+            contextvars.copy_context().run, reranker.rerank, query, passages,
+        )
+        scores = [float(s) for s in future.result(timeout=timeout)]
+        return (scores, "applied") if len(scores) == len(passages) else (None, "error")
+    except concurrent.futures.TimeoutError:
+        if search_deadline.expired():
+            search_deadline.mark_hit()
+        if warn_on_failure:
+            _warn_rerank_failure(
+                index,
+                reranker,
+                f"exceeded {timeout:.0f}s (the slow call keeps running in the "
+                "background; its result is discarded)",
+            )
+        return None, "timeout"
+    except Exception as exc:  # noqa: BLE001 — bounded fallback
+        if warn_on_failure:
+            _warn_rerank_failure(index, reranker, f"raised {type(exc).__name__}: {exc}")
+        return None, "error"

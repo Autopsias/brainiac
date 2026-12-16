@@ -258,7 +258,7 @@ def model_cache_ready(embedder: "Embedder | None" = None) -> bool | None:
             return True
     try:
         from huggingface_hub import snapshot_download
-    except Exception:  # fail-open: optional dependency probe; None means cannot check
+    except Exception:  # fail-open: optional dependency probe; None means cannot check  # noqa: BLE001 — returns None, meaning the cache cannot be checked
         return None
     pat = [onnx_file, onnx_file + "_data", "tokenizer*", "*.json"]
     try:
@@ -275,7 +275,7 @@ def model_cache_ready(embedder: "Embedder | None" = None) -> bool | None:
             revision=e._revision, local_files_only=True,
         )
         return True
-    except Exception:  # fail-open: offline cache probe; False means not cached
+    except Exception:  # fail-open: offline cache probe; False means not cached  # noqa: BLE001 — returns False, meaning the model is not cached
         return False
 
 # The direct-ONNX embedders of record live in their own module since the

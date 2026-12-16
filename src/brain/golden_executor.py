@@ -83,7 +83,7 @@ def serve(executor: Executor, incoming, outgoing) -> None:
         response = {'jsonrpc': '2.0', 'id': message['id']}
         try:
             response['result'] = executor.dispatch(message.get('method'), message.get('params') or {})
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — returns the error as a JSON-RPC reply and keeps the server loop running
             code = -32601 if str(exc) == 'Unknown protocol method' else -32602
             response['error'] = {'code': code, 'message': f'{type(exc).__name__}: {exc}'}
         outgoing.write(json.dumps(response) + '\n')

@@ -74,21 +74,18 @@ EXCLUDE_PREFIXES = (
     # Private CI runs pytest over tests/ (which is excluded above); never
     # export tests.yml to the public Autopsias/brainiac repo.
     ".github/workflows/tests.yml",
+    # Private merge gate and release-outcome / Windows-check tooling (require private tests or release only).
+    "tools/merge_gate.py",
+    "tools/check_product_outcomes.py",
+    "tools/windows_check",
+    "tools/rehearse_second_brain.py",
     "eval/build_golden_set.py",
-    # Same class, found by the v0.20.0 contamination gate (2026-08-07): the PT
-    # capacity fixture is SYNTHETIC, but it was written to imitate the owner's
-    # corpus, so it reads as ~35 denylist hits of ordinary Portuguese business
-    # vocabulary. It proves a capacity-vs-plumbing signature for whoever runs
-    # the investigation and has no public value; the generic PT diagnostics
-    # beside it stay.
-    "eval/pt_capacity_fixture.py",
     # Same class again, found 2026-08-10 by the operator-home-path guard below
-    # (it caught s02_family_collapse_ab.py) and then by scanning the tracked
+    # (it caught a session script) and then by scanning the tracked
     # tree for the real client directory name, which that guard cannot see.
     # `eval/s<NN>_*.py` is the per-session one-off convention prior plans use:
     # each script is written against the owner's live vault for ONE plan
-    # session, and four of them (s02_family_collapse_ab, s04_variant_arms,
-    # s05_merge_split, s06_fusion_residual) hardcode the vault path including
+    # session, and several of them (s05_merge_split and since-removed scripts) hardcode the vault path including
     # the owner's real client directory. They are plan evidence, not the
     # generic harness beside them, and have no public value. The prefix covers
     # future ones too, which is the point — the previous three leaks of this
@@ -96,7 +93,7 @@ EXCLUDE_PREFIXES = (
     "eval/s0",
     # Off-by-one repair (2026-08-12, found by the ENF-03 scan): the prefix above
     # stops at s09, so every session script from s10 on escaped it — and
-    # eval/s10_claim_arms.py was already carrying the real client name. This
+    # a since-removed session script was already carrying the real client name. This
     # prefix covers s10-s19. Deliberately NOT collapsed to "eval/s": that would
     # also swallow eval/stats.py, which is generic harness meant to ship.
     "eval/s1",
@@ -113,6 +110,12 @@ EXCLUDE_PREFIXES = (
     #     live corpus: it carries a codename mapping and a real note id. Every
     #     future entry is written the same way, so redacting today's two lines
     #     would only defer the next leak.
+    # Second-brain acceptance benchmark: internal proof tooling with synthetic data,
+    # worded with denylisted ordinary words. Never exported.
+    "eval/SECOND-BRAIN.md",
+    "eval/second_brain.py",
+    "eval/product_acceptance.py",
+    "eval/fixtures/second-brain",
     "eval/bulk_link_control.py",
     "eval/FOLLOWUPS.md",
     # Same 2026-08-10 scan: a COS lane-rehearsal note carrying the real client

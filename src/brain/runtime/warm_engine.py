@@ -126,7 +126,7 @@ def try_forward(argv: list[str]) -> int | None:
             reply = json.loads(_read_all(s))
         finally:
             s.close()
-    except Exception:  # fail-open: any engine fault means the normal in-process run
+    except Exception:  # fail-open: any engine fault means the normal in-process run  # noqa: BLE001 — returns None so the command runs in-process
         return None
     if reply.get("fallback"):
         return None
@@ -218,7 +218,7 @@ def _handle(conn: socket.socket, run: Callable[[list[str]], int],
             raw += chunk
         req = json.loads(raw)
         argv = [str(a) for a in req["argv"]]
-    except Exception:  # fail-open: a bad request gets a fallback, the engine lives on
+    except Exception:  # fail-open: a bad request gets a fallback, the engine lives on  # noqa: BLE001 — replies fallback and returns "bad"; the engine stays up
         _reply(conn, {"fallback": True})
         return "bad"
     if req.get("fp") != fp:
@@ -236,7 +236,7 @@ def _handle(conn: socket.socket, run: Callable[[list[str]], int],
                 rc = run(argv)
             except SystemExit as exc:  # argparse usage errors
                 rc = exc.code if isinstance(exc.code, int) else 2
-    except Exception:  # fail-open: the caller re-runs in-process
+    except Exception:  # fail-open: the caller re-runs in-process  # noqa: BLE001 — replies fallback so the caller re-runs in-process
         _reply(conn, {"fallback": True, "reason": "error"})
         return "error"
     finally:

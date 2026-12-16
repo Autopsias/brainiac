@@ -105,7 +105,7 @@ def _validate_category_file(path: Path, category: str) -> list[str]:
     issues: list[str] = []
     try:
         text = path.read_text(encoding="utf-8")
-    except Exception as exc:  # pragma: no cover - unreadable file is rare
+    except Exception as exc:  # pragma: no cover - unreadable file is rare  # noqa: BLE001 — returns an "unreadable" issue for this overlay file
         return [f"{path.name}: unreadable ({type(exc).__name__}: {exc})"]
 
     meta, body = frontmatter.parse_text(text)
@@ -155,7 +155,7 @@ def _ingest_report(path: Path) -> dict[str, Any]:
     `propose`, per docs/cos-ingest-taxonomy.md §5)."""
     try:
         text = path.read_text(encoding="utf-8")
-    except Exception as exc:  # pragma: no cover - unreadable file is rare
+    except Exception as exc:  # pragma: no cover - unreadable file is rare  # noqa: BLE001 — returns a report carrying an "unreadable" issue
         return {"present": True, "rules": {}, "warnings": [],
                 "issues": [f"{path.name}: unreadable ({type(exc).__name__}: {exc})"]}
     _meta, body = frontmatter.parse_text(text)
@@ -338,7 +338,7 @@ def resolve_brand(
         return result
     try:
         text = brand_files[0].read_text(encoding="utf-8")
-    except Exception:  # fail-open: unreadable brand file yields the default result
+    except Exception:  # fail-open: unreadable brand file yields the default result  # noqa: BLE001 — logs a warning and returns the default brand result
         logger.warning("overlay brand file unreadable; using default brand result", exc_info=True)
         return result
 

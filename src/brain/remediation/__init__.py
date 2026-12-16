@@ -285,10 +285,19 @@ _EXACT: dict[str, Remedy] = {
     # The banner class.
     **security_banners(Remedy, BANNER),
     "blocked": Remedy(BANNER),
+    "fault:index-damaged": Remedy(BANNER, note="CARE-07: damaged search index; one safe owner step"),
+    "fault:model-unavailable": Remedy(BANNER, note="CARE-07: search model missing or broken; one safe owner step"),
+    "fault:disk-full": Remedy(BANNER, note="CARE-07: disk full; one safe owner step"),
+    "backup:destination-missing": Remedy(BANNER, note="CARE-09: scheduled backup disk missing past grace period"),
+    "backup:unverified": Remedy(BANNER, note="CARE-09: latest backup copy failed verification"),
+    "backup:schedule-unreadable": Remedy(BANNER, note="CARE-09: backup schedule file damaged or incomplete"),
+    "backup:unsafe-link": Remedy(BANNER, note="CARE-09: vault contains a link restore would refuse"),
     "invariants-liveness": Remedy(BANNER, note="WAT-01 dead-man's switch"),
     "synthesis-watchdog": Remedy(BANNER),
     "maintain:stale": Remedy(BANNER),
     "maintain:no-feed": Remedy(BANNER),
+    "maintain:never-ran": Remedy(BANNER, note="scheduled job registered, no success in 2h of use"),
+    "maintain:overdue": Remedy(BANNER, note="no scheduled success in 2h of use"),
     "maintain:unparseable-feed": Remedy(
         BANNER, note="a forged/broken feed fails closed to stale"),
     "maintain:freshness-record-unwritten": Remedy(

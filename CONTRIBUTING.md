@@ -74,7 +74,7 @@ you, say so on the issue; it is a reasonable objection and worth hearing.
 
 Every change passes, in the private tree, before it can reach a release:
 
-- the full test suite (`pytest`; 7,664 tests collected on 2026-09-26);
+- the full test suite (`pytest`);
 - `ruff` for correctness lint, and `semgrep` for Python, secrets and workflow
   rules;
 - `shellcheck` at error severity on every shell script;
@@ -97,17 +97,34 @@ trade-off, not a conviction.
 
 ```bash
 git clone https://github.com/Autopsias/brainiac.git && cd brainiac
-python3 -m venv .venv && .venv/bin/pip install -e '.[mcp,dev]'
-.venv/bin/python -m pytest -q tests/test_doctor.py  # one file while you work
-.venv/bin/ruff check src tests tools               # lint
-python3 tools/validate.py vault                    # the sample vault's conventions
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev,mcp,ocr,eval,embed]'
+.venv/bin/ruff check .                # lint (the setup does not activate the venv)
+python3 tools/validate.py vault       # the sample vault's conventions
 ```
 
-Run the whole suite once, before you hand the change over:
+The test suite is not part of this public tree.
 
-```bash
-.venv/bin/python -m pytest -n auto --dist loadfile --timeout 300 -q tests
-```
+### In the private checkout
+
+`make check` runs ruff, the vault validator and the fast test tier, and stops
+at the first failure. It skips tests marked `slow`; the full suite runs in CI.
+
+It finds the interpreter itself: this tree's `.venv`, else the main checkout's
+`.venv` (a git worktree has none of its own). On a new computer, create one
+first with Python 3.10 or later (macOS's own `/usr/bin/python3` is 3.9 and too old):
+`python3 -m venv .venv && .venv/bin/pip install -e '.[dev,mcp,ocr,eval,embed]'`.
+To use another one, pass `make check PY=<python> RUFF=<ruff>`.
+
+Where `~/.claude/scripts/govrun` exists, the tests run in parallel under it;
+exit 75 then means the machine was busy and no test ran. Without it they run
+serially, stopped after `CHECK_SERIAL_LIMIT` seconds (default 3600, exit 124);
+there a test exit of 75 counts as a failure, never as busy.
+One test file while you work: `.venv/bin/python -m pytest -q tests/test_doctor.py`.
+
+The type ratchet (`tools/check_types.py`) is judged in CI on Python 3.12 with
+`.[mcp,eval]` and pinned `ty`. The bootstrap above installs those extras too, so
+a local run sees the same diagnostics. It also installs `ocr` and `embed`: the
+fast tier checks that every declared extra is importable, and fails without them.
 
 **Docs travel with the change.** If a change alters what a user sees or types,
 update the document that describes it in the same change: `README.md` for the

@@ -50,6 +50,7 @@ from .staging import (  # noqa: F401 — re-exported for callers/tests
     staging_alerts,
 )
 from .drafts import STUCK_DRAFT_HOURS, stuck_draft_alerts  # noqa: F401
+from .scheduled import job_installed as scheduled_job_installed, scheduled_run_alerts
 
 # `brain maintain` overwrites `notify-sent/current.json` at the end of every
 # run with the findings TRUE AT THAT MOMENT. That file is this digest's feed.
@@ -260,6 +261,10 @@ def vault_alerts(
         # Host-only: the capture inbox and the fix (`brain sync`/`brain write`)
         # are host-side; a VM zero here would be fabricated.
         out += stuck_draft_alerts(vault, name)
+        # Host-only: the awake clock is the host's. A job removed on purpose
+        # (macOS plist gone, Windows task gone, no job on Linux) stays quiet.
+        out += scheduled_run_alerts(vault, name,
+                                    job_installed=lambda: scheduled_job_installed(vault))
     return out
 
 
@@ -351,6 +356,20 @@ def host_feed_untrusted_reason(vault: Path, feed: dict[str, Any]) -> str | None:
     return _exc_verify.verify_host_summary(vault, feed, kind="feed")
 
 
+def _degradation_key_alerts(keys: set[str], name: str) -> list[dict[str, str]]:
+    from ..remediation.faults import ALERT_STEPS as _FAULT_ALERT_STEPS
+
+    out: list[dict[str, str]] = []
+    fault_keys = sorted(k for k in keys if k in _FAULT_ALERT_STEPS)
+    other_keys = sorted(k for k in keys if k not in _FAULT_ALERT_STEPS)
+    for fk in fault_keys:
+        out.append(_alert(fk, f"{fk}: {_FAULT_ALERT_STEPS[fk]}", name))
+    if other_keys:
+        out.append(_alert("degradation",
+                          "degradation finding(s) now: " + ", ".join(other_keys), name))
+    return out
+
+
 def degradation_alerts(
     vault: Path, today: datetime.date, name: str, *, role: str = "host",
 ) -> list[dict[str, str]]:
@@ -420,10 +439,7 @@ def degradation_alerts(
     # display: the reader wants the finding's own name, not the wrapper.
     untriaged = sorted(_unwrap_untriaged(k) for k in untriaged_keys)
 
-    out = []
-    if keys:
-        out.append(_alert("degradation",
-                          "degradation finding(s) now: " + ", ".join(sorted(keys)), name))
+    out = _degradation_key_alerts(keys, name)
     if untriaged:
         out.append(_alert(_untriaged_key(),
                           f"{len(untriaged)} finding(s) have NO declared "

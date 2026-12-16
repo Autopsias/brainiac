@@ -367,7 +367,7 @@ def prune_expired_months(
         return {"pruned": [], "skipped": "role_vm", "retention_months": _retention_months()}
     try:
         vault_root, _index_root, log_dir, unsafe = _resolve_location(vault)
-    except Exception:
+    except Exception:  # noqa: BLE001 — logs at debug and returns a vault_unresolved skip result
         logger.debug("query-log location unresolvable; prune skipped", exc_info=True)
         return {"pruned": [], "skipped": "vault_unresolved", "retention_months": _retention_months()}
     months = _retention_months()

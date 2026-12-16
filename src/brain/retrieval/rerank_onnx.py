@@ -26,7 +26,7 @@ def _ort_threads() -> int | None:
         return int(raw)
     try:
         return min(_DEFAULT_THREADS, os.cpu_count() or _DEFAULT_THREADS)
-    except Exception:  # fail-open: thread count is a tuning hint; None means library default
+    except Exception:  # fail-open: thread count is a tuning hint; None means library default  # noqa: BLE001 — returns None, so the library picks the thread count
         return None
 
 
@@ -83,7 +83,7 @@ def _reranker_weights_cached(hf_repo: str, onnx_file: str, revision: str | None 
             revision=revision,
         )
         return True
-    except Exception:  # fail-open: offline cache probe; False means not cached
+    except Exception:  # fail-open: offline cache probe; False means not cached  # noqa: BLE001 — returns False, meaning the weights are not cached
         return False
 
 
@@ -167,7 +167,7 @@ class OnnxReranker:
         try:
             import onnxruntime  # noqa: F401
             import tokenizers  # noqa: F401
-        except Exception:  # fail-open: optional dependency probe; False means unavailable
+        except Exception:  # fail-open: optional dependency probe; False means unavailable  # noqa: BLE001 — returns False, meaning the reranker is unavailable
             return False
         if os.environ.get("BRAIN_RERANKER_ONNX_DIR"):
             return True

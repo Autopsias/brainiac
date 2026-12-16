@@ -347,7 +347,7 @@ def load_host_hooks(
 
     try:
         approved = _load_allowlist(vault=vault)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — fail closed: loads no provider, raises HostHookSecurityError if strict
         return _gate_refusal("(allowlist)", exc, strict=strict, msg="allowlist unavailable")
 
     if not approved:
@@ -355,7 +355,7 @@ def load_host_hooks(
 
     try:
         eps = _discover_entry_points()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — fail closed: loads no provider, raises HostHookSecurityError if strict
         return _gate_refusal("(discovery)", exc, strict=strict, msg="entry-point discovery failed")
     refusals: list[dict[str, str]] = []
     accepted = _filter_approved_entry_points(eps, approved, refusals)

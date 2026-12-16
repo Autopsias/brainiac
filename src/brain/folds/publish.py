@@ -12,6 +12,74 @@ from .. import config, maintenance
 from .._support.core_protocols import CoreBound
 
 
+# The run succeeds only when every skip, quarantine and draft refusal carries an
+# EXPECTED reason: a refusal by design of what the file or draft is. Any other
+# reason, a new one included, means a document did not get in.
+_DESIGNED_SKIPS = frozenset({
+    "symlink_rejected", "no_handler_for_extension", "file_too_large",
+    "claimed_elsewhere", "nested_depth_exceeded", "nested_budget_exceeded",
+    "approved_anchor_mismatch",
+})
+_DESIGNED_QUARANTINES = _DESIGNED_SKIPS | frozenset({
+    "irregular_entry", "approved_anchor_missing", "concealed_instruction",
+    "empty_or_low_text_density", "office_encrypted", "pdf_encrypted",
+    "pdf_no_text_layer", "pdf_budget_exceeded", "image_too_many_pixels",
+    "text_decode_error", "html_decode_error", "zip_empty", "zip_corrupt",
+    "zip_too_many_members", "zip_unsafe_member", "zip_member_too_large",
+    "zip_bomb_suspected", "ooxml_expansion_suspected", "ooxml_too_many_members",
+    "deliverable_tier_conflict",
+})
+_DESIGNED_FILE_PREFIXES = ("operational_artifact:", "missing_dependency:")
+_DESIGNED_DRAFT_PREFIXES = (
+    # Only the refusals of the draft itself; a raised or missing hook is a failure.
+    "approved-queue refusal (NOT signed): id mismatch",
+    "approved-queue refusal (NOT signed): no hook validated item",
+    "approved-queue refusal (NOT signed): anchor changed", "refused:", "no-frontmatter", "no frontmatter",
+    "unsafe-id", "unsafe id", "unsafe-path (fail-closed): write target escapes", "duplicate-id", "gate-bypass",
+    "update-refused", "update-id-mismatch", "update-target-missing",
+    "update-target-unparseable", "update-needs-owner", "update-missing-base",
+    "stale-base", "host-only provenance forgery", "frontmatter uses YAML",
+    "provenance.trust reads", "signed as ",
+)
+
+
+def _designed(entry: Any, names: frozenset[str], prefixes: tuple[str, ...]) -> bool:
+    if not isinstance(entry, dict) or entry.get("failed"):
+        return False
+    reason = entry.get("reason")
+    return isinstance(reason, str) and (reason in names or reason.startswith(prefixes))
+
+
+def _drafts_completed(drain: Any) -> bool:
+    if not isinstance(drain, dict):
+        return True  # drain off
+    skipped = (drain.get("details") or {}).get("skipped") or []
+    return all(_designed(e, frozenset(), _DESIGNED_DRAFT_PREFIXES) for e in skipped)
+
+
+def indexing_outcome(results: dict[str, Any]) -> str:
+    """``completed`` or ``failed``: what the scheduled runner records a success
+    from. Set only at the end of the daily block, so a raised fold leaves it
+    absent. A drop-zone import that raised (core/_capture.py records it in
+    ``ingest.error``), or a file or capture draft left out for an unexpected
+    reason, also fails, though the sync after it ran."""
+    sync = results.get("sync")
+    if not isinstance(sync, dict) or not _drafts_completed(sync.get("drain")):
+        return "failed"
+    ingest = sync.get("ingest")
+    if not isinstance(ingest, dict):
+        return "completed"  # drain off: nothing was imported
+    skipped = ingest.get("skipped") or []
+    quarantined = ingest.get("quarantined") or []
+    if ingest.get("error") or not isinstance(skipped, list) or not isinstance(quarantined, list):
+        return "failed"
+    if not all(_designed(e, _DESIGNED_SKIPS, _DESIGNED_FILE_PREFIXES) for e in skipped):
+        return "failed"
+    if not all(_designed(e, _DESIGNED_QUARANTINES, _DESIGNED_FILE_PREFIXES) for e in quarantined):
+        return "failed"
+    return "completed"
+
+
 class PublishFoldsService(CoreBound):
     """Provide final daily publication folds."""
 
@@ -34,7 +102,7 @@ class PublishFoldsService(CoreBound):
                 )
                 if title:
                     lines.append(f"- {title}")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logs a warning and builds the daily note with the items read so far
             logging.getLogger(__name__).warning("publish fold: could not read a summary item; skipping it: %s", exc)
             pass
         lines += [
@@ -113,13 +181,18 @@ class PublishFoldsService(CoreBound):
                 )
             )
         self._host._optional_daily_note_fold(run)
-        run.mark("daily", True)
+        # The verdict decides the daily status too, so the engine's record and
+        # the runner's success record never disagree.
+        indexing = run.results["indexing"] = indexing_outcome(run.results)
+        run.mark("daily", indexing == "completed", None if indexing == "completed" else "indexing failed")
+        from ..alerts.scheduled import clock_stamp
+        run.results["awake_clock"] = clock_stamp()
 
     def _brief_fold(self, run: MaintenanceRun) -> None:
         """Render the structured and HTML morning brief independently."""
         try:
             run.results["brief"] = self._host.brief(drain=False)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item; the HTML brief is still attempted
             run.blocked.append(
                 maintenance.blocked_item(
                     "could not generate the morning brief",
@@ -129,7 +202,7 @@ class PublishFoldsService(CoreBound):
             )
         try:
             run.results["brief_html"] = self._host.brief_html(drain=False, today=run.date)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     "could not write the HTML morning brief",
@@ -155,7 +228,7 @@ class PublishFoldsService(CoreBound):
                         f"created daily note {result['id']}",
                     )
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     "could not create today's daily note",

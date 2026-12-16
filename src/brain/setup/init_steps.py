@@ -50,9 +50,17 @@ def _seed_step(
         }
     if seed_report["performed"]:
         steps = [f"vault seed: wrote {len(seed_report['created'])} sample note(s)"]
+    elif seed_report.get("resumed"):
+        steps = [f"vault seed: {seed_report['reason']}"]
+        if seed_report["created"]:
+            steps.append("vault seed: finished the interrupted write of "
+                         + ", ".join(seed_report["created"]))
     else:
         steps = [f"vault seed: skipped ({seed_report['reason']})"]
     return seed_report, steps
+
+
+RETRY = "run `brain init --full --apply` again to finish setup"
 
 
 def _index_step(
@@ -67,18 +75,44 @@ def _index_step(
     with its seed notes outside the chain). Signing runs after the index
     build and only when it succeeded, because ``brain write`` indexes as it
     signs and has nothing to write into otherwise."""
-    if apply and client == "host" and seed_report["performed"]:
+    from . import init_samples, init_seed
+
+    # The search proof asks for the welcome note, or for another sample when
+    # the owner deleted it.
+    present = [r for r in seed_report.get("pending", []) if r != "index.md"]
+    probe = init_samples.WELCOME if init_samples.WELCOME in present or not present \
+        else present[0]
+    if apply and client == "host" and seed_report.get("resumed"):
+        # A retry finishes only the known setup work an earlier run left.
+        pending = init_seed._unfinished(
+            vault, seed_report["pending"], seed_report["digests"])
+        if not pending:
+            # Every sample is signed; still prove search before saying done
+            # (a lost index is not finished), and fall through to a rebuild
+            # (signing nothing) when it fails.
+            ready = init_seed._verify_ready(vault, probe)
+            if ready["ok"]:
+                init_samples.record_setup_ready(vault, True)
+                reason = "already finished by an earlier `brain init`"
+                return {"performed": False, "ok": True, "ready": ready,
+                        "reason": reason}, {"performed": False, "reason": reason}, [
+                    "index build: skipped (setup already finished)",
+                    "ready: the sample note is found by search"]
+        seed_report = {**seed_report, "created": pending}
+    if apply and client == "host" and (
+            seed_report["performed"] or seed_report.get("resumed")):
+        # `brain rebuild` builds into a staging copy and swaps it in only when
+        # complete (ADR 0007), so a failed retry keeps the last working index.
+        # Drop an older proof first: a stop mid-run must not leave it behind.
+        init_samples.record_setup_ready(vault, False)
         index_report = callbacks.build_index(vault)
         if index_report["ok"]:
             steps = ["index build: rebuilt (seeded notes are searchable)"]
         else:
             steps = [
-                f"index build: FAILED ({index_report['reason']}) "
-                "— run `brain rebuild` once the engine is available"
+                f"index build: FAILED ({index_report['reason']}) — {RETRY}"
             ]
         if index_report["ok"]:
-            from . import init_seed
-
             sign_report = init_seed._sign_seeded_notes(
                 vault, seed_report["created"],
                 digests=seed_report.get("digests"))
@@ -88,7 +122,16 @@ def _index_step(
                 f"audit chain: signed {len(sign_report['signed'])}, "
                 f"{len(sign_report['failed'])} unsigned — `brain doctor` reports "
                 "them; sign with `brain write` once a signing key is available")
+            index_report = {**index_report,
+                            "ready": init_seed._verify_ready(vault, probe)}
+            ready = index_report["ready"]
+            init_samples.record_setup_ready(vault, ready["ok"] and sign_report["ok"])
+            steps.append(
+                "ready: the sample note is found by search" if ready["ok"]
+                else f"ready: NO ({ready['reason']}) — {RETRY}")
         else:
+            # No proof this run: drop an older ready record so the guided
+            # install retries instead of saying `already`.
             sign_report = {"performed": False,
                            "reason": "index build failed — nothing signed into"}
         return index_report, sign_report, steps
@@ -145,7 +188,7 @@ def _key_step(
     if client == "host" and apply:
         try:
             key_report = callbacks.provision_signing_key()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — reports the key as unavailable with the error and init continues
             key_report = {"status": "unavailable", "error": str(exc)}
         return key_report, [f"audit key: {key_report['status']}"]
     return {"status": "skipped (vm role or dry-run)"}, []
@@ -163,18 +206,29 @@ def _task_step(
 ) -> tuple[dict[str, Any], list[str]]:
     """Register scheduled tasks through the selected client leg."""
     if not register_tasks:
-        return {"registrar": "disabled"}, [
+        return {"registrar": "disabled", "state": "disabled"}, [
             "task registration: disabled (--no-register-tasks)"
         ]
     manifest_path = callbacks.resolve_manifest_path(manifest, repo_root, vault)
     registrar = callbacks.load_registrar(repo_root)
-    tasks_report = callbacks.register_tasks(
-        client=client,
-        registrar=registrar,
-        manifest_path=manifest_path,
-        apply=apply,
-        save_cowork_prompt=save_cowork_prompt,
-    )
+    # The registrar reads BRAIN_VAULT: give it the vault this init chose
+    # (--vault wins over an inherited or absent variable), then restore it.
+    before = os.environ.get("BRAIN_VAULT")
+    if vault:
+        os.environ["BRAIN_VAULT"] = os.path.realpath(os.path.expanduser(os.fspath(vault)))
+    try:
+        tasks_report = callbacks.register_tasks(
+            client=client,
+            registrar=registrar,
+            manifest_path=manifest_path,
+            apply=apply,
+            save_cowork_prompt=save_cowork_prompt,
+        )
+    finally:
+        if before is None:
+            os.environ.pop("BRAIN_VAULT", None)
+        else:
+            os.environ["BRAIN_VAULT"] = before
     return tasks_report, [
         f"task registration ({client}): registrar={tasks_report.get('registrar')}"
     ]
@@ -244,7 +298,8 @@ def run_full_init(
         isinstance(apply_result, dict)
         and apply_result.get("exit_code") not in (0, None)
     )
-    index_hard_fail = bool(index_report.get("performed")) and not index_report.get("ok")
+    index_hard_fail = bool(index_report.get("performed")) and not (
+        index_report.get("ok") and index_report.get("ready", {}).get("ok", True))
     ok = bool(validation["valid"]) and not (task_hard_fail or index_hard_fail or key_failed)
 
     return {
@@ -274,6 +329,10 @@ def _render_seed(report: dict[str, Any]) -> list[str]:
         lines = [f"seed: wrote {len(seed['created'])} sample note(s)"]
         for created in seed["created"]:
             lines.append(f"  + {created}")
+    elif seed.get("resumed"):
+        lines = [f"seed: {seed.get('reason')}"]
+        lines += [f"  + {created} (finished an interrupted write)"
+                  for created in seed["created"]]
     else:
         lines = [f"seed: not performed ({seed.get('reason')})"]
     return lines
@@ -334,6 +393,7 @@ def _render_tasks(report: dict[str, Any]) -> list[str]:
             f"action={host.get('action')} apply={tasks.get('apply')}"
         )
         lines.append(f"    already_registered: {host.get('already_registered')}")
+        lines.append(f"    state: {host.get('state')}")
         lines.append(f"    result: {host.get('apply_result')}")
         synthesis = host.get("synthesis")
         if synthesis:
@@ -370,6 +430,9 @@ def render_human(report: dict[str, Any]) -> str:
         "",
     ]
     lines.extend(_render_seed(report))
+    # the index build, signing and search proof: the cause and the retry
+    lines.extend(f"  {step}" for step in report.get("steps", [])
+                 if step.startswith(("index build:", "audit chain:", "ready:")))
     import_lines = _render_import(report)
     if import_lines:
         lines.append("")

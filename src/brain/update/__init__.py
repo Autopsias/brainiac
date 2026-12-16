@@ -131,7 +131,7 @@ def detect_and_check_update(
             txt = (out.stdout or out.stderr or "").strip()
             m = re.search(r"(\d+\.\d+\.\d+\S*)", txt)
             installed = m.group(1) if m else (txt or None)
-        except Exception:  # fail-open: version probe; None means unknown
+        except Exception:  # fail-open: version probe; None means unknown  # noqa: BLE001 — sets installed=None, meaning version unknown
             installed = None
     engine_src = resolve_engine_source(claude_home=claude_home)
     avail = check_update_available(installed, channel, engine_src)

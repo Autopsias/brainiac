@@ -16,11 +16,6 @@
       "count": 2
     },
     {
-      "file": "eval/pt_leg_attribution.py",
-      "rule": "invalid-argument-type",
-      "count": 1
-    },
-    {
       "file": "eval/pt_stratum_diagnosis.py",
       "rule": "invalid-argument-type",
       "count": 1
@@ -63,6 +58,61 @@
     {
       "file": "scripts/brain_synthesis_codex.py",
       "rule": "invalid-argument-type",
+      "count": 1
+    },
+    {
+      "file": "scripts/register_tasks.py",
+      "rule": "invalid-argument-type",
+      "count": 1
+    },
+    {
+      "file": "src/brain/alerts/scheduled.py",
+      "rule": "invalid-argument-type",
+      "count": 1
+    },
+    {
+      "file": "src/brain/core/__init__.py",
+      "rule": "unknown-argument",
+      "count": 1
+    },
+    {
+      "file": "src/brain/core/_audit.py",
+      "rule": "unknown-argument",
+      "count": 3
+    },
+    {
+      "file": "src/brain/ingest/pipeline_common.py",
+      "rule": "not-subscriptable",
+      "count": 1
+    },
+    {
+      "file": "src/brain/retrieval/rerank.py",
+      "rule": "not-iterable",
+      "count": 1
+    },
+    {
+      "file": "src/brain/runtime/backup.py",
+      "rule": "unresolved-attribute",
+      "count": 1
+    },
+    {
+      "file": "src/brain/update/channels.py",
+      "rule": "invalid-argument-type",
+      "count": 1
+    },
+    {
+      "file": "src/brain/update/rollback.py",
+      "rule": "invalid-argument-type",
+      "count": 1
+    },
+    {
+      "file": "src/brain/update/rollback.py",
+      "rule": "not-subscriptable",
+      "count": 3
+    },
+    {
+      "file": "src/brain/update/rollback.py",
+      "rule": "unresolved-attribute",
       "count": 1
     },
     {

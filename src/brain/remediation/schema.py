@@ -87,6 +87,8 @@ UNSUPPRESSIBLE_KEYS = frozenset({
     "synthesis-watchdog",
     "maintain:stale",
     "maintain:no-feed",
+    "maintain:never-ran",
+    "maintain:overdue",
     "maintain:unparseable-feed",
     "maintain:freshness-record-unwritten",
     "cos:sheet-heartbeat",

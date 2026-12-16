@@ -5,10 +5,9 @@ from __future__ import annotations
 import os
 import time
 
-from .. import classification as cls
 from . import _common as shared
-from .. import egress
 from ..retrieval import search_deadline
+from ..retrieval.decision_support import finalize_dossier as _finalize_dossier
 
 _emit = shared._emit
 _filter_dicts = shared._filter_dicts
@@ -22,6 +21,18 @@ _render_variant_block = shared._render_variant_block
 _render_explain_hit = shared._render_explain_hit
 _render_diagnose = shared._render_diagnose
 _capture_rerank_metadata = shared._capture_rerank_metadata
+
+
+def _care_warning(payload, ctx) -> str:
+    """Add ``care_warning`` to a JSON reply, and return the text line, only
+    when background care is known to have stopped; otherwise change nothing."""
+    from ..alerts.care import stopped_warning
+
+    warning = stopped_warning(ctx.core.vault, role=ctx.role)
+    if not warning:
+        return ""
+    payload["care_warning"] = warning
+    return f"WARNING: {warning}\n"
 
 
 def _search_hits(args, core, capture_enabled: bool):
@@ -235,6 +246,7 @@ def _run_search(args, ctx) -> int:
         surfaced,
         identity_redacted_ids,
     )
+    warning = _care_warning(payload, ctx)
     if args.json:
         if freshness:
             payload["freshness"] = freshness
@@ -245,7 +257,8 @@ def _run_search(args, ctx) -> int:
         _emit(
             None,
             False,
-            _render_search(
+            warning
+            + _render_search(
                 args,
                 payload,
                 surfaced,
@@ -293,7 +306,34 @@ def _run_diagnose(args, ctx) -> int:
     return 0
 
 
-def _render_dossier(decisions, sources, res, report, freshness) -> str:
+def _render_tensions(lines: list[str], h: dict) -> None:
+    for x in h.get("tensions", []):
+        ident = x.get("identity", "")
+        caveat = (
+            " [identity: %s — title/calendar-derived, weigh accordingly]" % ident
+            if ident and ident not in ("content-verified", "filename")
+            else ""
+        )
+        if x.get("review_eligible") is False:
+            rel = x.get("relation") or "held"
+            lines.append(
+                f"    -- newer source ({rel}, held): "
+                f"{x['id']} ({x['date']}){_own_mark(x)}{caveat}"
+            )
+        else:
+            lines.append(
+                f"    !! newer source post-dates this decision: "
+                f"{x['id']} ({x['date']}){_own_mark(x)}{caveat} — report the tension, "
+                f"never promote the proposal"
+            )
+        if _concealment_notice(x):
+            lines.append(_concealment_notice(x))
+
+
+def _render_dossier(
+    decisions, sources, res, report, freshness,
+    *, unconfirmed=None, outcome=None,
+) -> str:
     """The human dossier: decision layer, its tensions, then the sources.
 
     Split out of ``_run_dossier`` for the function-length ratchet when the
@@ -302,27 +342,31 @@ def _render_dossier(decisions, sources, res, report, freshness) -> str:
     printed nothing about hidden text. The notice is the ONE shared renderer,
     so every human surface says the same words.
     """
-    lines = [f"== decision layer ({len(decisions)}) =="]
+    lines: list[str] = []
+    if outcome and outcome.get("status") != "supported":
+        lines.append(f"== outcome: {outcome['status']} ({outcome.get('reason', '')}) ==")
+        if outcome.get("hint"):
+            lines.append(f"  {outcome['hint']}")
+    lines.append(f"== decision layer ({len(decisions)}) ==")
     for h in decisions:
         lines.append(
             f"  {h['id']}  ({h['classification']}){_own_mark(h)}  {h.get('date') or 'undated'}"
         )
         if _concealment_notice(h):
             lines.append(_concealment_notice(h))
-        for x in h.get("tensions", []):
-            ident = x.get("identity", "")
-            caveat = (
-                " [identity: %s — title/calendar-derived, weigh accordingly]" % ident
-                if ident and ident not in ("content-verified", "filename")
-                else ""
-            )
+        _render_tensions(lines, h)
+    if unconfirmed:
+        lines.append(f"== unconfirmed decision candidates ({len(unconfirmed)}) ==")
+        for h in unconfirmed:
+            reason = h.get("support_reason") or "unconfirmed"
+            title = f"  {h['title']}" if h.get("title") else ""
             lines.append(
-                f"    !! newer source post-dates this decision: "
-                f"{x['id']} ({x['date']}){_own_mark(x)}{caveat} — report the tension, "
-                f"never promote the proposal"
+                f"  {h['id']}  ({h['classification']}){_own_mark(h)}  "
+                f"{h.get('date') or 'undated'}{title}  [{reason}]"
             )
-            if _concealment_notice(x):
-                lines.append(_concealment_notice(x))
+            if _concealment_notice(h):
+                lines.append(_concealment_notice(h))
+            _render_tensions(lines, h)
     lines.append(f"== sources under consideration ({len(sources)}) ==")
     for h in sources:
         lines.append(
@@ -345,40 +389,26 @@ def _run_dossier(args, ctx) -> int:
 
     capture_enabled = querylog.capture_requested(role)
     capture_started = time.perf_counter() if capture_enabled else None
-    res = core.dossier(args.query, k=args.k)
-    decisions, drep = _filter_dicts(res["decisions"], args.max_tier)
-    sources, srep = _filter_dicts(res["sources"], args.max_tier)
-    egress.gate_dossier_tensions(decisions, sources)
-    # The targeted decision-layer probe can add a hit outside hybrid's normal
-    # pool; finalize post-egress identity over both layers so it stays unknown.
-    core.annotate_create_safety(args.query, decisions + sources, args.max_tier)
-    own_outputs = egress.own_outputs(sources)  # after annotate: copies carry the final rows
-    report = {
-        "total": drep["total"] + srep["total"],
-        "surfaced": drep["surfaced"] + srep["surfaced"],
-        "withheld": drep["withheld"] + srep["withheld"],
-        "withheld_unlabelled_default_deny": drep["withheld_unlabelled_default_deny"]
-        + srep["withheld_unlabelled_default_deny"],
-        "max_tier": args.max_tier,
-    }
-    if (
-        report["withheld"] > 0
-        and args.max_tier != cls.TIERS[-1]
-        and not shared._SUPPRESS_ELEVATION_HINT
-    ):
-        report["hint"] = (
-            f"{report['withheld']} note(s) withheld above the "
-            f"{args.max_tier} cap — re-run with a higher --max-tier."
-        )
-    freshness = _freshness_block(core, decisions + sources, args.max_tier)
-    payload = {
-        "query": res["query"],
-        "decisions": decisions,
-        "sources": sources,
-        "own_outputs": own_outputs,
-        "retired_excluded": res["retired_excluded"],
-        "egress": report,
-    }
+    try:
+        res = core.dossier(args.query, k=args.k, grade_support=False)
+    except TypeError:
+        res = core.dossier(args.query, k=args.k)
+    payload = _finalize_dossier(
+        core,
+        args.query,
+        res,
+        max_tier=args.max_tier,
+        gate_fn=_filter_dicts,
+        k=args.k,
+        include_egress_hint=True,
+        suppress_elevation_hint=shared._SUPPRESS_ELEVATION_HINT,
+        surface="cli",
+    )
+    decisions = payload["decisions"]
+    unconfirmed = payload.get("unconfirmed_decisions", [])
+    sources = payload["sources"]
+    report = payload["egress"]
+    freshness = _freshness_block(core, decisions + unconfirmed + sources, args.max_tier)
     if freshness:
         payload["freshness"] = freshness
     if capture_enabled and capture_started is not None:
@@ -387,7 +417,7 @@ def _run_dossier(args, ctx) -> int:
         # serializer still produces the bounded S03-compatible final-list
         # digest from its gated decision/source response.
         capture_top, capture_digest = querylog.projection_from_gated(
-            decisions + sources,
+            decisions + unconfirmed + sources,
         )
         querylog.capture_post_egress(
             vault=core.vault,
@@ -407,10 +437,18 @@ def _run_dossier(args, ctx) -> int:
             candidate_digest=capture_digest,
             max_tier=args.max_tier,
         )
+    warning = _care_warning(payload, ctx)
     if args.json:
         _emit(payload, True)
     else:
-        _emit(None, False, _render_dossier(decisions, sources, res, report, freshness))
+        _emit(
+            None,
+            False,
+            warning + _render_dossier(
+                decisions, sources, res, report, freshness,
+                unconfirmed=unconfirmed, outcome=payload.get("outcome"),
+            ),
+        )
     return 0
 
 

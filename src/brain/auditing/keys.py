@@ -154,12 +154,12 @@ def _legacy_import() -> Optional[bytes]:
     return None
 
 
-def _key_from_store():
+def _key_from_store(*, allow_legacy_import: bool = True):
     """The key file (importing it first if needed). A present file is final."""
     pem = _keystore.read_key("signing")
-    if pem is None:
+    if pem is None and allow_legacy_import:
         pem = _legacy_import()
-    else:
+    elif pem is not None:
         mismatch = _keystore.identity_mismatch("signing")
         if mismatch:
             raise _keystore.KeystoreError(
@@ -179,12 +179,12 @@ def _key_from_store():
     return key, source
 
 
-def resolve_signing_key():
+def resolve_signing_key(*, allow_legacy_import: bool = True):
     """Resolve the Ed25519 private key. Fail closed.
 
     Returns (private_key_obj, source_label): env PEM, key command (both ignored
-    in managed mode), key file, one-time legacy import. Raises KeyUnavailable if
-    nothing resolves. It never mints a key.
+    in managed mode), key file, one-time legacy import (when ``allow_legacy_import``
+    is True). Raises KeyUnavailable if nothing resolves. It never mints a key.
     """
     _require_crypto()
     # Managed endpoints ignore ad-hoc env/shell key custody.
@@ -196,7 +196,7 @@ def resolve_signing_key():
         if os.environ.get("BRAIN_AUDIT_KEY_CMD"):
             source = "env:BRAIN_AUDIT_KEY_CMD"
             return _load_private_key(_pem_from_cmd(os.environ["BRAIN_AUDIT_KEY_CMD"]), source), source
-    return _key_from_store()
+    return _key_from_store(allow_legacy_import=allow_legacy_import)
 
 
 def mint_key_file(pem: bytes) -> dict:

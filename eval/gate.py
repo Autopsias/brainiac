@@ -144,6 +144,27 @@ def corpus_drift_check(sc: dict, allow_drift: bool) -> int | None:
     return None
 
 
+def capture_counts_check(sc: dict) -> int | None:
+    """EV-01: print the four capture counts per side; exit 2 (ERROR) when either
+    run recorded a query error. A count the capture never recorded (legacy
+    baseline) prints `unknown` and does not block paired scoring."""
+    cc = sc.get("capture_counts") or {}
+    errs = []
+    for side in ("current", "new"):
+        c = cc.get(side) or {}
+        print(f"capture counts {side}: " + " ".join(
+            f"{k}={'unknown' if c.get(k) is None else c[k]}"
+            for k in ("n_queries", "n_error", "n_empty", "n_capped")))
+        if (c.get("n_error") or 0) > 0:
+            errs.append(f"{side} n_error={c['n_error']}")
+    if errs:
+        print("ERROR: query errors recorded in capture (" + ", ".join(errs) +
+              ") — scores over a run with failed queries are not trustworthy. "
+              "This is NOT a pass; fix the failing queries and re-capture.")
+        return 2
+    return None
+
+
 def _paired_deltas(pq: dict) -> tuple[list[str], np.ndarray]:
     cur, new = pq.get("current", {}), pq.get("new", {})
     ids = sorted(set(cur) & set(new))
@@ -503,6 +524,10 @@ def main() -> int:
     args = _build_parser().parse_args()
 
     sc = json.loads(Path(args.scorecard).read_text(encoding="utf-8"))
+
+    counts_exit = capture_counts_check(sc)
+    if counts_exit is not None:
+        return counts_exit
 
     drift_exit = corpus_drift_check(sc, args.allow_drift)
     if drift_exit is not None:

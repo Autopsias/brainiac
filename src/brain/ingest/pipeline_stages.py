@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from typing import Callable
 
 from . import handlers as H
@@ -28,6 +29,7 @@ def sweep_stage(record: DrainRecord) -> DrainRecord:
         vault=record.vault,
         quarantine_dir=record.quarantine_dir,
         failures=record.failures,
+        report=record.report,
     )
     return record
 
@@ -36,7 +38,10 @@ def claim_stage(record: ClaimRecord) -> ClaimRecord:
     """Acquire the atomic processing claim."""
     record.claimed = files.claim_path(record.path, record.drain.processing_dir)
     if record.claimed is None:
-        record.append("skipped", {"file": record.path.name, "reason": "claimed_elsewhere"})
+        # The source is gone only when another worker took it; a move that
+        # failed leaves it in the inbox, and that is a failed import.
+        reason = "claim_failed" if os.path.lexists(record.path) else "claimed_elsewhere"
+        record.append("skipped", {"file": record.path.name, "reason": reason})
         record.terminal = True
     return record
 
@@ -67,7 +72,10 @@ def nofollow_read_stage(record: ClaimRecord) -> ClaimRecord:
             "irregular_entry",
             [str(exc)],
         )
-        record.append("quarantined", {"file": record.claimed.name, "reason": "irregular_entry"})
+        entry = {"file": record.claimed.name, "reason": "irregular_entry"}
+        if isinstance(exc, files.ReadFailed):
+            entry["failed"] = True
+        record.append("quarantined", entry)
         record.terminal = True
         return record
     record.original_bytes = original_bytes
@@ -199,11 +207,13 @@ def tierguard_stage(record: ClaimRecord) -> ClaimRecord:
     )
     if record.deliverable:
         record.drain.lane.declare_tier(record)
-    if record.tier_floor:
-        from ..classification import rank as _tier_rank
+    from ..classification import rank as _tier_rank
 
-        if _tier_rank(record.tier_floor) > _tier_rank(str(record.meta["classification"])):
-            record.meta["classification"] = record.tier_floor
+    # The file's own declared label is a floor too, applied AFTER the lane's
+    # tier so neither the Internal default nor a sidecar can store it lower.
+    for floor in (record.tier_floor, common.declared_classification(record.result.markdown)):
+        if floor and _tier_rank(floor) > _tier_rank(str(record.meta["classification"])):
+            record.meta["classification"] = floor
     record.verdict = record.drain.guard.verdict(
         record.linked_markdown,
         str(record.meta["classification"]),

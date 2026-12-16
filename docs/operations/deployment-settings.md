@@ -62,6 +62,7 @@ compared, because launchd jobs can run without `$USER`.
 | `BRAIN_ROUTINES_MANIFEST` | path | `"""Resolve the task manifest: explicit > ``$BRAIN_ROUTINES_MANIFEST`` >` | src/brain/init.py:126 |
 | `BRAIN_RUNTIME_DIR` | a folder | `export BRAIN_RUNTIME_DIR="${BRAIN_RUNTIME_DIR:-$BRAIN_VAULT/.brain}"` | scripts/vm-boundary-probe.sh:32 |
 | `BRAIN_SNAPSHOT_DIR` | a folder | `override = os.environ.get("BRAIN_SNAPSHOT_DIR")` | src/brain/config.py:400 |
+| `BRAIN_SYNTHESIS` | `off` or `on`: decline or accept the weekly paid synthesis task (macOS) | `case "${BRAIN_SYNTHESIS:-}" in` | scripts/install-brief-mac.sh:230 |
 | `BRAIN_SYNTHESIS_BRAIN_BIN` | path to the brain binary | `BRAIN_BIN="${BRAIN_SYNTHESIS_BRAIN_BIN:-$(command -v brain \|\| true)}"` | scripts/brain-synthesis.sh:31 |
 | `BRAIN_SYNTHESIS_STATE` | a state file path | `# metered cost into health-history.jsonl. Honors $BRAIN_SYNTHESIS_STATE (the` | scripts/brain-synthesis.sh:468 |
 | `BRAIN_UPDATE_ENGINE_ONLY` | update mode switch | `if os.environ.get('BRAIN_UPDATE_ENGINE_ONLY') == '1':` | src/brain/update.py:335 |

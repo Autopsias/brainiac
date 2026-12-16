@@ -292,8 +292,18 @@ class BrainIndex:
     _vault_fingerprint = staticmethod(LifecycleService._vault_fingerprint)
     _vault_fingerprint_projection = staticmethod(LifecycleService._vault_fingerprint_projection)
 
-    def rebuild(self, vault: Path, *, json_mode: bool = False) -> dict[str, Any]:
-        return self._lifecycle.rebuild(vault, json_mode=json_mode)
+    def rebuild(
+        self,
+        vault: Path,
+        *,
+        json_mode: bool = False,
+        signed_hashes: dict[str, str] | None = None,
+        dispositions: dict[str, dict] | None = None,
+    ) -> dict[str, Any]:
+        return self._lifecycle.rebuild(
+            vault, json_mode=json_mode,
+            signed_hashes=signed_hashes, dispositions=dispositions,
+        )
 
     def _discard_staging(self, tmp_path: Path, manifest_path: Path) -> None:
         return self._lifecycle._discard_staging(tmp_path, manifest_path)
@@ -313,8 +323,10 @@ class BrainIndex:
         *,
         resume: '_ResumeState | None' = None,
         json_mode: bool = False,
+        guard: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        return self._lifecycle._rebuild_impl(vault, resume=resume, json_mode=json_mode)
+        return self._lifecycle._rebuild_impl(
+            vault, resume=resume, json_mode=json_mode, guard=guard)
 
     def sync(
         self,

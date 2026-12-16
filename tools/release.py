@@ -93,7 +93,7 @@ def _version_key(v: str):
         from packaging.version import Version
 
         return Version(v)
-    except Exception:
+    except Exception:  # noqa: BLE001 — falls back to a leading X.Y.Z integer tuple, or (0, 0, 0)
         m = re.match(r"^(\d+)\.(\d+)\.(\d+)", v)
         if m:
             return tuple(int(x) for x in m.groups())

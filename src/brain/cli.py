@@ -205,6 +205,11 @@ def build_parser(
         help="trust role (default: $BRAIN_ROLE or host). 'vm' = read+draft only: "
         "the host-broker commands are refused and the index opens read-only.",
     )
+    parser.add_argument(
+        "--alert-key",
+        default=None,
+        help="static alert key when running an offered rescue action (or $BRAIN_ALERT_KEY)",
+    )
     subparsers = parser.add_subparsers(dest="cmd", required=True)
     for parser_group in PARSER_GROUPS:
         parser_group.add_parser(subparsers)
@@ -326,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
             return rc
     try:
         return _main(argv)
-    except Exception as exc:  # H-4: top-level guard -- never a raw traceback
+    except Exception as exc:  # H-4: top-level guard -- never a raw traceback  # noqa: BLE001 — top-level guard: prints the error, no traceback, returns 3
         raw_args = argv if argv is not None else sys.argv[1:]
         as_json = "--json" in raw_args
         _emit(
@@ -386,6 +391,53 @@ def _refuse_vm_command(args: Any, role: str, config: Any) -> int | None:
     return 4
 
 
+_INTERVENTION_CMD_MAP: dict[str, str] = {
+    "rebuild": "rebuild",
+    "update": "update",
+    "restore": "restore",
+    "restore-index": "restore",
+    "maintain": "maintain",
+    "repair": "repair",
+    "warmup": "repair",
+}
+
+
+def _maybe_record_intervention(args: Any, role: str, config: Any, core: Any) -> None:
+    """Record one non-scheduled, non-dry-run rescue intervention (command class + day only)."""
+    import os as _os
+    from pathlib import Path as _Path
+
+    if role == config.ROLE_VM:
+        return
+    cmd_class = _INTERVENTION_CMD_MAP.get(getattr(args, "cmd", ""))
+    if cmd_class is None:
+        return
+    if (_os.environ.get("BRAIN_AUTO_UPDATE") == "1"
+            or _os.environ.get("BRAIN_SCHEDULED") == "1"
+            or _os.environ.get("BRAIN_SETUP_IN_PROGRESS") == "1"):
+        return
+    if any(
+        getattr(args, flag, False)
+        for flag in ("dry_run", "check", "check_only", "verify_only", "status", "list")
+    ):
+        return
+    try:
+        vault = (
+            _Path(core.vault)
+            if core is not None and getattr(core, "vault", None)
+            else config.vault_root(getattr(args, "vault", None), allow_missing=True)
+        )
+        if not vault:
+            return
+        from .maintenance import healthlog as _hlog
+
+        _hlog.record_intervention(_Path(vault), cmd_class)
+        alert_key = getattr(args, "alert_key", None) or _os.environ.get("BRAIN_ALERT_KEY")
+        _hlog.record_alert_action(_Path(vault), command_class=cmd_class, alert_key=alert_key)
+    except Exception:  # noqa: BLE001 — local count logging must never fail a CLI command
+        pass
+
+
 def _merge_hook_runtime_groups(
     base_groups: dict[str, Any],
     base_coreless: frozenset[str],
@@ -442,7 +494,7 @@ def _main(argv: list[str] | None = None) -> int:
         if args.cmd not in coreless:
             try:
                 core = _make_core(args, role)
-            except Exception as exc:  # pragma: no cover - construction is cheap/stable
+            except Exception as exc:  # pragma: no cover - construction is cheap/stable  # noqa: BLE001 — prints the init error and returns 3
                 as_json = getattr(args, "json", False)
                 _emit({"error": type(exc).__name__, "detail": str(exc)} if as_json else f"init failed: {exc}", as_json)
                 return 3
@@ -473,6 +525,8 @@ def _main(argv: list[str] | None = None) -> int:
         raise
     finally:
         _common._SUPPRESS_ELEVATION_HINT = False
+    if rc == 0:
+        _maybe_record_intervention(args, role, config, core)
     withhold, held = _crr.settle_for(core, role, args, started)
     if withhold:
         print(_crr.refusal(args.cmd), file=sys.stderr)

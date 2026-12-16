@@ -45,14 +45,14 @@ def _open_workbooks(path: Path) -> tuple[Any, Any | None] | ExtractResult:
         return bomb
     try:
         values = openpyxl.load_workbook(str(path), data_only=True, read_only=True)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — quarantines the file as xlsx_extraction_error, admitting no text
         return ExtractResult.quarantine(
             "xlsx_extraction_error",
             warnings=[f"{type(exc).__name__}: {exc}"],
         )
     try:
         formulas = openpyxl.load_workbook(str(path), data_only=False, read_only=True)
-    except Exception:  # fail-open: formulas are optional; cached values were already read
+    except Exception:  # fail-open: formulas are optional; cached values were already read  # noqa: BLE001 — logs and continues without formulas
         logger.debug("xlsx formula workbook could not be opened; formulas skipped", exc_info=True)
         formulas = None
     return values, formulas
@@ -100,7 +100,7 @@ def _render_workbooks(values: Any, formulas: Any | None) -> ExtractResult:
             formula_sheet = formulas[name] if formulas is not None else None
             rows = _sheet_rows(values[name], formula_sheet, name, warnings)
             sections.append(f"## Sheet: {name}\n\n" + rows_to_markdown(rows))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — quarantines the file as xlsx_extraction_error, admitting no text
         return ExtractResult.quarantine(
             "xlsx_extraction_error",
             warnings=[f"{type(exc).__name__}: {exc}"],

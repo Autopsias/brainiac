@@ -35,7 +35,7 @@ def _inventory(
         zone = relative.split("/", 1)[0]
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logs a warning and treats the note as empty so the inventory loop continues
             logging.getLogger(__name__).warning("migration: unreadable note, treating as empty: %s", exc)
             text = ""
         frontmatter, body = split_frontmatter(text)

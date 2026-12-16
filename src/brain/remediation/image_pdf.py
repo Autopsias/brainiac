@@ -124,7 +124,7 @@ def image_pdf(fh: BinaryIO, source: Path, reason: str) -> bytes | None:
             images[0].save(buf, "PDF", save_all=True,
                            append_images=images[1:], resolution=200)
             return buf.getvalue()
-    except Exception:  # coverage-audit: no conversion; the original is copied as before
+    except Exception:  # coverage-audit: no conversion; the original is copied as before  # noqa: BLE001 — logs a warning and returns None, so the original is copied
         logger.warning("extract_retry: image-PDF conversion failed for %s",
                        source.name, exc_info=True)
         return None

@@ -36,7 +36,7 @@ def _open_document(path: Path) -> Any | ExtractResult:
         return bomb
     try:
         return docx.Document(str(path))
-    except Exception as exc:  # coverage-audit: quarantines; no text is admitted, so none is claimed
+    except Exception as exc:  # coverage-audit: quarantines; no text is admitted, so none is claimed  # noqa: BLE001 — quarantines the file as docx_extraction_error, admitting no text
         return ExtractResult.quarantine(
             "docx_extraction_error",
             warnings=[f"{type(exc).__name__}: {exc}"],
@@ -56,7 +56,7 @@ def _render_document(document: Any) -> ExtractResult:
         warnings)
     try:
         parts = _document_parts(document, admitted)
-    except Exception as exc:  # coverage-audit: quarantines, never swallows
+    except Exception as exc:  # coverage-audit: quarantines, never swallows  # noqa: BLE001 — quarantines the file as docx_extraction_error, admitting no text
         return ExtractResult.quarantine(
             "docx_extraction_error",
             warnings=[f"{type(exc).__name__}: {exc}"],

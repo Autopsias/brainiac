@@ -863,8 +863,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "441579022b39b9353c2968032963b0afd78a9b3c",
-      "content_sha256": "391188b58ab56db7bead90f9bbce13b829ece589e9b6234727b9e456228c37cf"
+      "skill_md_git_blob": "89463f661d398aae760edf708520543e4d3a1ce2",
+      "content_sha256": "ea66300d2918395ff906211c938308444bf809b8ab84d27144a6e963a008aafc"
     },
     {
       "skill": "brain-inbox",
@@ -908,8 +908,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "d6224d52e58a586dfbefc1a12b1f1484839c2838",
-      "content_sha256": "d173407ef07b8a37b65efbe72ccae187d565b8fceca7f593b1a4ae8138a7cc0e"
+      "skill_md_git_blob": "9af72a0ab58bf85d3525af8003c79a16d4fab321",
+      "content_sha256": "20e5dc1d2826119f20f41e41a8812fd6bd2b735f3481f050bd955db2717eb8d4"
     },
     {
       "skill": "overlay-style",

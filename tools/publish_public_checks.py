@@ -13,7 +13,10 @@ import shutil
 import sys
 import tarfile
 import tempfile
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    import tomli as tomllib  # type: ignore[no-redef]  # ty: ignore[unresolved-import]
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))

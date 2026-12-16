@@ -434,8 +434,10 @@ def _control_file_deny(own_hit: str) -> int:
         f"brainiac-egress-guard: this call names the guard's own control files "
         f"({own_hit}) — REFUSING.\n"
         "  The engine pin, the workspace registry and the session union decide "
-        "what this guard trusts, so a session may not write them. Change them "
-        "OUTSIDE a session, or re-run `brain install-hook`."
+        "what this guard trusts, so a session may not name them in a shell "
+        "call, even to read. Read a file there with the Read tool; run or test "
+        "a hook from its source copy in the repository that deploys it. Change "
+        "them OUTSIDE a session, or re-run `brain install-hook`."
     )
 
 

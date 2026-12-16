@@ -42,5 +42,5 @@ def read_member_bounded(raw: bytes, info: zipfile.ZipInfo) -> Optional[bytes]:
         else:
             return None
         return data if zlib.crc32(data) == info.CRC else None
-    except Exception:  # OSError (bz2), LZMAError, ZstdError, struct.error, ImportError: all "unreadable"
+    except Exception:  # OSError (bz2), LZMAError, ZstdError, struct.error, ImportError: all "unreadable"  # noqa: BLE001 — returns None, so the member counts as unreadable
         return None

@@ -15,7 +15,7 @@ context (who controls the input), not a blanket license for the pattern.
 ## 1 · `subprocess.run(cmd, shell=True, ...)` — `audit.py` / `encryption.py`
 
 **Where:** `src/brain/auditing/keys.py::_pem_from_cmd` (signing-key custody via
-`$BRAIN_AUDIT_KEY_CMD`) and `src/brain/encryption.py::resolve_encryption_key`
+`$BRAIN_AUDIT_KEY_CMD`) and `src/brain/security/encryption.py::resolve_encryption_key`
 (encryption-key custody via `$BRAIN_ENCRYPTION_KEY_CMD`).
 
 **Scanner class:** command injection via `shell=True` (bandit B602 / ruff
@@ -101,14 +101,14 @@ rationale.
 
 ## 4 · Path-traversal / tar-extraction hardening (for context, not a false positive)
 
-Unlike the three patterns above, `src/brain/backup.py::restore_backup`'s tar
+Unlike the three patterns above, `src/brain/runtime/backup.py::restore_backup`'s tar
 extraction is a **confirmed real finding**, hardened (not suppressed) in the
 same pass that produced this document: unvalidated `tarfile.extractall()` is a
 classic path-traversal / symlink-escape vector. The fix uses the stdlib
 `filter="data"` extraction filter (Python 3.12+, backported to the 3.8.17 /
 3.9.17 / 3.10.12 / 3.11.4+ security-release lines) with a manual
 file-or-directory-only + traversal-check fallback for older interpreters. See
-`src/brain/backup.py` and `tests/test_backup_restore.py`
+`src/brain/runtime/backup.py` and `tests/test_backup_restore.py`
 (`test_restore_rejects_symlink_member_escaping_dest*`) for the fix and its
 test coverage. Listed here only so a reader of this document doesn't wonder
 why tar extraction *isn't* in the false-positive list above.

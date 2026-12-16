@@ -119,7 +119,7 @@ def _derived_audit_log(vault: str, *, take_override: bool = False) -> str:
             return str(_vp.default_audit_log(vault).absolute())
         own = _vp.default_index_dir(_vp.vault_root(vault))
         return str((own / _LOG_NAME).absolute())
-    except Exception:  # fail-open: an unrecorded path makes the key import refuse
+    except Exception:  # fail-open: an unrecorded path makes the key import refuse  # noqa: BLE001 — returns "" as the derived audit-log path
         return ""
 
 
@@ -183,7 +183,7 @@ def _signed_by(line: str, public_key) -> Optional[dict]:
         signed = {k: v for k, v in entry.items() if k != "sig"}
         public_key.verify(base64.urlsafe_b64decode(entry["sig"] + "=="),
                           _canonical(signed).encode("utf-8"))
-    except Exception:  # any parse or signature failure means "not signed by this key"
+    except Exception:  # any parse or signature failure means "not signed by this key"  # noqa: BLE001 — fail closed: returns None, so the entry counts as not signed
         return None
     return entry
 

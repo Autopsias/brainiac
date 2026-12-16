@@ -45,7 +45,7 @@ def _target_rel_path(core: Any, note: Any, note_id: str, promotion_path) -> str:
     """
     try:
         row = core.index.get(note_id)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logs a warning and sets row=None so the disk-path fallback decides
         logging.getLogger(__name__).warning("draft_update: index lookup failed; target reported missing: %s", exc)
         row = None
     raw_path = str((row or {}).get("path") or "")

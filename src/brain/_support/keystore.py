@@ -13,6 +13,7 @@ import contextlib
 import ctypes
 import errno
 import hashlib
+import importlib
 import json
 import logging
 import os
@@ -511,7 +512,9 @@ def legacy_credential_manager(service: str, account: str) -> Optional[bytes]:
     if not sys.platform.startswith("win") or _no_legacy_store():
         return None
     try:
-        import keyring  # type: ignore
+        # import_module, not `import`: keyring is a Windows-only extra, so a static
+        # `import` needs a suppression that is unused wherever keyring is installed.
+        keyring = importlib.import_module("keyring")
     except ImportError as exc:  # a Windows dependency: its absence hides the old key
         raise KeystoreError(
             "cannot read Credential Manager: the `keyring` package is missing. "
@@ -590,7 +593,7 @@ def record_key_use(kind: str, source: str) -> None:
                 "source": source,
                 "time": datetime.now(timezone.utc).isoformat(timespec="seconds")}
             write_json(path, data)
-    except Exception:  # fail-open: the record is a diagnostic, not custody
+    except Exception:  # fail-open: the record is a diagnostic, not custody  # noqa: BLE001 — logs a warning and returns; the signing is not failed
         logger.warning("key-use record not written", exc_info=True)
 
 

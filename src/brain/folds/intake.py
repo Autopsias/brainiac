@@ -71,7 +71,7 @@ class IntakeFoldsService(CoreBound):
                         f"into inbox/ (age>{sweep_age}d)",
                     )
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     f"workspace sweep failed: {exc}",
@@ -91,7 +91,7 @@ class IntakeFoldsService(CoreBound):
             from ..setup import provision as _provision
             _provision.maintain_fold(
                 run.results, run.auto_fixed, run.action_required)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     f"provision drain failed: {exc}",

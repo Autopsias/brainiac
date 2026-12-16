@@ -126,9 +126,10 @@ ENGINE_ASSETS_DIR = REPO_ROOT / "src" / "brain" / "_assets"
 
 # Repo-relative files shipped in the wheel. Directories are copied whole.
 ENGINE_ASSET_FILES = [
-    "AGENTS.md", "routines/manifest.json",
+    "AGENTS.md", "docs/retrieval-knobs.md", "routines/manifest.json",
     # task registration (registrar + BOTH host tasks' installer surface — host budget = 2):
     "scripts/register_tasks.py", "scripts/install-brief-mac.sh", "scripts/install-brief-windows.ps1",
+    "scripts/install-brief-linux.sh",
     "scripts/brain-brief-mac.plist", "scripts/brain-brief.sh",
     "scripts/brain-synthesis.sh", "scripts/brain_synthesis_codex.py",
     "scripts/brain-synthesis-mac.plist", "scripts/shorten_long_note_ids.py",

@@ -12,6 +12,21 @@ live on a persistent machine, the host. A sandbox such as Cowork can hold
 skills but never the engine or the vault, because nothing inside it survives
 the session. The full model is in [`new-owner.md`](./new-owner.md).
 
+## Recommended: let your assistant install it
+
+You type no terminal command. Open Claude Desktop's **Code tab** (or any
+assistant that can run commands), and paste the two-line prompt from
+[`LLM-INSTALL.md`](LLM-INSTALL.md). Or add the plugin under Customize ›
+Plugins and say "install brainiac". The assistant asks once before the first
+write. It lists what changes, the download size (about 563 MB) and the
+scheduled jobs, and asks separately about the weekly synthesis, which can cost
+money. It ends with a search through your client. Your profile questions are
+optional.
+
+Without such an assistant, use the install script ([Path C](#path-c--codex) on
+macOS or Linux, [Path E](#path-e--windows-powershell) on Windows). **That route
+needs a terminal.**
+
 ## Pick your platform
 
 | I use... | Follow |
@@ -84,6 +99,11 @@ account copy changes only when you press Update in Customize › Plugins.
 
    Add `brainiac-extras` the same way for the optional maintenance skills.
 
+**Import or index?** *Indexing* reads notes where they are, inside your vault.
+*Import* copies another folder into the vault and leaves the original alone.
+Import labels each copy `Internal` (emails `MNPI`), unless its own header says
+something higher, which it keeps.
+
 **Already have a folder of Markdown notes?** `brain init --full --import-from
 <dir>` stages a copy into `vault/inbox/` and runs the ingest. It prints a
 dry-run manifest first; add `--yes` to run it. Host only.
@@ -95,6 +115,47 @@ non-empty vault. Run `brain rebuild` once.
 the installer for the dev path: `./install.sh --dev` makes an editable install
 from the checkout. For the plugins, `/plugin marketplace add ~/brainiac`
 (a local path) works with no network access.
+
+### When background care has stopped
+
+Setup registers one background job that indexes new files and repairs what
+it can, about once an hour. When that job is **known** to have stopped on
+this computer, Brainiac shows one warning:
+
+> Background care has stopped, so files added since then may not be
+> searchable yet. Search still works on what was already indexed. To fix it,
+> ask your assistant to re-run Brainiac setup.
+
+"Known" means all of these are true, checked at the moment you look:
+
+- the job is still installed, and its registration record can be read;
+- the job has not succeeded in over 2 hours of use. Time asleep or switched
+  off does not count;
+- no run is going now, and none ended in the last 2 hours of use.
+
+The warning appears in:
+
+- `brain status` (a `WARNING:` line; `--json` has a `care_warning` field);
+- `brain exceptions`, `--open`, and `--text`. `--text` replaces "Nothing
+  needs you" with the warning while keeping the saved page untouched;
+  `--open` opens the saved page and prints the warning in command output;
+- `brain search` and `brain dossier`, as a first `WARNING:` line or a
+  `care_warning` field with `--json`;
+- search, dossier, `exceptions`, and `inbox` replies through the desk
+  connector (`brain-mcp`), as a `care_warning` field.
+
+In every other case nothing is added and the output is unchanged. It stays
+silent in these cases, even if the job has stopped:
+
+- **Cowork VM** (`--role vm`): it cannot see the host's job or awake time;
+- **Windows**: it has no awake clock, so a long sleep would look like a stop;
+- a job record is missing or cannot be read;
+- the job was removed from this computer;
+- the job still runs to its end, but its indexing fails;
+- another program blocks the job from writing.
+
+**No warning does not prove the job runs.** `brain alerts` remains the full
+check.
 
 ### Updating
 
@@ -199,8 +260,9 @@ git clone https://github.com/Autopsias/brainiac.git ~/brainiac
 ```
 
 The skills load from `~/brainiac/.agents/skills/` when Codex's working
-directory sees that checkout. `brain connect --client codex` adds the
-brain-usage block to a project's `AGENTS.md`. For a guided install driven by
+directory sees that checkout. `brain connect --client codex --target <folder>`
+adds the brain-usage block to that folder's `AGENTS.md`; start Codex in that
+folder, which holds `vault/`. For a guided install driven by
 Codex itself, see the Codex appendix in [`ai-install.md`](./ai-install.md).
 
 ---
@@ -209,7 +271,8 @@ Codex itself, see the Codex appendix in [`ai-install.md`](./ai-install.md).
 
 Same engine install as Path C, then `brain init --full --apply` as above.
 Gemini CLI reads `AGENTS.md` through its `contextFileName` setting;
-`brain connect --client gemini` writes that setting for a project. The
+`brain connect --client gemini --target <folder>` writes that setting and the
+`AGENTS.md` block it names; start Gemini CLI in that folder. The
 per-client table is in [`../harness-wiring.md`](../harness-wiring.md).
 
 ---
@@ -274,7 +337,9 @@ Path C or Path E. Full contract:
 Requires an engine install first (Path A, C, E or F). The Chat tab cannot run
 a command, so it talks to the engine already on your machine.
 
-1. Check that `brain --version` works in a terminal.
+1. Ask the assistant that installed the engine to confirm it with
+   `brain --version`. You type nothing: if the engine is missing, the extension
+   itself reports *Install the engine first*.
 2. Download `brainiac.mcpb` from the
    [latest release](https://github.com/Autopsias/brainiac/releases/latest)
    and double-click it, or use Settings › Extensions › Advanced settings ›

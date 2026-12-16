@@ -359,8 +359,8 @@ class BrainCore:
     def bases_query(self, filters: dict[str, str] | None=None, *, k: int=50, latest_only: bool=False, as_of: str | None=None) -> list[dict[str, Any]]:
         return self._core_retrieval_svc.bases_query(filters, k=k, latest_only=latest_only, as_of=as_of)
 
-    def dossier(self, query: str, k: int=12) -> dict[str, Any]:
-        return self._core_retrieval_svc.dossier(query, k)
+    def dossier(self, query: str, k: int=12, *, grade_support: bool=True) -> dict[str, Any]:
+        return self._core_retrieval_svc.dossier(query, k, grade_support=grade_support)
 
     def graph_expand(self, seeds: list[str], *, depth: int=2, k: int=10, use_ppr: bool=True, use_inferred: bool=False, max_tier: str | None=None) -> dict[str, Any]:
         return self._core_retrieval_svc.graph_expand(seeds, depth=depth, k=k, use_ppr=use_ppr, use_inferred=use_inferred, max_tier=max_tier)
@@ -494,8 +494,9 @@ class BrainCore:
     def backup(self, dest_dir: str | Path, *, encrypt: bool=True) -> dict[str, Any]:
         return self._core_audit_svc.backup(dest_dir, encrypt=encrypt)
 
-    def restore(self, archive: str | Path, dest_dir: str | Path) -> dict[str, Any]:
-        return self._core_audit_svc.restore(archive, dest_dir)
+    def restore(self, archive: str | Path, dest_dir: str | Path, *,
+                audit_log: str | Path | None=None) -> dict[str, Any]:
+        return self._core_audit_svc.restore(archive, dest_dir, audit_log=audit_log)
 
     # --- CoreBriefingService (core._briefing) ---
 
@@ -517,8 +518,8 @@ class BrainCore:
     def digest_html(self, *, days: int=7, max_tier: str=classification.VM_DEFAULT_MAX_TIER, today: Any=None) -> dict[str, Any]:
         return self._core_briefing_svc.digest_html(days=days, max_tier=max_tier, today=today)
 
-    def health_report(self, *, today: Any=None) -> dict[str, Any]:
-        return self._core_briefing_svc.health_report(today=today)
+    def health_report(self, *, today: Any=None, days: int | None = None) -> dict[str, Any]:
+        return self._core_briefing_svc.health_report(today=today, days=days)
 
     def graph_report(self, *, today: Any=None) -> dict[str, Any]:
         return self._core_briefing_svc.graph_report(today=today)
@@ -821,11 +822,11 @@ class BrainCore:
     def health_history_fold(self, run: MaintenanceRun) -> None:
         return self._reporting_folds_svc.health_history_fold(run)
 
-    def _read_health_trend(self, run: MaintenanceRun) -> list[dict[str, Any]]:
-        return self._reporting_folds_svc._read_health_trend(run)
+    def _read_health_trend(self, run: MaintenanceRun, *, current_record: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        return self._reporting_folds_svc._read_health_trend(run, current_record=current_record)
 
-    def _fire_health_notifications(self, run: MaintenanceRun, trend_findings: list[dict[str, Any]]) -> list[str]:
-        return self._reporting_folds_svc._fire_health_notifications(run, trend_findings)
+    def _fire_health_notifications(self, run: MaintenanceRun, trend_findings: list[dict[str, Any]], *, eval_out: dict[str, Any] | None = None) -> list[str]:
+        return self._reporting_folds_svc._fire_health_notifications(run, trend_findings, eval_out=eval_out)
 
     def finalize_maintenance_fold(self, run: MaintenanceRun) -> dict[str, Any]:
         return self._reporting_folds_svc.finalize_maintenance_fold(run)

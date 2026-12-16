@@ -178,10 +178,62 @@ class CoreAuditService(CoreBound):
         self._host._require_host("create an off-device backup")
         from ..runtime import backup as _backup
 
-        return _backup.create_backup(self._host.vault, Path(dest_dir), encrypt=encrypt).to_dict()
-    def restore(self, archive: str | Path, dest_dir: str | Path) -> dict[str, Any]:
-        """Restore (and decrypt) a backup archive into ``dest_dir``."""
+        from functools import partial
+
+        from ..lock import vault_writer_lock
+
+        assert self._host.audit is not None  # _require_host: host cores carry a chain
+        # The caller may run a non-default log (core/__init__.py), so pass the live one.
+        # The writer lock makes notes and history one moment, as the scheduled path does.
+        return _backup.create_backup(
+            self._host.vault, Path(dest_dir), encrypt=encrypt,
+            audit_log=self._host.audit.log_path,
+            snapshot_lock=partial(vault_writer_lock, self._host.vault, verb="backup")).to_dict()
+    def restore(self, archive: str | Path, dest_dir: str | Path, *,
+                audit_log: str | Path | None = None) -> dict[str, Any]:
+        """Restore (and decrypt) a backup archive into the empty folder ``dest_dir``.
+
+        The archived audit chain goes to ``audit_log`` (default: the new vault's
+        own log). Refuses anything that would share this vault's log or index."""
         self._host._require_host("restore a backup")
+        from .. import audit as _audit_mod
         from ..runtime import backup as _backup
 
-        return _backup.restore_backup(Path(archive), Path(dest_dir))
+        assert self._host.audit is not None
+        log = Path(audit_log) if audit_log else None
+        # Resolve signing key without silently importing legacy OS keychain creds.
+        # Archives with signed history require it; legacy archives without history do not.
+        try:
+            pub_pem: bytes | None = _audit_mod.public_key_pem(allow_legacy_import=False)
+        except Exception:  # noqa: BLE001 — checked below if archive carries signed history
+            pub_pem = None
+        res = _backup.restore_backup(
+            Path(archive), Path(dest_dir), audit_log=log,
+            source_vault=Path(self._host.vault), source_audit_log=self._host.audit.log_path,
+            source_index=self._host.index.db_path, public_key_pem=pub_pem)
+        restored_dest = Path(res["dest"])
+        res["next_steps"] = [
+            f"to use the restored folder as your notes folder, point Brainiac at {restored_dest} "
+            f"(`brain --vault {restored_dest} status`)",
+            "scheduled backups are OFF for the restored folder; turn them on with "
+            f"`brain --vault {restored_dest} backup --schedule --dest <folder> --keys-copied`; "
+            "the earlier copies on that disk stay visible to it"]
+        # Index the restored vault so search and dossier answer at once. The files
+        # are already safe, so a failed index build is reported, never raised.
+        try:  # type(self._host): the BrainCore class, without an import cycle
+            from .. import config
+
+            # the restored vault mints a fresh id; re-check it cannot open the live index
+            if _backup._same_path(config.index_path(restored_dest), self._host.index.db_path):
+                raise ValueError("the restored vault would share the active vault's index")
+            restored = type(self._host)(vault=restored_dest, audit_log=log, role="host")
+            if res.get("restored_from"):  # the earlier copies stay this folder's copies
+                _backup.write_lineage(restored_dest, res["restored_from"])
+            if res.get("audit_log") and restored.audit is not None:
+                res["audit_log"] = str(restored.audit.log_path)  # after the vault-id move
+            built = restored.rebuild()
+            res["index"] = {k: v for k, v in built.items() if isinstance(v, (int, str, bool))}
+        except Exception as exc:  # noqa: BLE001 — the restore itself succeeded; say how to finish
+            res["index_error"] = (f"{type(exc).__name__}: {exc}; run "
+                                  f"`brain --vault {restored_dest} sync` to build the index")
+        return res

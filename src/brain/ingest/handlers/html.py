@@ -125,7 +125,7 @@ def _extract_text(raw_html: str, seen: Callable[[str], None] | None = None) -> t
         # fall through to stdlib if lxml produced nothing
     except ImportError:  # coverage-audit: lxml absent; the stdlib walk below reads the same bytes
         pass  # lxml not installed — stdlib fallback below
-    except Exception as exc:  # coverage-audit: warns, and the stdlib walk below reads the same bytes
+    except Exception as exc:  # coverage-audit: warns, and the stdlib walk below reads the same bytes  # noqa: BLE001 — warns and falls back to the stdlib walk
         warnings.append(f"lxml_parse_warning: {type(exc).__name__}: {exc}")
 
     # ponytail: the fallback parses twice (text, then styles). It runs only
@@ -137,7 +137,7 @@ def _extract_text(raw_html: str, seen: Callable[[str], None] | None = None) -> t
     try:
         extractor.feed(raw_html)
         return extractor.get_text(), warnings, concealed
-    except Exception as exc:  # coverage-audit: the regex fallback's text is still compared against what the walk reported, so a walk that stopped early cannot cover it
+    except Exception as exc:  # coverage-audit: the regex fallback's text is still compared against what the walk reported, so a walk that stopped early cannot cover it  # noqa: BLE001 — warns and falls back to regex tag stripping
         warnings.append(f"html_parse_warning: {type(exc).__name__}: {exc}")
         text = re.sub(r"<[^>]+>", " ", raw_html)
         return re.sub(r"\s+", " ", text).strip(), warnings, concealed

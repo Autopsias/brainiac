@@ -98,7 +98,7 @@ def provision_signing_key() -> dict:
     return _keys.mint_key_file(generate_key_pem()[0])
 
 
-def public_key_pem() -> bytes:
+def public_key_pem(*, allow_legacy_import: bool = True) -> bytes:
     """Public PEM derived from the resolved signing key (for verify/distribution)."""
-    key, _ = _keys.resolve_signing_key()
+    key, _ = _keys.resolve_signing_key(allow_legacy_import=allow_legacy_import)
     return _public_pem_of(key)

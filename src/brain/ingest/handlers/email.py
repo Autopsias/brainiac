@@ -76,7 +76,7 @@ def _strip_html(raw: str) -> str:
     try:
         stripper.feed(raw)
         stripper.close()
-    except Exception:  # coverage-audit: returns no body text, so nothing is admitted to cover
+    except Exception:  # coverage-audit: returns no body text, so nothing is admitted to cover  # noqa: BLE001 — logs and returns an empty body
         logger.warning("email HTML body could not be stripped; body text is empty", exc_info=True)
         return ""
     return stripper.get_text()
@@ -107,7 +107,7 @@ def _sent_date_iso(raw: str) -> Optional[str]:
     try:
         dt = email.utils.parsedate_to_datetime(raw)
         return dt.isoformat() if dt is not None else None
-    except Exception:  # coverage-audit: a header value, admitted under email:headers either way
+    except Exception:  # coverage-audit: a header value, admitted under email:headers either way  # noqa: BLE001 — returns None, so no sent date is recorded
         return None
 
 
@@ -169,7 +169,7 @@ def _extract_body(
         try:
             return (text_part.get_content().strip(), warnings, concealed,
                     "email:body_plain")
-        except Exception:  # coverage-audit: the same part, decoded by hand; email:body_plain is uncovered regardless
+        except Exception:  # coverage-audit: the same part, decoded by hand; email:body_plain is uncovered regardless  # noqa: BLE001 — decodes the same part by hand
             payload = cast(bytes, text_part.get_payload(decode=True) or b"")
             charset = text_part.get_content_charset() or "utf-8"
             return (payload.decode(charset, errors="replace").strip(),
@@ -178,7 +178,7 @@ def _extract_body(
     if html_part is not None:
         try:
             raw_html = html_part.get_content()
-        except Exception:  # coverage-audit: the same bytes, decoded by hand, and the walk below reads that same string
+        except Exception:  # coverage-audit: the same bytes, decoded by hand, and the walk below reads that same string  # noqa: BLE001 — decodes the same part by hand
             payload = cast(bytes, html_part.get_payload(decode=True) or b"")
             charset = html_part.get_content_charset() or "utf-8"
             raw_html = payload.decode(charset, errors="replace")
@@ -216,7 +216,7 @@ def _read_message(path: Path) -> EmailMessage | ExtractResult:
         )
     try:
         return email.message_from_bytes(raw, policy=email.policy.default)
-    except Exception as exc:  # coverage-audit: quarantines; no text is admitted, so none is claimed
+    except Exception as exc:  # coverage-audit: quarantines; no text is admitted, so none is claimed  # noqa: BLE001 — quarantines the file as eml_parse_error, admitting no text
         return ExtractResult.quarantine(
             "eml_parse_error",
             warnings=[f"{type(exc).__name__}: {exc}"],
@@ -229,7 +229,7 @@ def _attachment_payloads(
 ) -> tuple[list[dict[str, Any]], list[tuple[str, str, int]]]:
     try:
         attachments = list(msg.iter_attachments())
-    except Exception:  # coverage-audit: no manifest lines are admitted, so none are claimed
+    except Exception:  # coverage-audit: no manifest lines are admitted, so none are claimed  # noqa: BLE001 — logs and admits no attachments
         logger.warning("email attachments could not be listed; none are admitted", exc_info=True)
         attachments = []
     if len(attachments) > MAX_ATTACHMENTS:
@@ -257,7 +257,7 @@ def _attachment_payloads(
 def _decode_attachment(part: EmailMessage, name: str, warnings: list[str]) -> bytes | None:
     try:
         return cast(bytes, part.get_payload(decode=True) or b"")
-    except Exception as exc:  # coverage-audit: warns; the manifest line is admitted and checked like any other
+    except Exception as exc:  # coverage-audit: warns; the manifest line is admitted and checked like any other  # noqa: BLE001 — warns attachment_decode_failed and returns None
         warnings.append(f"attachment_decode_failed:{name}:{type(exc).__name__}")
         return None
 

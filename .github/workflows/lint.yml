@@ -62,6 +62,11 @@ jobs:
       - name: Lint
         run: ruff check .
 
+      - name: Validate the sample vault
+        # AGENTS.md's main check; stdlib-only, so no install. tests/ is not
+        # in the public export, so this reads vault/ itself.
+        run: python tools/validate.py vault
+
   architecture:
     # ADR-0016 end state, enforced whole-project: zero import cycles (module and
     # package level), zero `import *`, zero sys.path lines, and fewer than 20

@@ -75,11 +75,11 @@ def page_fonts(page: Any) -> dict[str, Any]:
         for name in table:
             try:
                 fonts[name] = Font.from_font_resource(table[name].get_object())
-            except Exception:  # coverage-audit: one unbuildable font leaves
+            except Exception:  # coverage-audit: one unbuildable font leaves  # noqa: BLE001 — notes degraded coverage and leaves this font out
                 # its operands on the raw decode; the page then reads short
                 # rather than claiming a scan it did not perform.
                 note_degraded()
-    except Exception:  # coverage-audit: same, for the whole page
+    except Exception:  # coverage-audit: same, for the whole page  # noqa: BLE001 — notes degraded coverage and returns the fonts built so far
         note_degraded()
     return fonts
 
@@ -143,7 +143,7 @@ def pdf_operand_visitor(page_no: int, sink: list[dict[str, Any]],
                 state["mode"] = int(args[0]) if args else 0
             elif operator in _SHOW_OPS:
                 _report_shown(operator, args, state, seen, sink, page_no)
-        except Exception:  # a detector never breaks extraction
+        except Exception:  # a detector never breaks extraction  # noqa: BLE001 — notes degraded coverage so the detector never breaks extraction
             note_degraded()
 
     return visit
@@ -209,7 +209,7 @@ def _decode_operand(operand: Any, font: Any = None) -> str:
     if font is not None:
         try:
             return _through_font(operand, font)
-        except Exception:  # coverage-audit: falls back to the raw decode
+        except Exception:  # coverage-audit: falls back to the raw decode  # noqa: BLE001 — notes degraded coverage and falls back to the raw decode
             # below, which reads short rather than wrong.
             note_degraded()
     try:
@@ -223,7 +223,7 @@ def _through_font(raw: bytes, font: Any) -> str:
     if isinstance(encoding, str):
         try:
             text = raw.decode(encoding, "surrogatepass")
-        except Exception:  # coverage-audit: pypdf's own alternative, same
+        except (LookupError, ValueError):  # coverage-audit: pypdf's own alternative, same
             # reason and same order as `get_text_operands`.
             text = raw.decode(
                 "utf-16-be" if encoding == "charmap" else "charmap",

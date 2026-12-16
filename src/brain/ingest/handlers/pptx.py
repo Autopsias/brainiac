@@ -46,7 +46,7 @@ def _ocr_pictures(slide: Any) -> str:
                     logger.warning("PPTX picture %sx%s exceeds the pixel cap; not OCRed", *img.size)
                     continue
                 text, _ = ocr_image(img)
-        except Exception:  # coverage-audit: this picture's OCR text is simply not admitted
+        except Exception:  # coverage-audit: this picture's OCR text is simply not admitted  # noqa: BLE001 — logs and skips this picture
             logger.warning("OCR failed on a PPTX picture; its text is not admitted", exc_info=True)
             continue
         if text:
@@ -76,7 +76,7 @@ def _open_presentation(path: Path) -> "Any | ExtractResult":
         return bomb
     try:
         return Presentation(str(path))
-    except Exception as exc:  # coverage-audit: quarantines; no text is admitted, so none is claimed
+    except Exception as exc:  # coverage-audit: quarantines; no text is admitted, so none is claimed  # noqa: BLE001 — quarantines the file as pptx_extraction_error, admitting no text
         return ExtractResult.quarantine(
             "pptx_extraction_error", warnings=[f"{type(exc).__name__}: {exc}"]
         )
@@ -158,7 +158,7 @@ class PptxHandler(Handler):
                 if used_ocr:
                     ocr_slides.append(i)
                 sections.append("\n".join(lines))
-        except Exception as exc:  # coverage-audit: quarantines; no text is admitted, so none is claimed
+        except Exception as exc:  # coverage-audit: quarantines; no text is admitted, so none is claimed  # noqa: BLE001 — quarantines the file as pptx_extraction_error, admitting no text
             return ExtractResult.quarantine(
                 "pptx_extraction_error", warnings=[f"{type(exc).__name__}: {exc}"]
             )

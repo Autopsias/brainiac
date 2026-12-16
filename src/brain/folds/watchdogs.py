@@ -78,7 +78,7 @@ class WatchdogFoldsService(CoreBound):
                 run.state["_quarantine_summary"] = {
                     "last_month": run.date.strftime("%Y-%m")
                 }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     f"quarantine triage summary failed: {exc}",
@@ -108,7 +108,7 @@ class WatchdogFoldsService(CoreBound):
                             candidate["id"],
                         )
                     )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     f"decision-capture scan failed: {exc}",
@@ -174,7 +174,7 @@ class WatchdogFoldsService(CoreBound):
                 f"- **Finding:** {finding['finding']}\n"
                 f"- **Owner input needed:** {finding['proposed_action']}\n",
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     f"synthesis watchdog failed: {exc}",

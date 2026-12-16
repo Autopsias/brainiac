@@ -27,7 +27,7 @@ def _index_status(core: Any) -> dict[str, Any]:
     """Read index statistics without making status itself fragile."""
     try:
         return core.index.stats()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — returns an error block in place of index stats
         return {"error": f"{type(exc).__name__}: {exc}"}
 
 
@@ -53,7 +53,7 @@ def _add_embedder_status(core: Any, out: dict[str, Any]) -> None:
         }
         if pending and cached is False:
             out["embedder"]["download_size_hint"] = ONNX_MODEL_SIZE_HINT
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — reports the embedder blocks as errors
         error = f"{type(exc).__name__}: {exc}"
         out["live_embedder"] = {"error": error}
         out["embedder"] = {"state": "error", "error": error}
@@ -65,7 +65,7 @@ def _query_capture_status(core: Any) -> dict[str, Any]:
         from .. import querylog
 
         return querylog.status(core.vault, role=core.role)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — returns a disabled query-capture block in error state
         return {
             "enabled": False,
             "state": "error",
@@ -89,7 +89,7 @@ def _cos_status(core: Any) -> dict[str, Any] | None:
             )
             if isinstance(ext, dict) and "data" in ext:
                 return ext["data"]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — returns an error block as the cos status
             return {"error": f"{type(exc).__name__}: {exc}"}
     return None
 
@@ -100,7 +100,7 @@ def _deliverables_status(core: Any) -> dict[str, Any]:
         from ..deliverables import shelf as deliverables_shelf
 
         return deliverables_shelf.status_block(core.vault)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — returns an error block as the deliverables status
         return {"error": f"{type(exc).__name__}: {exc}"}
 
 
@@ -140,4 +140,9 @@ class StatusOpsService(CoreBound):
         if cos_block is not None:
             out["cos"] = cos_block
         out["deliverables"] = _deliverables_status(self._host)
+        from ..alerts.care import stopped_warning
+
+        warning = stopped_warning(self._host.vault, role=self._host.role)
+        if warning:  # only when the background job is known to have stopped
+            out["care_warning"] = warning
         return out

@@ -31,7 +31,7 @@ absent a checkout, it falls back to a plain JSON read of the same file
 ## Health-history fields rendered
 
 One record per `brain maintain` run (`<vault>/.brain/health-history.jsonl`,
-schema owned by `collect_health_metrics` in `src/brain/maintenance.py`):
+schema owned by `collect_health_metrics` in `src/brain/maintenance/__init__.py`):
 
 | Field | Rendered as |
 |---|---|

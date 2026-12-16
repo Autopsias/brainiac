@@ -251,7 +251,7 @@ def _validate_candidate(
     destination = run.core.vault / rel_path
     try:
         already_indexed = run.core.index.get(note_id) is not None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logs a warning and treats the note as not indexed
         logging.getLogger(__name__).warning("draft_drain: index lookup failed; treating note as not indexed: %s", exc)
         already_indexed = False
     declared_update = str(note.meta.get("updates") or "").strip()
@@ -326,7 +326,7 @@ def _owner_gate_allows(
                             source_name,
                         )
                         return False
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — fail closed: records a skip, leaves the draft in place, returns False
             run.skip(
                 draft,
                 "gate-check-failed (fail-closed, left in place): "

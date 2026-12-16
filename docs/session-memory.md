@@ -58,12 +58,25 @@ session progresses; conventionally holds:
 ...
 ```
 
-**Rotation rule:** once `handoff.md` exceeds **~15 KB**, `session-start.sh`
+**Rotation rule:** once `handoff.md` exceeds **~8 KB**, `session-start.sh`
 moves it to `archive/handoff-<UTC-timestamp>.md` and starts a fresh
 `handoff.md`. The archive is immutable once written — never edited after
-creation, forensic record only. The 15 KB threshold matches the ported
-reference-vault convention (`freshness-discipline.md`'s 3-strike compression trigger),
-reused as-is rather than re-derived.
+creation, forensic record only. The 8 KB threshold keeps the whole start-up
+block under the 10,000-character limit Claude Code puts on hook output; past
+that limit Claude Code shows only a 2,000-character preview (2026-12-11: an
+11 KB handoff made the hook print 12,759 characters). It replaced 15 KB.
+
+**Injected cap:** the 8 KB rotation alone is not enough, because the handoff
+shares the one 10,000-character budget with the fences, the git log, the alert
+and engine-feedback lines and the merge-gate and stale-nightly lines. So
+`session-start.sh` also caps the final decoded context at 10,000 characters
+(probed 2026-12-12: 10,000 stays inline, 10,001 spills; source:
+https://code.claude.com/docs/en/hooks). It reserves the fences, notices and an
+omission pointer first, bounds the git log and alert lines at whole lines, then
+gives the handoff the rest minus a 500-character margin, cut at a line end in
+file order. When the 200-line limit or the budget leaves lines out, one
+`HANDOFF TRUNCATED` line names the full path. Engine-feedback notices that do
+not fit become one `N engine-feedback notice(s) omitted` line per vault.
 
 ## `hot.md` — fold LOG (PUSH redesign, 2026-07-13)
 
@@ -143,7 +156,7 @@ audiences:
 Ed25519-signed digest (`count`, `keys`, `page_path`, `vault_id`,
 `schema_version`, `html_hash`, `min_engine`) that both roles read for the
 banner. The HOST trusts its own local copy (it wrote it) but still checks
-staleness. The Cowork VM VERIFIES it (`src/brain/exceptions_verify.py`)
+staleness. The Cowork VM VERIFIES it (`src/brain/security/exceptions_verify.py`)
 before trusting anything in it — every one of these must pass, or the VM
 reports `unreachable`, never a fabricated zero:
 
@@ -234,7 +247,7 @@ Entry shape (one per line, JSONL):
 
 **No CLI verb yet** for appending or resolving a recommendation — the same
 convention as `hot.md` itself: an agent/owner edits the JSONL directly.
-`src/brain/maintenance.py` carries the pure helpers
+`src/brain/cli_cmds/maintenance.py` carries the pure helpers
 (`recommendations_aging_scan`, `render_recommendation_hot_entry`,
 `resolve_recommendation`); `BrainCore._recommendations_aging_fold` (called
 unconditionally by every `brain maintain` run, not gated to any weekday

@@ -266,3 +266,25 @@ jobs:
               assert stat.S_IMODE(os.stat(row["path"]).st_mode) == 0o600, row
           print("KEYSTORE SMOKE OK", sys.platform)
           PY
+
+  # The package promises Python >=3.10 (pyproject.toml) and the Linux release
+  # builder and the Cowork launcher both run 3.10, so install and launch it there.
+  py310-smoke:
+    name: python 3.10 smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.10"
+
+      - name: Install
+        run: pip install .
+
+      - name: brain --help
+        run: brain --help

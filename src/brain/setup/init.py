@@ -73,7 +73,7 @@ def packaged_assets_root() -> Path | None:
     try:
         from importlib.resources import files
         root = Path(str(files("brain") / "_assets"))
-    except Exception:  # pragma: no cover - stdlib present on >=3.9
+    except Exception:  # pragma: no cover - stdlib present on >=3.9  # noqa: BLE001 — returns None so the caller falls back to a checkout
         return None
     # ponytail: zipimport-backed installs (str() not a real path) fall through
     # to the checkout; pip installs wheels unpacked, so this is the normal path.
@@ -144,7 +144,7 @@ def resolve_manifest_path(
             return p
     try:
         installed = config.brain_runtime_dir(vault) / "routines" / "manifest.json"
-    except Exception:  # pragma: no cover - vault_root is stable
+    except Exception:  # pragma: no cover - vault_root is stable  # noqa: BLE001 — sets installed=None so the next manifest candidate is tried
         installed = None
     if installed and installed.exists():
         return installed
@@ -261,7 +261,7 @@ def _cowork_provenance(manifest: dict[str, Any], registrar) -> dict[str, Any]:
             raise FileNotFoundError("no engine checkout holds routines/manifest.json")
         shipped = registrar.load_manifest(root / "routines" / "manifest.json")
         same: bool | None = manifest == shipped
-    except (Exception, SystemExit):  # no shipped copy, unreadable or unparsable
+    except (Exception, SystemExit):  # no shipped copy, unreadable or unparsable  # noqa: BLE001 — fail closed: same=None adds a warning; SystemExit from the registrar loader must not exit init
         same = None
     if same:
         return {"manifest_matches_shipped": True}

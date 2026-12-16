@@ -7,7 +7,7 @@ import re
 
 # ---------------------------------------------------------------------------
 # hot.md rotation (retro signature ``hot-md-bloat``): handoff.md already
-# auto-rotates to archive/ at ~15 KB (docs/session-memory.md); hot.md gets the
+# auto-rotates to archive/ at ~8 KB (docs/session-memory.md); hot.md gets the
 # same treatment at its own soft cap (``retro.HOT_MD_SOFT_MAX_BYTES``, 32 KB —
 # the size it reached unread in the field). Aged, resolved entries rotate to
 # ``archive/hot-<date>.md`` WITH their idempotency-key comment lines (so the

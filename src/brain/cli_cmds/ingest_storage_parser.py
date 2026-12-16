@@ -159,19 +159,33 @@ def _add_backup(sub) -> None:
         "backup",
         help="encrypted off-device backup of the Markdown truth (host; SEC-03)",
     )
-    sp.add_argument("--dest", required=True, help="off-device destination dir")
+    sp.add_argument("--dest", help="off-device destination dir")
     sp.add_argument(
         "--no-encrypt",
         action="store_true",
         help="write a PLAINTEXT archive (discouraged off-device; default encrypts)",
     )
+    mode = sp.add_mutually_exclusive_group()
+    mode.add_argument("--schedule", action="store_true",
+                      help="turn on a daily backup to --dest, run by the maintenance job")
+    mode.add_argument("--status", action="store_true",
+                      help="show the schedule and the last verified recovery point")
+    mode.add_argument("--unschedule", action="store_true", help="turn scheduled backups off")
+    sp.add_argument("--keys-copied", action="store_true",
+                    help="with --schedule: you keep offline copies of both key files")
+    sp.add_argument("--accept-same-device", action="store_true",
+                    help="with --schedule: accept a destination on the same disk as the notes")
+    sp.add_argument("--verify", action="store_true",
+                    help="with --status: re-decrypt and re-verify the newest archive on disk")
     sp.add_argument("--json", action="store_true")
 
 
 def _add_restore(sub) -> None:
-    sp = sub.add_parser("restore", help="restore (decrypt) a backup archive (host)")
+    sp = sub.add_parser("restore", help="restore (decrypt) a backup archive into an EMPTY folder (host)")
     sp.add_argument("--archive", required=True)
-    sp.add_argument("--dest", required=True, help="restore destination dir")
+    sp.add_argument("--dest", required=True, help="restore destination dir (must be empty)")
+    sp.add_argument("--audit-log", help="where the restored audit history goes "
+                    "(default: the restored vault's own log)")
     sp.add_argument("--json", action="store_true")
 
 

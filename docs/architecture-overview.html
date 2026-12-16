@@ -402,7 +402,7 @@
       <code>npx brainiac-install</code>. They chain uv → pipx → pip (first success wins), build the
       first index with the offline hash embedder (no model download at install time), and defer
       the real embedding model to an explicit <code>brain warmup</code>.</li>
-    <li><strong>Client wiring:</strong> <code>brain connect &lt;client&gt;</code> writes the per-client
+    <li><strong>Client wiring:</strong> <code>brain connect --client &lt;client&gt;</code> writes the per-client
       config (claude-code, claude-desktop, codex, gemini) pointing it at a vault. The
       <code>.mcpb</code> bundle serves Claude Desktop's chat tab (the one surface that cannot run a
       shell) through the MCP adapter — it spawns the host's <code>brain-mcp</code>, never

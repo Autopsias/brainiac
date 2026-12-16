@@ -106,7 +106,7 @@ class OrganizationFoldsService(CoreBound):
                         family,
                     )
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     f"auto version-chain fold failed: {exc}",
@@ -139,7 +139,7 @@ class OrganizationFoldsService(CoreBound):
                 "autodedup_skipped_unverified": len(result["skipped_unverified"]),
             }
             self._host._record_auto_dedup_outcomes(run, result)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     f"auto-dedup fold failed: {exc}",
@@ -193,7 +193,7 @@ class OrganizationFoldsService(CoreBound):
                 f"{len(result['retired'])}:{result['truncated']}",
                 maintenance.render_autodedup_hot_entry(result, run.date),
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records an action-required item; the completed dedup pass stands
             run.action_required.append(
                 maintenance.action_required_item(
                     "auto-dedup hot-queue entry could not be written",
@@ -208,14 +208,17 @@ class OrganizationFoldsService(CoreBound):
         """Read-only auto-PARA plan; a failure plans nothing and is reported."""
         try:
             return maintenance.auto_para_plan(Path(self._host.vault), self._host.index.conn)
-        except Exception as exc:
-            run.blocked.append(
-                maintenance.blocked_item(
-                    f"auto-PARA plan failed: {exc}",
-                    "filesystem",
-                    "next maintain run",
-                )
+        except Exception as exc:  # noqa: BLE001 — records a blocked item and returns an empty PARA plan
+            from ..remediation.faults import add_once, attach_fault_key, named  # CARE-07: one item, safe step
+
+            db_path = self._host.index.db_path
+            finding, retry_when = named(
+                f"auto-PARA plan failed: {exc}", exc, "next maintain run",
+                index_path=db_path,
             )
+            item = maintenance.blocked_item(finding, "filesystem", retry_when)
+            attach_fault_key(item, exc, index_path=db_path)
+            add_once(run.blocked, item)
             return {"moves": [], "errors": []}
 
     def auto_para_fold(self, run: MaintenanceRun, plan: dict) -> None:
@@ -233,7 +236,7 @@ class OrganizationFoldsService(CoreBound):
                         "by metadata",
                     )
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     f"auto-PARA fold failed: {exc}",
@@ -270,7 +273,7 @@ class OrganizationFoldsService(CoreBound):
                         f"classified note(s)",
                     )
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     f"egress ring regeneration failed: {exc}",
@@ -292,7 +295,7 @@ class OrganizationFoldsService(CoreBound):
                     f"{len(result['catalog_counts'])} zone catalogs",
                 )
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     f"navigation refresh failed: {exc}",

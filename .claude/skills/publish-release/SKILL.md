@@ -56,7 +56,7 @@ resistance.
 ```
 PY=.venv/bin/python                      # the project env: suite extras + build + twine
 $PY -c "import pytest, build, twine, fastembed, ranx"   # must ALL import, from ONE interpreter
-git rev-parse --verify refs/tags/v<X.Y.Z>   # the pipeline needs the tag to exist
+git rev-parse --verify refs/tags/v<previous-version>   # last release tag exists; the target tag is checked after the local tag (step 2)
 ls ~/brainiac-release-groundtruth.txt    # the denylist
 ```
 
@@ -111,13 +111,15 @@ python3 tools/release.py bump patch        # or: bump minor | set X.Y.Z
 
 Stage ONLY the bump artifacts, by name (never `git add -A`):
 `pyproject.toml CHANGELOG.md src/brain/_version.py
-packaging/npm/brainiac-install/package.json plugins/*/.claude-plugin/plugin.json`
+packaging/npm/brainiac-install/package.json plugins/*/.claude-plugin/plugin.json .claude/settings.json`
+(set `extraKnownMarketplaces.brainiac.source.ref` to `v` plus the new version first; ref-only diff)
 plus any `SKILL_VERSION`-stamped `SKILL.md` the packager rewrote
 (`git diff --name-only` and take the version-stamp-only ones). Commit as
 `release: <X.Y.Z> — <one line from the CHANGELOG>`, then tag:
 
 ```
 git tag -a v<X.Y.Z> -m "brainiac <X.Y.Z> — <one line>"
+git rev-parse --verify refs/tags/v<X.Y.Z>   # target tag exists, before the pipeline dry-run
 ```
 
 ### 3 · Verify — the pipeline's dry-run

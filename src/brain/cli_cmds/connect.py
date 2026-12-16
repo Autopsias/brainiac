@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ..runtime.pathkey import same_path
 from ..setup import connect as _connect
 from . import _common as shared
 
@@ -81,6 +82,20 @@ def _connect_desktop(args, vault: str, target_dir: Path) -> tuple[list[dict], bo
     path = _connect.claude_desktop_config_path()
     if args.remove:
         return _restore_file(path, args)
+    # One server name is one vault: never repoint a second vault's entry.
+    held = (_connect._load_json(path).get("mcpServers") or {}).get(args.name)
+    if held is not None:
+        bound = (held.get("env") or {}).get("BRAIN_VAULT")
+        if not same_path(bound or "", vault):
+            return [
+                {
+                    "path": str(path),
+                    "action": "refused",
+                    "detail": f"MCP server name {args.name!r} already serves "
+                    f"{bound or 'something else'}. Nothing was changed. Pass "
+                    "--name <another-name> to add this vault beside it.",
+                }
+            ], False
     step = _connect_file_step(
         _connect.plan_claude_desktop(path, vault, args.name, args.max_tier),
         args,
@@ -95,7 +110,15 @@ def _connect_gemini(args, vault: str, target_dir: Path) -> tuple[list[dict], boo
     if args.remove:
         return _restore_file(path, args)
     step = _connect_file_step(_connect.plan_gemini(path), args, remove=False)
-    return [step], bool(step.get("already_connected") or step.get("confirmed", False))
+    if not (step.get("already_connected") or step.get("confirmed", False)):
+        return [step], False
+    # The setting only names AGENTS.md; without the block Gemini learns nothing.
+    block = _connect_file_step(
+        _connect.plan_marked_block(target_dir / "AGENTS.md"), args, remove=False
+    )
+    return [step, block], bool(
+        block.get("already_connected") or block.get("confirmed", False)
+    )
 
 
 def _connect_codex(args, vault: str, target_dir: Path) -> tuple[list[dict], bool]:

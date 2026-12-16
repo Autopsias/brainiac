@@ -15,7 +15,7 @@ def _read_json(path: Path) -> Any:
     try:
         with open(path, encoding="utf-8") as fh:
             return json.load(fh)
-    except Exception:  # fail-open: missing or corrupt feed file reads as no data
+    except Exception:  # fail-open: missing or corrupt feed file reads as no data  # noqa: BLE001 — returns None, so the feed file reads as no data
         return None
 
 

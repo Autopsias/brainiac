@@ -61,7 +61,7 @@ class RetentionFoldsService(CoreBound):
                     )
                 )
             self._host._record_retention_skips(run, result["skipped"])
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     f"duplicate-retention fold failed: {exc}",
@@ -117,7 +117,7 @@ class RetentionFoldsService(CoreBound):
                         f"pruned {len(result['pruned'])} expired whole month file(s)",
                     )
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     f"query-log retention fold failed: {exc}",

@@ -58,7 +58,7 @@ not `brain rebuild --vault ...`) — see `brain --help`.
 ## 2. Yes, run `brain init --full` again — once per vault
 
 `brain init --full` never opens the index or constructs `BrainCore`
-(`src/brain/init.py:1-30`) — it only scaffolds the overlay and (on host)
+(`src/brain/setup/init.py:1-30`) — it only scaffolds the overlay and (on host)
 registers the scheduled task. It is **not** a one-time-per-machine step; it
 is a **per-vault** first-run step, because everything it touches
 (`overlay/`, the routines manifest copy) is resolved under `<vault>/...`:

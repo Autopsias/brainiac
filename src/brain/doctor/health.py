@@ -45,7 +45,7 @@ def check_embedder_liveness() -> dict:
             return _row(surface, CURRENT,
                         f"verified — a live query embed succeeded ({backend}, dim={len(vec)})",
                         raw={"state": state, "backend": backend, "probe_dim": len(vec)})
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — fail closed: any embed error returns a STALE row with the error
             return _row(surface, STALE,
                         f"onnxruntime imports but a REAL query embed FAILED "
                         f"({type(exc).__name__}: {exc}) — semantic search is dead "

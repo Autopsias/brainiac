@@ -386,10 +386,11 @@ def render_page(
     questions = data["questions"]
     findings = data["findings"]
     feed_issue = findings.get("missing") or findings.get("stale") or findings.get("unverified")
+    needs_step = findings.get("needs_step") or []
     dead = findings.get("dead_automation") or []
     untriaged = findings.get("untriaged") or []
     other = findings.get("other") or []
-    if not questions and not feed_issue and not (dead or untriaged or other):
+    if not questions and not feed_issue and not (needs_step or dead or untriaged or other):
         return _empty_page(data, full=full, ceiling=ceiling), {}
 
     token_map: dict[str, str] = {}
@@ -410,12 +411,15 @@ def render_page(
     # A broken feed counts as one thing needing the owner, so the
     # headline can never say "Nothing needs you" above a warning that
     # says the cards below are UNKNOWN. Same rule as `exception_keys`.
-    count = (len(questions) + len(dead) + len(untriaged) + len(other)
+    count = (len(questions) + len(needs_step) + len(dead) + len(untriaged) + len(other)
              + (1 if feed_issue else 0))
     body = (
         _header(data, full=full, ceiling=ceiling, count=count)
         + _feed_warning(findings)
         + _section("Decisions waiting for you", q_html)
+        + _findings_section(
+            "Something needs one step from you", needs_step,
+            what_to_do="Follow the step shown beside each item. Your notes are safe.")
         + _findings_section(
             "Automatic repairs that stopped", dead,
             what_to_do="Ask your assistant to look at these. They stopped on "

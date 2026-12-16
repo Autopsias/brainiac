@@ -177,7 +177,7 @@ nothing, and a run on a half-wired vault repairs only what is missing.
 Deliverables Shelf (closed 2026-08-24, merged as `e24d251`), Self-Healing Vault
 (closed 2026-08-22) and Corpus Invariants (closed 2026-08-12) are complete. The
 shelf itself is live: a generated folder OUTSIDE the vault
-(`<vault>/../brain-deliverables`, [ADR 0010](docs/adr/0010-deliverables-shelf-outside-the-vault.md))
+(`<vault>/../brain-deliverables`, [ADR 0010](adr/0010-deliverables-shelf-outside-the-vault.md))
 holding the latest version of every produced output, grouped by project and
 refreshed by the nightly fold — see `docs/deliverables-shelf.md`. Known cosmetic
 gap the owner deferred: the drop lane titles its anchor from the source filename,

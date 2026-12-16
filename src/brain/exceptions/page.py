@@ -86,7 +86,7 @@ def _current_findings(vault: Path, today: datetime.date) -> dict[str, Any]:
     aged feed — this page must not read an untrustworthy feed as "all clear"
     either."""
     out: dict[str, Any] = {
-        "dead_automation": [], "untriaged": [], "other": [],
+        "needs_step": [], "dead_automation": [], "untriaged": [], "other": [],
         "stale": None, "missing": False, "unverified": None,
     }
     feed = _alerts._read_json(vault / ".brain" / "notify-sent"
@@ -118,6 +118,8 @@ def _current_findings(vault: Path, today: datetime.date) -> dict[str, Any]:
             continue  # a forged/malformed key is dropped, never rendered
         if _alerts_staging._untriaged(key):
             out["untriaged"].append((_alerts_staging._unwrap_untriaged(key), text))
+        elif key.startswith("fault:"):
+            out["needs_step"].append((key, text))
         elif _rem.is_unsuppressible(key):
             out["dead_automation"].append((key, text))
         else:
@@ -208,6 +210,7 @@ def exception_keys(data: dict[str, Any]) -> list[str]:
     concern that must never affect whether an unchanged set re-pings."""
     keys = {str(q["key"]) for q in data["questions"]}
     findings = data["findings"]
+    keys |= {k for k, _t in findings.get("needs_step") or []}
     keys |= {k for k, _t in findings.get("dead_automation") or []}
     keys |= {k for k, _t in findings.get("untriaged") or []}
     keys |= {k for k, _t in findings.get("other") or []}

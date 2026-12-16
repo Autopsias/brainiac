@@ -45,7 +45,7 @@ class PreflightFoldsService(CoreBound):
                     "a human repairing the pair and deleting the journal",
                 )
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so a failed journal recovery is reported, not fatal
             run.blocked.append(
                 maintenance.blocked_item(
                     f"supersede journal preflight failed: {exc}",

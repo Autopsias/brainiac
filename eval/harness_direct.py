@@ -283,6 +283,56 @@ def _bpref_diagnostics(qrels_d: dict, scored: list[str]) -> dict:
     }
 
 
+def capture_counts(cap: dict) -> dict:
+    """EV-01: n_queries / n_error / n_empty / n_capped from a capture's
+    per-query outcomes. A legacy capture (no outcomes) yields None for every
+    count, printed as `unknown`, never 0. n_capped uses the RAW hit count
+    (before document-key de-duplication) against the capture's k."""
+    oc = cap.get("outcomes")
+    if not isinstance(oc, dict):
+        return {"n_queries": None, "n_error": None, "n_empty": None, "n_capped": None}
+    k = cap.get("k")
+    vals = list(oc.values())
+    return {
+        "n_queries": len(vals),
+        "n_error": sum(1 for o in vals if o.get("status") == "error"),
+        "n_empty": sum(1 for o in vals if o.get("status") == "empty"),
+        "n_capped": sum(1 for o in vals
+                        if o.get("status") == "ok" and k is not None and o.get("raw_hits") == k),
+    }
+
+
+def format_counts(c: dict) -> str:
+    """One header fragment, `unknown` for a count the capture never recorded."""
+    return " ".join(f"{key}={'unknown' if c.get(key) is None else c[key]}"
+                    for key in ("n_queries", "n_error", "n_empty", "n_capped"))
+
+
+# EV-02: evidence labels that mean "the engine is confident this note answers".
+CONFIDENT_EVIDENCE = frozenset({"alias_hit", "exact_title_match", "keyword_exact",
+                                "high_vector_match"})
+
+
+def cal_scorecard(cap: dict) -> dict:
+    """EV-02: score a capture of the unanswerable (cal) queries. A query is a
+    false-confident hit when its top hit carries a confident evidence label.
+    Empty = not confident. A non-empty result with no label is unscorable. The
+    rate is only given when nothing is unscorable or errored."""
+    oc = cap.get("outcomes")
+    if not isinstance(oc, dict):
+        raise ValueError("capture has no outcomes (pre-EV-01 capture); re-capture")
+    vals = list(oc.values())
+    n_error = sum(1 for o in vals if o.get("status") == "error")
+    n_empty = sum(1 for o in vals if o.get("status") == "empty")
+    live = [o for o in vals if o.get("status") == "ok"]
+    n_unscorable = sum(1 for o in live if not o.get("top_evidence"))
+    n_conf = sum(1 for o in live if o.get("top_evidence") in CONFIDENT_EVIDENCE)
+    rate = n_conf / len(vals) if vals and not n_unscorable and not n_error else "unscorable"
+    return {"attempted": len(vals), "confident": n_conf, "empty": n_empty,
+            "unscorable": n_unscorable, "errored": n_error,
+            "false_confident_hit_rate": rate}
+
+
 def _build_scorecard(golden: dict, qrels_d: dict, cur: dict, new: dict,
                      session: str, cmap_path, cmap: dict,
                      cmap_rewritten: int) -> dict:
@@ -317,6 +367,7 @@ def _build_scorecard(golden: dict, qrels_d: dict, cur: dict, new: dict,
         "paired_scope": {"scored_n": len(scored), "scored_ids": scored,
                          "missing_from_current": missing_current,
                          "missing_from_new": missing_new},
+        "capture_counts": {"current": capture_counts(cur), "new": capture_counts(new)},
         "bpref_diagnostics": bpref_diag,
         "metrics": {"by_segment": _segment_metrics(
             qrels_d, cur_runs, new_runs,
@@ -354,6 +405,8 @@ def _markdown_report(scorecard: dict, cur: dict, new: dict, session: str,
              f"- current: `{cur.get('system')}` captured {cur.get('captured')}",
              f"- new: `{new.get('system')}` captured {new.get('captured')}",
              f"- metrics engine: {scorecard['metrics_engine']}",
+             f"- capture counts current: {format_counts(scorecard['capture_counts']['current'])}",
+             f"- capture counts new: {format_counts(scorecard['capture_counts']['new'])}",
              f"- paired scored set: **{scope['scored_n']}** queries "
              f"(missing from current: {len(scope['missing_from_current'])}, "
              f"from new: {len(scope['missing_from_new'])})",
@@ -378,7 +431,21 @@ def _markdown_report(scorecard: dict, cur: dict, new: dict, session: str,
     return "\n".join(lines) + "\n"
 
 
+def _cal_main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="harness_direct.py --cal")
+    ap.add_argument("--cal", required=True, help="capture of eval/golden_set_cal.json")
+    ap.add_argument("--out", default=None)
+    args = ap.parse_args(argv)
+    card = cal_scorecard(_load(args.cal))
+    if args.out:
+        Path(args.out).write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")
+    print("cal (reported apart from recall): " + " ".join(f"{k}={v}" for k, v in card.items()))
+    return 0
+
+
 def main() -> int:
+    if "--cal" in sys.argv[1:]:
+        return _cal_main(sys.argv[1:])
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--golden", required=True)
@@ -414,6 +481,8 @@ def main() -> int:
     if scorecard["bpref_diagnostics"]["warning"]:
         print(f"WARNING: {scorecard['bpref_diagnostics']['warning']}", file=sys.stderr)
 
+    cc = scorecard["capture_counts"]
+    print(f"current: {format_counts(cc['current'])} | new: {format_counts(cc['new'])}")
     print(f"scored {scorecard['paired_scope']['scored_n']} paired queries; "
           f"segments={len(scorecard['metrics']['by_segment'])}; "
           f"codename_map={len(cmap)} entries -> {cmap_rewritten} qrel doc keys rewritten")

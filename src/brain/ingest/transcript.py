@@ -181,7 +181,13 @@ def ingest_transcript(
             "ok": False, "reason": "archive_collision",
             "detail": f"archived-original target already holds different content: {archive_path}",
         }
+    from ..classification import rank as _declared_rank
     from ..graph import autolink
+    from .pipeline_common import declared_classification
+
+    declared = declared_classification(text)
+    if declared and _declared_rank(declared) > _declared_rank(classification):
+        classification = declared  # the file's own label is a floor, never lowered
     text, autolink_added = autolink.apply_autolinks(
         text, title=path.stem, origin=origin, vault=vault,
     )

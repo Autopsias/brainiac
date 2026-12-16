@@ -18,7 +18,7 @@ def _load_vector_backend(index: Any, conn: sqlite3.Connection) -> None:
         return
     try:
         index.backend.load_into(conn)
-    except Exception:  # fail-open: vector extension is optional; search falls back without it
+    except Exception:  # fail-open: vector extension is optional; search falls back without it  # noqa: BLE001 — logs a warning and leaves search running without vectors
         logger.warning("vector backend failed to load; search runs without it", exc_info=True)
         pass
 

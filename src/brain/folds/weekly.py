@@ -8,6 +8,7 @@ from .context import MaintenanceRun
 from .. import graph as graph_mod
 from .. import maintenance
 from .._support.core_protocols import CoreBound
+from ..remediation.faults import add_once, attach_fault_key, named
 
 
 class WeeklyFoldsService(CoreBound):
@@ -24,9 +25,10 @@ class WeeklyFoldsService(CoreBound):
                 result["outcomes"]["action_required"].append(framework_finding)
             run.results["health"] = result
             run.action_required += result["outcomes"]["action_required"]
-            run.blocked += result["outcomes"]["blocked"]
+            for item in result["outcomes"]["blocked"]:
+                add_once(run.blocked, item)  # CARE-07: one item per named fault
             run.mark("health", True)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records the health branch failure; sibling branches still run
             self._host._record_weekly_failure(run, "health", exc)
 
     def integrity_fold(self, run: MaintenanceRun) -> None:
@@ -36,7 +38,8 @@ class WeeklyFoldsService(CoreBound):
         try:
             result = self._host.integrity(min_score=run.min_score, k=run.near_dup_k)
             run.results["integrity"] = result
-            run.blocked += result.get("blocked", [])
+            for item in result.get("blocked", []):
+                add_once(run.blocked, item)  # CARE-07: one item per named fault
             for key in ("audit_issue", "anchor_issue"):
                 if result.get(key):
                     run.action_required.append(result[key])
@@ -86,7 +89,7 @@ class WeeklyFoldsService(CoreBound):
                 item["notify_key"] = "read-log:bulk"
                 run.action_required.append(item)
             run.mark("integrity", True)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records the integrity branch failure; sibling branches still run
             self._host._record_weekly_failure(run, "integrity", exc)
 
     def graph_hygiene_fold(self, run: MaintenanceRun) -> None:
@@ -111,7 +114,7 @@ class WeeklyFoldsService(CoreBound):
                 except Exception:  # noqa: BLE001
                     pass
             run.mark("graph_hygiene", True)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records the graph_hygiene branch failure; sibling branches still run
             self._host._record_weekly_failure(run, "graph_hygiene", exc)
 
     def _surface_graph_hygiene_growth(
@@ -153,7 +156,7 @@ class WeeklyFoldsService(CoreBound):
             if not run.dry_run:
                 self._host._publish_digest_artifacts(run, curate_result, promote_result)
             run.mark("digest", True)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records the digest branch failure; sibling branches still run
             self._host._record_weekly_failure(
                 run, "digest", exc, "digest branch (digest/curate/promote-scan) raised"
             )
@@ -203,11 +206,12 @@ class WeeklyFoldsService(CoreBound):
     ) -> None:
         """Record one isolated weekly branch failure without aborting siblings."""
         detail = f"{type(exc).__name__}: {exc}"
-        run.blocked.append(
-            maintenance.blocked_item(
-                description or f"{branch} branch raised",
-                detail,
-                "re-run maintain after the underlying error is fixed",
-            )
-        )
+        db_path = self._host.index.db_path
+        finding, retry_when = named(  # CARE-07: a named fault carries its safe step
+            description or f"{branch} branch raised", exc,
+            "re-run maintain after the underlying error is fixed",
+            index_path=db_path)
+        item = maintenance.blocked_item(finding, detail, retry_when)
+        attach_fault_key(item, exc, index_path=db_path)
+        add_once(run.blocked, item)
         run.mark(branch, False, detail)

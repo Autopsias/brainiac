@@ -160,7 +160,7 @@ brain --vault "$BRAIN_VAULT" health --json
 
 `health` already folds `status` (index/snapshot/draft counts) + an
 audit-chain verify + a retrieval self-test (`selftest.probe_ok`) into one
-call (`src/brain/maintenance.py`, shipped C-s03). Read the `outcomes` block —
+call (`src/brain/core/_health.py`, shipped C-s03). Read the `outcomes` block —
 it is shape-stable across every maintenance verb in this CLI:
 
 ```json
@@ -279,7 +279,7 @@ the overlay, not here.
 - G1 (near-dup, shipped), G4 (Bases introspection, retired) — no standalone gaps doc, tracked here
 - `brain --help` — canonical verb reference
 - `AGENTS.md` §5 — classification egress gate; §8 — `tools/validate.py`
-- `src/brain/maintenance.py` — `check` / `health` / `curate` / `integrity` / `promote-scan` / `maintain` implementations
+- `src/brain/core/_health.py` — `check` / `health` / `curate` / `integrity` / `promote-scan` implementations; `src/brain/folds/orchestrator.py` — `maintain`
 
 ## Retrieval contract
 

@@ -15,6 +15,18 @@ def _run_inbox(args, ctx) -> int:
             _emit(None, False, "error: --answer KEY requires --value TEXT")
             return 2
         matched = core.answer_question(args.answer, args.value)
+        if matched and getattr(core, "vault", None):
+            try:
+                from pathlib import Path as _Path  # noqa: PLC0415
+                from ..maintenance import healthlog as _hlog  # noqa: PLC0415
+
+                _hlog.record_filter_count(
+                    _Path(core.vault),
+                    metric="user_decisions",
+                    count=1,
+                )
+            except Exception:  # noqa: BLE001
+                pass
         if args.json:
             _emit({"answered": matched, "key": args.answer}, True)
         else:

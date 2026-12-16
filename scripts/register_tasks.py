@@ -8,7 +8,8 @@ allows:
   HOST leg  — the ONE locked OS-scheduled task (`brain-nightly`, manifest id
               "brain-nightly", command `brain maintain --json`). Registers via
               macOS launchd or Windows Task Scheduler, reusing the existing
-              installer scripts. list-then-create-or-update: never blindly
+              installer scripts (Linux: a systemd user timer,
+              install-brief-linux.sh). list-then-create-or-update: never blindly
               re-registers without first checking what's there.
 
   COWORK leg — the manifest's vm_eligible ON-INVOKE tasks (promotion-scan,
@@ -40,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -61,7 +63,7 @@ def _vault_slug8(vault: str | None) -> str | None:
     try:
         from brain.config import vault_slug8
         return vault_slug8(vault)
-    except Exception:
+    except Exception:  # noqa: BLE001 — computes the same sha256(realpath)[:8] slug locally
         import hashlib
         import os
         return hashlib.sha256(
@@ -118,7 +120,7 @@ def host_probe_mac(label: str) -> tuple[bool, str]:
             ["launchctl", "list", label],
             capture_output=True, text=True, timeout=10,
         )
-    except Exception as exc:  # pragma: no cover - defensive
+    except Exception as exc:  # pragma: no cover - defensive  # noqa: BLE001 — returns not-registered with the probe error as detail
         return False, f"launchctl probe failed: {exc}"
     if out.returncode == 0:
         return True, out.stdout.strip() or "(label found, no detail)"
@@ -136,11 +138,90 @@ def host_probe_windows(task_name: str) -> tuple[bool, str]:
     ]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
-    except Exception as exc:  # pragma: no cover - defensive
+    except Exception as exc:  # pragma: no cover - defensive  # noqa: BLE001 — returns not-registered with the probe error as detail
         return False, f"Task Scheduler probe failed: {exc}"
     if out.returncode == 0 and out.stdout.strip():
         return True, out.stdout.strip().splitlines()[0]
     return False, f"task {task_name!r} not currently registered"
+
+
+def linux_unit(vault: str | None) -> str:
+    """Per-vault systemd user unit name (timer + service), same slug as macOS."""
+    slug = _vault_slug8(vault)
+    return f"brainiac-nightly-{slug}" if slug else "brainiac-nightly-<BRAIN_VAULT-unset>"
+
+
+def host_probe_linux(unit: str) -> tuple[bool | None, str]:
+    """(already_registered, detail); None = no systemd user manager (unsupported)."""
+    if not shutil.which("systemctl"):
+        return None, "systemctl not found (no systemd user service manager)"
+    try:
+        env = subprocess.run(["systemctl", "--user", "show-environment"],
+                             capture_output=True, text=True, timeout=10)
+        if env.returncode != 0:
+            return None, f"no systemd user service manager: {env.stderr.strip() or 'systemctl --user failed'}"
+        enabled = subprocess.run(["systemctl", "--user", "is-enabled", f"{unit}.timer"],
+                                 capture_output=True, text=True, timeout=10)
+        active = subprocess.run(["systemctl", "--user", "is-active", f"{unit}.timer"],
+                                capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, f"systemctl probe failed: {exc}"
+    if enabled.returncode == 0 and active.returncode == 0:
+        return True, f"{unit}.timer enabled and active"
+    return False, (f"timer {unit}.timer is {enabled.stdout.strip() or 'not enabled'}"
+                   f" / {active.stdout.strip() or 'not active'}")
+
+
+def care_state(vault: str | None, registered: bool) -> str:
+    """ready | pending-first-run | not-registered for a supported host.
+
+    `ready` needs the runner's own record of a run whose indexing completed
+    (brain-brief.sh / the Windows task write it), never the probe alone."""
+    if not registered:
+        return "not-registered"
+    try:
+        record = Path(vault or "", ".brain", "scheduled-last-success.json")
+        epoch = json.loads(record.read_text(encoding="utf-8"))["started_epoch"]
+        import math
+        import time
+        valid = bool(vault) and isinstance(epoch, (int, float)) and not isinstance(epoch, bool)
+        # Same rule as brain.alerts.scheduled._record: finite, and not past now + 300 s.
+        valid = valid and math.isfinite(epoch) and epoch <= time.time() + 300
+        # A success older than this registration (earlier install, copied vault) is not this job's.
+        reg = Path(vault or "", ".brain", "scheduled-registration.json")
+        if valid and reg.exists():
+            valid = epoch >= float(json.loads(reg.read_text(encoding="utf-8"))["registered_epoch"])
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        valid = False
+    return "ready" if valid else "pending-first-run"
+
+
+def stamp_registration(vault: str | None) -> None:
+    """Add the awake clock to a registration record the installer just wrote,
+    so `brain alerts` can count awake time exactly from it (sleep before
+    registration no longer hides the alert). Best effort: without it the alert
+    uses its lower bound."""
+    import secrets
+    import time
+    path = Path(vault or "", ".brain", "scheduled-registration.json")
+    try:
+        from brain.alerts.scheduled import clock_stamp
+        data = json.loads(path.read_text(encoding="utf-8"))
+        fresh = abs(time.time() - float(data["registered_epoch"])) < 300
+        if not vault or "awake_clock" in data or not fresh:
+            return
+        data["awake_clock"] = clock_stamp(now=float(data["registered_epoch"]))
+        tmp = path.with_name(f"{path.name}.{secrets.token_hex(8)}.tmp")
+        tmp.write_text(json.dumps(data) + "\n", encoding="utf-8")
+        tmp.replace(path)
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        return
+
+
+def _synthesis_declined() -> bool:
+    import os
+    home = os.environ.get("BRAINIAC_HOME") or str(Path.home() / ".brainiac")
+    return Path(home, "synthesis-declined").is_file()
 
 
 def synthesis_host_report(manifest: dict, system: str) -> dict:
@@ -162,6 +243,8 @@ def synthesis_host_report(manifest: dict, system: str) -> dict:
         rep["install_script"] = str(REPO_ROOT / "scripts" / "install-brief-mac.sh")
         rep["runtime_script"] = str(REPO_ROOT / "scripts" / "brain-synthesis.sh")
         rep["note"] = "installed by the same install-brief-mac.sh run as brain-nightly"
+        if _synthesis_declined() and not already:
+            rep["state"] = "disabled"  # the owner said no to paid synthesis (BRAIN_SYNTHESIS=off)
     else:
         rep["already_registered"] = None
         rep["probe_detail"] = (
@@ -169,6 +252,47 @@ def synthesis_host_report(manifest: dict, system: str) -> dict:
             "(macOS launchd only; run scripts/brain-synthesis.sh via your scheduler by hand)"
         )
     return rep
+
+
+def _register_linux(report: dict, *, apply: bool) -> None:
+    """The Linux (systemd user timer) part of register_host_leg."""
+    vault = subprocess_env_brain_vault()
+    # Resolve before the installer runs with cwd=REPO_ROOT: a relative or ~ path
+    # would otherwise name a different vault there.
+    vault = os.path.realpath(os.path.expanduser(vault)) if vault else vault
+    report["vault"] = vault
+    unit = linux_unit(vault)
+    report["label"] = unit
+    already, detail = host_probe_linux(unit)
+    report["already_registered"] = already
+    report["probe_detail"] = detail
+    report["install_script"] = str(REPO_ROOT / "scripts" / "install-brief-linux.sh")
+    if already is None:
+        report["state"] = "unsupported"
+        report["action"] = "n/a"
+        report["apply_result"] = "SKIPPED — " + detail
+    else:
+        report["action"] = "update (re-install)" if already else "create"
+        if not apply:
+            report["apply_result"] = "DRY-RUN — would run: bash " + report["install_script"]
+        elif not vault:
+            report["apply_result"] = "SKIPPED — BRAIN_VAULT not set; export BRAIN_VAULT=<path> and re-run --apply"
+        else:
+            env = {**_os_environ(), "BRAIN_VAULT": vault}
+            # relative folders mean the caller's directory, not the cwd below
+            for name in ("BRAIN_APP_DATA_DIR", "BRAIN_INDEX_DIR", "BRAINIAC_HOME", "BRAIN_LOG_DIR"):
+                if env.get(name):
+                    env[name] = os.path.abspath(os.path.expanduser(env[name]))
+            proc = subprocess.run(
+                ["bash", report["install_script"]],
+                cwd=REPO_ROOT, env=env,
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
+            )
+            report["apply_result"] = {
+                "exit_code": proc.returncode,
+                "stdout": proc.stdout.strip(),
+                "stderr": proc.stderr.strip(),
+            }
 
 
 def register_host_leg(manifest: dict, *, apply: bool) -> dict:
@@ -187,6 +311,7 @@ def register_host_leg(manifest: dict, *, apply: bool) -> dict:
 
     if system == "Darwin":
         vault = subprocess_env_brain_vault()
+        report["vault"] = vault
         label = mac_label(vault)
         report["label"] = label
         already, detail = host_probe_mac(label)
@@ -213,6 +338,7 @@ def register_host_leg(manifest: dict, *, apply: bool) -> dict:
 
     elif system == "Windows":
         vault = subprocess_env_brain_vault()
+        report["vault"] = vault
         task_name = win_task_name(vault)
         report["label"] = task_name
         already, detail = host_probe_windows(task_name)
@@ -257,12 +383,27 @@ def register_host_leg(manifest: dict, *, apply: bool) -> dict:
         else:
             report["apply_result"] = "DRY-RUN - would run: " + " ".join(argv)
 
+    elif system == "Linux":
+        _register_linux(report, apply=apply)
+
     else:
+        report["state"] = "unsupported"
         report["already_registered"] = None
         report["probe_detail"] = f"unsupported/undetected host OS for this leg: {system}"
         report["action"] = "n/a"
-        report["apply_result"] = "SKIPPED — host leg targets macOS (launchd) or Windows (Task Scheduler) only"
+        report["apply_result"] = "SKIPPED — host leg targets macOS (launchd), Windows (Task Scheduler) or Linux (systemd user timer) only"
 
+    if system in ("Darwin", "Windows") or (system == "Linux" and report.get("already_registered") is not None):
+        result = report.get("apply_result")
+        registered = bool(report.get("already_registered"))
+        if isinstance(result, dict):
+            # An install ran: only a fresh probe proves the job is loaded now.
+            probe = {"Darwin": host_probe_mac, "Windows": host_probe_windows}.get(system, host_probe_linux)
+            registered = result.get("exit_code") == 0 and probe(report["label"])[0]
+            report["registered_after_apply"] = registered
+            if result.get("exit_code") == 0:
+                stamp_registration(report.get("vault"))
+        report["state"] = care_state(report.get("vault"), registered)
     return report
 
 
@@ -396,6 +537,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  task: {h['task_id']}  command: {h['command']}")
             print(f"  already_registered: {h.get('already_registered')}  ({h.get('probe_detail')})")
             print(f"  action: {h.get('action')}")
+            print(f"  state: {h.get('state')}")
             print(f"  apply_result: {h.get('apply_result')}")
             s = h.get("synthesis")
             if s:

@@ -119,7 +119,7 @@ class AuditChain:
             return
         try:
             _key_import.record_audit_log(self.vault, self.log_path)
-        except Exception:  # fail-open: a stale path only makes a later import check less
+        except Exception:  # fail-open: a stale path only makes a later import check less  # noqa: BLE001 — logs a warning; the audit entry is already signed and written
             logger.warning("audit-log path not recorded in the registry", exc_info=True)
 
     def verify(self, public_key_pem_bytes: bytes | None = None) -> dict:
@@ -221,7 +221,7 @@ class AuditChain:
             try:
                 pub.verify(base64.urlsafe_b64decode(obj["sig"] + "=="),
                            _canonical(signed).encode("utf-8"))
-            except (InvalidSignature, Exception):
+            except (InvalidSignature, Exception):  # noqa: BLE001 — fail closed: any decode or verify error records invalid_signature
                 errors.append({"idx": idx, "error": "invalid_signature"})
             prev_hash = _sha256(s)
 

@@ -264,6 +264,12 @@ def _wire_sweep(vault: Path, deliverables: Path, plist: Path, *,
     if create:
         deliverables.mkdir(parents=True, exist_ok=True)
     common = {"sweep_dir": str(deliverables), "plist": str(plist)}
+    if platform.system() == "Linux":
+        return {"status": "skipped",
+                "detail": f"the nightly sweep list lives in the systemd user "
+                          f"service on Linux; re-run `BRAIN_VAULT={vault} "
+                          f"{SWEEP_ENV}=<dirs> bash scripts/install-brief-linux.sh` "
+                          f"to set it", **common}
     if platform.system() != "Darwin":
         return {"status": "skipped",
                 "detail": f"the nightly sweep list lives in a launchd plist "

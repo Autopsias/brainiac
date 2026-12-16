@@ -20,13 +20,18 @@ Brainiac is one engine install plus one setup command. The setup command,
 builds the search index, provisions the audit signing key and registers the
 maintenance task. Pick the path that matches how you work.
 
-**1. Let your AI assistant do it.** Paste this into any assistant that can run
-commands on your machine (Claude Code, Codex, Gemini CLI):
+**1. Recommended: let your AI assistant do it.** You type no terminal command.
+It asks before the first write, then installs, connects your assistant and
+finds a note through it. Paste this into any assistant that can run commands
+on your machine (Claude Code, Codex, Gemini CLI):
 
 ```text
 Install Brainiac for me. Fetch and follow this exactly, asking me only what it says to:
 https://raw.githubusercontent.com/Autopsias/brainiac/main/docs/install/LLM-INSTALL.md
 ```
+
+The other routes are for people without such an assistant, or who prefer to
+type. Routes 3 and the script below need a terminal.
 
 **2. Claude Code plugin.** One command installs the plugin, and the plugin
 installs the engine:
@@ -131,8 +136,9 @@ reads; `CLAUDE.md` imports its short core.
 
 The one exception is the Claude Desktop **Chat tab**, which cannot run a
 command. For that surface, install the `brainiac.mcpb` extension from the
-latest release, or run `brain connect --client claude-desktop`. Pick one. The
-full matrix is in
+latest release, or run `brain connect --client claude-desktop --max-tier Internal`.
+Pick one. With `Internal`, the Chat tab does not see notes that have no label;
+`--max-tier MNPI` lets it read every note. The full matrix is in
 [docs/harness-wiring.md](https://github.com/Autopsias/brainiac/blob/main/docs/harness-wiring.md).
 
 ## Security, in one paragraph

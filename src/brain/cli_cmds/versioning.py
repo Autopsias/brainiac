@@ -12,7 +12,7 @@ def _run_supersede(args, ctx) -> int:
     core = ctx.core
     try:
         res = core.supersede(args.old_id, args.new_id, reason=args.reason)
-    except Exception as exc:  # RoleError / ValueError / KeyUnavailable -> fail closed
+    except Exception as exc:  # RoleError / ValueError / KeyUnavailable -> fail closed  # noqa: BLE001 — fail closed: prints the refusal and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json
@@ -33,7 +33,7 @@ def _run_unsupersede(args, ctx) -> int:
     core = ctx.core
     try:
         res = core.unsupersede(args.old_id, args.new_id, reason=args.reason)
-    except Exception as exc:  # RoleError / ValueError / KeyUnavailable -> fail closed
+    except Exception as exc:  # RoleError / ValueError / KeyUnavailable -> fail closed  # noqa: BLE001 — fail closed: prints the refusal and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if args.json

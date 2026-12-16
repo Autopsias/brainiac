@@ -56,3 +56,12 @@ src/brain/_support/vendor_semantic_deps.py:generic-api-key:90
 c10e27ec39e8216cf5920f7377edec801f9d6096:eval/qrels_console_v2_template.html:generic-api-key:125
 c10e27ec39e8216cf5920f7377edec801f9d6096:src/brain/embed.py:generic-api-key:142
 45597845f409b637ecfcfbee9a8176ec6a89985c:src/brain/embed.py:generic-api-key:141
+
+# Plan brainiac-install-and-forget-2026-12-13 (owner pick K1, 2026-12-14):
+# Three reviewed non-secret lines flagged on entropy by generic-api-key:
+# - CONTEXT.md:437 — prose naming the two key file names for ADR-0017.
+# - tests/test_keystore_review.py:34 — synthetic test constant.
+# - tools/export_cleanroom.py:168 — tuple of the two key file names.
+CONTEXT.md:generic-api-key:437
+tests/test_keystore_review.py:generic-api-key:34
+tools/export_cleanroom.py:generic-api-key:168

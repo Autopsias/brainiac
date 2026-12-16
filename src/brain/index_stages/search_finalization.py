@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from .search_identity import identity_records
-from .search_ranking import FusedRanking
+from .search_ranking import FusedRanking, _retired_rowids
 
 
 @dataclass
@@ -152,6 +152,154 @@ def _rerank_unpinned(
     return hits
 
 
+_MAX_CHAIN_HOPS = 32
+
+
+def _fetch_chain_rows(
+    index: Any, where: str, params: tuple[Any, ...]
+) -> list[dict[str, Any]]:
+    rows = index.conn.execute(
+        "SELECT rowid, id, is_latest_version, superseded_by, previous_version "
+        f"FROM notes WHERE {where}",  # nosec B608 -- bound placeholders only
+        params,
+    ).fetchall()
+    return [
+        {
+            "rowid": int(row[0]),
+            "id": str(row[1] or ""),
+            "is_latest_version": str(row[2] or "").strip().lower(),
+            "superseded_by": str(row[3] or "").strip(),
+            "previous_version": str(row[4] or "").strip(),
+        }
+        for row in rows
+    ]
+
+
+def _expand_version_chain(
+    index: Any, seed_rows: list[dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    by_id = {row["id"]: row for row in seed_rows if row["id"]}
+    frontier = list(by_id.values())
+    for _ in range(_MAX_CHAIN_HOPS):
+        wanted = {
+            link
+            for row in frontier
+            for link in (row["superseded_by"], row["previous_version"])
+            if link and link not in by_id
+        }
+        if not wanted:
+            break
+        qmarks = ",".join("?" * len(wanted))
+        fresh = _fetch_chain_rows(index, f"id IN ({qmarks})", tuple(sorted(wanted)))
+        if not fresh:
+            break
+        frontier = []
+        for row in fresh:
+            if row["id"] and row["id"] not in by_id:
+                by_id[row["id"]] = row
+                frontier.append(row)
+    return by_id
+
+
+def _chain_successors(by_id: dict[str, dict[str, Any]]) -> dict[str, set[str]]:
+    next_ids: dict[str, set[str]] = {}
+    for nid, row in by_id.items():
+        sup = row["superseded_by"]
+        if sup and sup != nid and sup in by_id:
+            next_ids.setdefault(nid, set()).add(sup)
+        prev = row["previous_version"]
+        if prev and prev != nid and prev in by_id:
+            next_ids.setdefault(prev, set()).add(nid)
+    return next_ids
+
+
+def _reaches_head(
+    start_id: str, head_id: str, next_ids: dict[str, set[str]]
+) -> bool:
+    cur = start_id
+    visited = {cur}
+    while cur != head_id:
+        targets = next_ids.get(cur)
+        if not targets or len(targets) != 1:
+            return False
+        nxt = next(iter(targets))
+        if nxt in visited:
+            return False
+        visited.add(nxt)
+        cur = nxt
+    return True
+
+
+def _single_chain_current_id(index: Any, exact: Any) -> str | None:
+    """Return the sole live owner id when all colliding owners form one chain.
+
+    Leaves ``exact.unique_full_rowid`` and ``create_safety`` untouched so
+    ADR-0008 collision safety and withheld-owner redaction stay intact.
+    """
+    if exact.unique_full_rowid is not None or len(exact.collision_order) < 2:
+        return None
+    owner_rowids = set(exact.owner_rowids)
+    if len(owner_rowids) < 2:
+        return None
+    qmarks = ",".join("?" * len(owner_rowids))
+    owners = _fetch_chain_rows(
+        index, f"rowid IN ({qmarks})", tuple(sorted(owner_rowids))
+    )
+    if len(owners) != len(owner_rowids):
+        return None
+    retired = _retired_rowids(index, owner_rowids)
+    live = [row for row in owners if row["rowid"] not in retired]
+    if len(live) != 1:
+        return None
+    head = live[0]
+    head_id = head["id"]
+    if not head_id or head["superseded_by"]:
+        return None
+    by_id = _expand_version_chain(index, owners)
+    next_ids = _chain_successors(by_id)
+    if head_id in next_ids:
+        return None
+    incoming = _fetch_chain_rows(index, "previous_version = ?", (head_id,))
+    if any(r["id"] and r["id"] != head_id for r in incoming):
+        return None
+    for row in owners:
+        if row["id"] != head_id and not _reaches_head(row["id"], head_id, next_ids):
+            return None
+    return head_id
+
+
+def _promote_single_chain_current(
+    index: Any, exact: Any, hits: list[Any]
+) -> list[Any]:
+    """Place the current head of a single-chain collision first after reranking."""
+    if not hits:
+        return hits
+    current_id = _single_chain_current_id(index, exact)
+    if not current_id:
+        return hits
+    for position, hit in enumerate(hits):
+        if hit.id == current_id:
+            if position == 0:
+                return hits
+            out = list(hits)
+            out.insert(0, out.pop(position))
+            return out
+    return hits
+
+
+def promote_single_chain_for_query(
+    index: Any, query: str, hits: list[Any]
+) -> list[Any]:
+    """Apply single-chain current-owner promotion for ``query`` to a final hit list
+    (used by multi-variant search after outer RRF fusion and fused reranking)."""
+    if not hits or not query or index is None or not hasattr(index, "_exact_leg"):
+        return hits
+    exact = index._exact_leg(query, 60)
+    if exact.unique_full_rowid is not None:
+        return hits
+    return _promote_single_chain_current(index, exact, hits)
+
+
 def finalize_order(
     index: Any,
     query: str,
@@ -185,6 +333,8 @@ def finalize_order(
             trace=trace,
         )
     hits = index._normalize_collision_slots(hits, exact.collision_order)
+    if pinned is None:
+        hits = _promote_single_chain_current(index, exact, hits)
     final = ([pinned] if pinned is not None else []) + hits[
         : max(0, k - (1 if pinned else 0))
     ]

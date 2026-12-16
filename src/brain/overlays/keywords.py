@@ -174,7 +174,7 @@ def _ring_bodies(kdir: Path, files: list[Path], errors: list[str]):
             # decode as ``read_text`` did, universal newlines included
             _meta, body = frontmatter.parse_text(
                 raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records it in errors, then skips the file or stops at _RingTooBig
             errors.append(f"{f}: {type(exc).__name__}: {exc}")
             if isinstance(exc, _RingTooBig):
                 return

@@ -57,11 +57,11 @@ def _child(conn: Any, model: Any, idle_s: float) -> None:
             return
         try:
             reply = (True, getattr(model, method)(*args, **kwargs))
-        except Exception as exc:  # the caller re-raises it, as an in-process call would
+        except Exception as exc:  # the caller re-raises it, as an in-process call would  # noqa: BLE001 — sends the exception to the parent, which re-raises it
             reply = (False, exc)
         try:
             conn.send(reply)
-        except Exception as exc:  # an exception that does not pickle
+        except Exception as exc:  # an exception that does not pickle  # noqa: BLE001 — sends a RuntimeError that describes the unpicklable reply
             conn.send((False, RuntimeError(f"model worker: {reply[1]!r} ({exc})")))
 
 

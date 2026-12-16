@@ -72,7 +72,7 @@
     <h2>⚡ Fastest way: let your AI assistant install it</h2>
     <p style="margin:.2rem 0 .6rem">Paste this into any AI client that runs commands on your
     machine (Claude Code, Codex, Gemini CLI, …). It fetches the machine runbook, detects your
-    OS and setup, installs, verifies every step, and asks you <strong>at most four questions</strong>
+    OS and setup, installs, verifies every step, and asks you <strong>at most five questions</strong>
     — usually just one: where the vault should live.</p>
 <pre><code>Install Brainiac for me. Your complete instruction set is here — fetch it and
 follow it exactly, asking me only the questions it allows:
@@ -216,9 +216,10 @@ brain rebuild                    # REQUIRED once: index the existing notes</code
   <h3>4c · Import an external notes folder (Obsidian export, etc.)</h3>
 <pre><code>brain init --full --import-from ~/ObsidianVault --yes   # host-only; stages, ingests, signs
 brain rebuild                                            # if importing into a non-empty vault</code></pre>
-  <p>Without <code>--yes</code> it shows a dry-run manifest and asks before ingesting. Imported
-    notes without a <code>classification:</code> label are <strong>invisible to search</strong> until
-    classified (deny-by-default) — mass-classification is part of a real migration, not polish.</p>
+  <p>Without <code>--yes</code> it shows a dry-run manifest and asks before ingesting. Import
+    labels each file <code>Internal</code> (emails <code>MNPI</code>), <strong>unless its own header
+    says something higher, which it keeps</strong>. A label that is not one of the five tiers counts
+    as <code>MNPI</code>.</p>
 
   <h2 id="model">5 · The embedding model — when the ~563 MB download happens</h2>
   <p>Brainiac separates “installed and searchable” from “semantic search at full quality”, so
@@ -290,8 +291,8 @@ brain update --dry-run            # see what would change first
   </div>
   <p>Whichever channel installed the engine, wiring an AI client to a vault is always the same
     one command afterwards:</p>
-<pre><code>brain connect claude-code      # or: claude-desktop | codex | gemini
-brain connect claude-desktop --remove   # undo</code></pre>
+<pre><code>brain connect --client claude-code      # or: claude-desktop | codex | gemini
+brain connect --client claude-desktop --remove   # undo</code></pre>
   <p>Claude Desktop's <em>chat</em> tab (the one surface that can't run a shell) uses the
     <code>.mcpb</code> bundle (<code>dist/brainiac.mcpb</code>) — a thin bridge that spawns the host's
     read-only <code>brain-mcp</code>; it never bundles a second engine.</p>

@@ -41,7 +41,7 @@ class DeliverablesFoldsService(CoreBound):
         try:
             run.shared_census = deliverables_sync.census(self._host.vault)
             result = deliverables_sync.sync(self._host.vault, taken=run.shared_census)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item, marks the shelf branch failed and returns
             run.blocked.append(maintenance.blocked_item(
                 f"deliverables-shelf fold failed: {type(exc).__name__}: {exc}",
                 "shelf filesystem / host-private ledger",

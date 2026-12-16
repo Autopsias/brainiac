@@ -55,7 +55,11 @@ class LifecycleService(HostBound):
         parts = sorted(f"{path}\x00{content_hash or ''}" for path, content_hash in pairs)
         return hashlib.sha256("\x00".join(parts).encode("utf-8")).hexdigest()
 
-    def rebuild(self, vault: Path, *, json_mode: bool = False) -> dict[str, Any]:
+    def rebuild(
+        self, vault: Path, *, json_mode: bool = False,
+        signed_hashes: dict[str, str] | None = None,
+        dispositions: dict[str, dict] | None = None,
+    ) -> dict[str, Any]:
         """Rebuild the entire index from vault/ — crash-safe AND resumable.
 
         Builds into a TEMP db file and atomically swaps it into place on
@@ -75,13 +79,21 @@ class LifecycleService(HostBound):
         fully-checkpointed staging DB.
 
         In-memory DBs (``:memory:``, test-only) build in place — there is
-        nothing to swap, and therefore nothing to resume."""
+        nothing to swap, and therefore nothing to resume.
+
+        VULN-3387: the labels of the index being replaced are read first, so a
+        label lowered by hand and not explained by ``signed_hashes`` or
+        ``dispositions`` keeps its old label (``rebuild.old_labels``)."""
+        from ..index_stages.rebuild import old_labels
+
+        guard = {"old_labels": old_labels(self._host),
+                 "signed_hashes": signed_hashes, "dispositions": dispositions}
         self._host._title_phrase_records_cache = None
         self._host._identity_owner_cache.clear()
         self._host._title_phrase_match_cache.clear()
         self._host._literal_text_cache.clear()
         if self._host.db_path == Path(":memory:"):
-            result = self._host._rebuild_impl(vault, json_mode=json_mode)
+            result = self._host._rebuild_impl(vault, json_mode=json_mode, guard=guard)
             result["languages"] = self._host._refresh_language_census()
             return result
 
@@ -103,7 +115,8 @@ class LifecycleService(HostBound):
             # them) -- so this is a cheap no-op re-plan, not a re-embed, and
             # we still get fresh re-validation instead of trusting a stale
             # "finished" marker against a vault that may have changed since.
-            result = self._host._rebuild_impl(vault, resume=resume_state, json_mode=json_mode)
+            result = self._host._rebuild_impl(
+                vault, resume=resume_state, json_mode=json_mode, guard=guard)
             self._host._finalize_rebuild(tmp_path, manifest_path, orig_db_path)
         except BaseException:
             preserve = self._host._partial_is_resumable(tmp_path)
@@ -286,7 +299,7 @@ class LifecycleService(HostBound):
 
     def _rebuild_impl(
         self, vault: Path, *, resume: "_ResumeState | None" = None,
-        json_mode: bool = False,
+        json_mode: bool = False, guard: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run the resumable three-pass rebuild through its stage module."""
         from ..index_stages.rebuild import rebuild_index
@@ -299,6 +312,7 @@ class LifecycleService(HostBound):
             schema_version=SCHEMA_VERSION,
             format_version=INDEX_FORMAT_VERSION,
             retry=self._host._write_retry(),
+            **(guard or {}),
         )
 
     def sync(

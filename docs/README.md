@@ -67,6 +67,10 @@ the private repo per `tools/export_cleanroom.py`.
 | [`security/`](security/README.md) | reference | Technical | What may be published under `docs/security/`, and the worked example |
 | [`session-memory.md`](session-memory.md) · [`ingestion.md`](ingestion.md) · [`deliverables-shelf.md`](deliverables-shelf.md) | reference | Technical | Session memory, the ingestion lanes, the deliverables shelf |
 | [`operations/`](operations/) | how-to | Technical | Runbooks: macOS notarization, Windows packaging, the owner drain, the off-host watchdog |
+| [`operations/macos-build-notarization-runbook.md`](operations/macos-build-notarization-runbook.md) | how-to | Technical | Build, sign and notarize the macOS package |
+| [`operations/packaging-windows-runbook.md`](operations/packaging-windows-runbook.md) | how-to | Technical | Build and verify the Windows package |
+| [`adr/0008-retrieval-upgrades.md`](adr/0008-retrieval-upgrades.md) | explanation | Technical | ADR 0008: the retrieval upgrades |
+| [`adr/0011-frontmatter-as-one-json-column.md`](adr/0011-frontmatter-as-one-json-column.md) | explanation | Technical | ADR 0011: note frontmatter stored as one JSON column |
 | [`operations/codex-synthesis.md`](operations/codex-synthesis.md) | how-to | Technical | Opt-in Codex Sunday source-linking adapter, scope, consent and launchd setup |
 | [`install/plugin-distribution.md`](install/plugin-distribution.md) | explanation | Technical | The original plugin-distribution design note (partly superseded; kept for the ADRs that cite it) |
 | [`clean-room-log.md`](clean-room-log.md) | reference | Technical | Clean-room provenance log documenting the `basic-memory` AGPL boundary |
@@ -78,6 +82,8 @@ the private repo per `tools/export_cleanroom.py`.
 ## Private & operational docs (excluded from public clean-room export)
 
 Private operational docs exist only in the private repository and are excluded from public clean-room exports per `tools/export_cleanroom.py`.
+
+ADR 0014 (sheet session listener) has no file here: it is a COS document, removed in f7c41277 when COS moved to `brainiac-cos` (see ADR 0013 and ADR 0015).
 
 ---
 

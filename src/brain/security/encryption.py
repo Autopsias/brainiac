@@ -121,11 +121,11 @@ def _legacy_import() -> Optional[bytes]:
     return None
 
 
-def _key_from_store() -> tuple[bytes, str]:
+def _key_from_store(*, allow_legacy_import: bool = True) -> tuple[bytes, str]:
     """The key file (importing it first if needed). A present file is final."""
     path = _keystore.key_path("encryption")
     payload = _keystore.read_key("encryption")
-    if payload is None:
+    if payload is None and allow_legacy_import:
         payload = _legacy_import()
     elif mismatch := _keystore.identity_mismatch("encryption"):
         raise EncryptionKeyUnavailable(
@@ -161,11 +161,12 @@ def _key_from_cmd(cmd: str) -> bytes:
     return _decode_key(out.stdout, "env:BRAIN_ENCRYPTION_KEY_CMD")
 
 
-def resolve_encryption_key() -> tuple[bytes, str]:
+def resolve_encryption_key(*, allow_legacy_import: bool = True) -> tuple[bytes, str]:
     """Resolve the 32-byte AES key. Fail closed; never mints a key.
 
     Returns (key_bytes, source_label): env value, key command (both ignored in
-    managed mode), key file, one-time legacy import.
+    managed mode), key file, one-time legacy import (when ``allow_legacy_import``
+    is True).
     """
     # Managed endpoints ignore ad-hoc env/shell key custody (see config.is_managed).
     allow_env_custody = not _config.is_managed()
@@ -179,7 +180,7 @@ def resolve_encryption_key() -> tuple[bytes, str]:
         return _key_from_cmd(cmd), "env:BRAIN_ENCRYPTION_KEY_CMD"
 
     try:
-        return _key_from_store()
+        return _key_from_store(allow_legacy_import=allow_legacy_import)
     except (KeystoreError, OSError) as exc:
         raise EncryptionKeyUnavailable(str(exc)) from exc
 

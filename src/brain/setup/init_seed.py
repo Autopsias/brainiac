@@ -12,6 +12,7 @@ returns a report the caller renders into its ``steps`` list.
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -40,9 +41,10 @@ def _build_index(vault: str | os.PathLike[str] | None) -> dict[str, Any]:
     if vault is not None:
         argv += ["--vault", str(vault)]
     argv.append("rebuild")
+    env = {**os.environ, "BRAIN_SETUP_IN_PROGRESS": "1"}
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=600)
-    except Exception as exc:  # subprocess spawn failure, timeout, etc.
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=600, env=env)
+    except Exception as exc:  # subprocess spawn failure, timeout, etc.  # noqa: BLE001 — returns performed=False with the error so init reports it and continues
         return {"performed": False, "ok": False,
                 "reason": f"{type(exc).__name__}: {exc}"}
     if proc.returncode == 0:
@@ -105,7 +107,7 @@ def _sign_seeded_notes(
         argv += ["write", relpath, "--reason", "seeded by `brain init`"]
         try:
             proc = subprocess.run(argv, input=body, capture_output=True, timeout=300)
-        except Exception as exc:  # spawn failure, timeout
+        except Exception as exc:  # spawn failure, timeout  # noqa: BLE001 — records the note as failed to sign and continues with the next one
             failed.append({"path": relpath, "reason": f"{type(exc).__name__}: {exc}"})
             continue
         if proc.returncode == 0:
@@ -117,3 +119,45 @@ def _sign_seeded_notes(
                                "utf-8", "replace").strip()[-300:]})
     return {"performed": True, "ok": not failed,
             "signed": signed, "failed": failed}
+
+
+def _unfinished(
+    vault: str | os.PathLike[str] | None, pending: list[str],
+    digests: dict[str, str],
+) -> list[str]:
+    """The sample notes the audit chain has not yet signed with these exact
+    bytes. A rerun of a finished install gets an empty list and writes
+    nothing, so it adds no history."""
+    from .init_samples import _signed_hashes
+
+    signed = _signed_hashes(vault)
+    return [rel for rel in pending if signed.get(f"brain/{rel}") != digests.get(rel)]
+
+
+READY_NOTE = "welcome-to-your-second-brain"
+
+
+def _verify_ready(vault: str | os.PathLike[str] | None,
+                  rel: str = "resources/" + READY_NOTE + ".md") -> dict[str, Any]:
+    """Prove the install answers: a classification-filtered `brain search`
+    (capped at Internal, the tier the samples carry) must return the welcome
+    note first. A flag saying "rebuilt" is not proof that search works. When
+    the owner deleted the welcome note, another sample ``rel`` stands in."""
+    from .init_samples import sample_title
+
+    note = rel.rsplit("/", 1)[-1].removesuffix(".md")
+    query = sample_title(rel)
+    argv = [sys.executable, "-m", "brain"]
+    if vault is not None:
+        argv += ["--vault", str(vault)]
+    argv += ["search", query, "--json", "--no-rerank",
+             "--max-tier", "Internal", "-k", "3"]
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=600)
+        ids = [h.get("id") for h in json.loads(proc.stdout).get("results", [])]
+    except Exception as exc:  # noqa: BLE001 — a failed probe means not ready; reported, never raised
+        return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
+    if ids[:1] == [note]:
+        return {"ok": True, "top": ids, "note": note}
+    return {"ok": False, "top": ids,
+            "reason": f"search for {query!r} did not return {note} first"}

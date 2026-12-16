@@ -159,7 +159,7 @@ def collect_health_report_data(
     vault = Path(core.vault)
     try:
         state = core._load_maintain_state()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — logs a warning and builds the report with empty state
         logging.getLogger(__name__).warning("health report: maintain state unreadable; using empty state: %s", exc)
         state = {}
     escalation = maint.maintain_escalation(state, report_date)

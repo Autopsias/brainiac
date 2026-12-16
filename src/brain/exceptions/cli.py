@@ -23,6 +23,7 @@ import datetime
 import html.parser
 import json
 import platform
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -171,8 +172,20 @@ def collect(*, role: str = "host", vault: Path | None = None,
         if not vaults and vault:
             vaults = [vault]
     return {"role": role,
-            "vaults": [vault_row(Path(v), role=role, today=today)
+            "vaults": [_with_care_warning(vault_row(Path(v), role=role, today=today), role)
                        for v in vaults]}
+
+
+def _with_care_warning(row: dict[str, Any], role: str) -> dict[str, Any]:
+    """Add ``care_warning`` only when the background job is KNOWN to have
+    stopped. ``brain maintain`` writes the page, so a stopped job leaves a
+    page that still reads healthy; this check is made when someone looks."""
+    from ..alerts.care import stopped_warning
+
+    warning = stopped_warning(row["vault"], role=role)
+    if warning:
+        row["care_warning"] = warning
+    return row
 
 
 def open_in_desktop(path: Path) -> str:
@@ -207,12 +220,15 @@ def render_human(report: dict[str, Any]) -> str:
         if row["count"] is None:
             head = f"{row['name']}: unknown, because {row['reason']}"
         elif row["count"] == 0:
-            head = f"{row['name']}: nothing needs you"
+            head = f"{row['name']}: " + ("no decision is waiting"
+                                         if row.get("care_warning") else "nothing needs you")
         else:
             n = row["count"]
             head = f"{row['name']}: {n} thing{'s' if n != 1 else ''} need" \
                    f"{'' if n != 1 else 's'} you"
         out.append(head)
+        if row.get("care_warning"):
+            out.append(f"    Warning: {row['care_warning']}")
         if row["exists"]:
             out.append(f"    {row['page']}")
         else:
@@ -236,14 +252,48 @@ def render_text(report: dict[str, Any]) -> str:
             why = row["reason"] or ("It appears after the next "
                                     "`brain maintain` run.")
             chunks.append(f"No page yet. {why}")
+            if row.get("care_warning"):
+                chunks.append(f"Warning: {row['care_warning']}")
             continue
         try:
-            chunks.append(page_to_text(path.read_text(encoding="utf-8")))
+            page = path.read_text(encoding="utf-8")
+            if row.get("care_warning"):
+                page = page_with_warning(page, row["care_warning"])
+            chunks.append(page_to_text(page))
         except OSError as exc:
             chunks.append(f"Could not read {path}: {exc}")
+            if row.get("care_warning"):
+                chunks.append(f"Warning: {row['care_warning']}")
     return "\n\n".join(chunks)
 
 
+def page_with_warning(page: str, warning: str) -> str:
+    """The saved page plus the warning card (used by ``--text``). Nothing saved
+    is dropped: only the three places that claim "Nothing needs you" change,
+    because that claim is the last run's and the job has stopped since. The card
+    goes after the header, else after ``<body>``, else first."""
+    from ..reports.brief_render import _esc, _section
+
+    for old, new in (
+            ("&mdash; Nothing needs you</h1>", "&mdash; Background care has stopped</h1>"),
+            ("<title>Brain — nothing needs you</title>",
+             "<title>Brain — background care has stopped</title>"),
+            ("<h2>Nothing needs you</h2>", "<h2>At the last check</h2>")):
+        page = page.replace(old, new, 1)
+    spot = (re.search(r"</header\s*>", page, re.I)
+            or re.search(r"<body\b[^>]*>", page, re.I))
+    at = spot.end() if spot else 0
+    card = _section("Background care has stopped",
+                    f'<p class="warn">&#9888; {_esc(warning)}</p>')
+    return page[:at] + card + page[at:]
+
+
+def _open_row(row: dict[str, Any]) -> str:
+    """Open one vault's saved page; print any care warning in command output."""
+    path, warning = Path(row["page"]), row.get("care_warning")
+    opened = open_in_desktop(path)
+    return f"Warning: {warning}\n{opened}" if warning else opened
+
+
 def open_all(report: dict[str, Any]) -> str:
-    return "\n".join(open_in_desktop(Path(r["page"]))
-                     for r in report["vaults"]) or "no vault to open"
+    return "\n".join(_open_row(r) for r in report["vaults"]) or "no vault to open"

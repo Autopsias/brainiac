@@ -146,7 +146,7 @@ def _cli_json(call: Call, args: list) -> tuple:
     never got a deterministic answer."""
     try:
         rc, out = call(args)
-    except Exception as exc:  # timeout, OSError, missing binary
+    except Exception as exc:  # timeout, OSError, missing binary  # noqa: BLE001 — re-raises any failure of the injected CLI call as ProbeTransient
         raise ProbeTransient(f"brain CLI failed to run ({args[0]}): {exc}")
     if not out.strip():
         # A `--json` command ALWAYS emits a JSON object; empty stdout is a CLI
@@ -313,7 +313,7 @@ def main(argv: Optional[list] = None) -> int:
             spec = json.load(fh)
         if not isinstance(spec, dict):
             raise ValueError("top level is not an object")
-    except Exception as exc:  # missing file / bad JSON: deterministic config
+    except Exception as exc:  # missing file / bad JSON: deterministic config  # noqa: BLE001 — prints an invalid_probes_file JSON verdict and exits action_required
         print(json.dumps({
             "error": "invalid_probes_file",
             "detail": f"{args.probes_file}: {exc}",
@@ -327,7 +327,7 @@ def main(argv: Optional[list] = None) -> int:
     try:
         doc = run_probes(spec, call, threshold=threshold, k=k,
                          max_tier=args.max_tier)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — prints a JSON disposition (action_required or transient) instead of a traceback
         # Contract: NO path exits with a bare traceback/exit 1. Anything
         # that escapes run_probes still emits a JSON disposition — a
         # deterministic config error is action_required (2), everything

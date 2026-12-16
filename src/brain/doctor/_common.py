@@ -34,7 +34,7 @@ def _version_key(v: str):
         from packaging.version import Version
 
         return Version(v)
-    except Exception:
+    except Exception:  # noqa: BLE001 — report path: any import or parse error falls back to the X.Y.Z digit tuple, else (0, 0, 0)
         m = re.match(r"^(\d+)\.(\d+)\.(\d+)", v)
         if m:
             return tuple(int(x) for x in m.groups())
@@ -75,7 +75,7 @@ def _row(
 def _read_json(path: Path) -> Optional[dict]:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:  # fail-open: unreadable JSON reads as absent
+    except Exception:  # fail-open: unreadable JSON reads as absent  # noqa: BLE001 — best-effort probe: any read or parse error returns None
         return None
 
 
@@ -87,7 +87,7 @@ def _ssot_version(repo_root: Path) -> Optional[str]:
     pyproject = repo_root / "pyproject.toml"
     try:
         text = pyproject.read_text(encoding="utf-8")
-    except Exception:  # fail-open: unreadable pyproject reads as no version
+    except Exception:  # fail-open: unreadable pyproject reads as no version  # noqa: BLE001 — best-effort probe: any read error returns None
         return None
     m = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
     return m.group(1) if m else None

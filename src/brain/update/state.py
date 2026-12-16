@@ -22,7 +22,7 @@ def read_update_state(brainiac_home: Path) -> Optional[dict]:
     try:
         import json
         return json.loads(update_state_path(brainiac_home).read_text(encoding="utf-8"))
-    except Exception:  # fail-open: unreadable state reads as absent
+    except Exception:  # fail-open: unreadable state reads as absent  # noqa: BLE001 — returns None, so unreadable state reads as absent
         return None
 
 
@@ -42,7 +42,7 @@ def failure_is_moot(state: Optional[dict], installed: Optional[str]) -> bool:
         return False
     try:
         return _compare(str(installed), str(target)) >= 0
-    except Exception:  # fail-open: unparseable version compares as not up to date
+    except Exception:  # fail-open: unparseable version compares as not up to date  # noqa: BLE001 — returns False, so the recorded failure keeps being reported
         return False
 
 

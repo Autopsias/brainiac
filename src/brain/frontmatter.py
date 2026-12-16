@@ -175,7 +175,7 @@ def parse(block: str) -> dict[str, Any]:
             raise ValueError("frontmatter block too long for the YAML parser")
         data = yaml.load(block, Loader=_loader())  # noqa: S506 - SafeLoader subclass
         return data if isinstance(data, dict) else {}
-    except Exception:  # fail-open: falls through to the built-in parser below
+    except Exception:  # fail-open: falls through to the built-in parser below  # noqa: BLE001 — falls back to the built-in parser below
         pass
     data: dict[str, Any] = {}
     block_aliases = False

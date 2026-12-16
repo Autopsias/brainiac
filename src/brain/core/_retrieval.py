@@ -4,12 +4,22 @@ from __future__ import annotations
 from ._shared import (
     Any,
     Hit,
-    Path,
     config,
-    frontmatter,
 )
 from ..index_stages.retirement import retired_ids
+from ..retrieval.decision_support import (
+    DECISION_SUPPORT_ENV as DECISION_SUPPORT_ENV,
+    decision_support_enabled as decision_support_enabled,
+    partition_decisions as _partition_decisions,
+)
 from ..retrieval.rerank import RERANK_TOP_DEFAULT
+from ..retrieval.review_relevance import (
+    RELATION_RANK as RELATION_RANK,
+    REVIEW_RELEVANCE_ENV as REVIEW_RELEVANCE_ENV,
+    build_dossier_tensions as _build_dossier_tensions,
+    classify_tension as classify_tension,
+    review_relevance_enabled as review_relevance_enabled,
+)
 from .._support.core_protocols import CoreBound
 
 
@@ -104,7 +114,7 @@ class CoreRetrievalService(CoreBound):
         """Structured frontmatter view over indexed columns — no embedding (RET-04).
         TMP-02: ``latest_only``/``as_of`` are temporal views (Latest Only / As Of)."""
         return self._host.index.bases_query(filters, k=k, latest_only=latest_only, as_of=as_of)
-    def dossier(self, query: str, k: int = 12) -> dict[str, Any]:
+    def dossier(self, query: str, k: int = 12, *, grade_support: bool = True) -> dict[str, Any]:
         """RET-10: the ONE-CALL retrieval sweep — what a careful agent
         orchestrates by hand (decision layer + corroborating sources +
         contradiction check + version noise handling), composed engine-side
@@ -158,47 +168,77 @@ class CoreRetrievalService(CoreBound):
             if hd["id"] not in seen_ids:
                 decisions.append(hd)
                 seen_ids.add(hd["id"])
-        decisions = decisions[:max(5, k // 2)]
+        decision_limit = max(5, k // 2)
         sources = [h for h in live if h.get("type") != "decision"][:k]
-        # Identity-confidence on tension candidates (engine-feedback 2026-07-19):
-        # a calendar-asserted transcript whose title the audio doesn't support
-        # can post-date a decision and surface as a tension purely on metadata.
-        # Carry the source's `identity:` stamp so the caller can discount a
-        # title/calendar-derived tension vs a content-verified one. Lazy
-        # frontmatter read of the few tension candidates only — no index column.
-        _identity_cache: dict[str, str] = {}
+        # Identity-confidence and review-relevance on tension candidates:
+        # every newer source stays discoverable in `tensions` (no silent
+        # suppression); when review relevance is enabled, each tension carries
+        # its relation class and material changes rank before confirmations.
+        note_cache: dict[str, tuple[dict[str, Any], str]] = {}
+        relevance_on = review_relevance_enabled()
+        if not decision_support_enabled():
+            decisions = decisions[:decision_limit]
+            for d in decisions:
+                d["tensions"] = _build_dossier_tensions(
+                    self._host.vault,
+                    query,
+                    d,
+                    sources,
+                    note_cache,
+                    relevance_on=relevance_on,
+                )
+            return {
+                "query": query,
+                "decisions": decisions,
+                "sources": sources,
+                "retired_excluded": retired_excluded,
+            }
 
-        def _identity(s: dict[str, Any]) -> str:
-            p = s.get("path", "")
-            if p not in _identity_cache:
-                try:
-                    meta, _ = frontmatter.parse_text(
-                        Path(p).read_text(encoding="utf-8", errors="replace"))
-                    _identity_cache[p] = str(meta.get("identity", "") or "")
-                except OSError:
-                    _identity_cache[p] = ""
-            return _identity_cache[p]
+        if not grade_support:
+            for d in decisions:
+                d["tensions"] = _build_dossier_tensions(
+                    self._host.vault,
+                    query,
+                    d,
+                    sources,
+                    note_cache,
+                    relevance_on=relevance_on,
+                )
+            return {
+                "query": query,
+                "decisions": decisions,
+                "sources": sources,
+                "retired_excluded": retired_excluded,
+                "decision_limit": decision_limit,
+            }
 
-        for d in decisions:
-            d_date = d.get("date") or ""
-            # `concealment` travels with the tension row (adversarial review
-            # C4, 2026-09-04): a tension row IS a source raised as
-            # contradictory evidence, so it is the one place a reader most
-            # needs to know the source may carry text hidden from a human.
-            # Copied from the source hit, which already carries the index's
-            # normalised verdict — never re-derived here.
-            d["tensions"] = [
-                {"id": s["id"], "date": s.get("date", ""), "type": s.get("type", ""),
-                 "identity": _identity(s),
-                 "concealment": s.get("concealment", "unknown")}
-                for s in sources
-                if d_date and s.get("date") and s["date"] > d_date
-            ]
+        # MEMORY-14: preserve the full merged decision candidate pool, grade
+        # support with reranker + score gap + question-addressing checks, and
+        # move low-confidence candidates into `unconfirmed_decisions` (never
+        # dropped). Attach tensions to both layers so egress gating redacts
+        # restricted tensions everywhere.
+        supported, unconfirmed, rerank_status = _partition_decisions(
+            self._host.index,
+            query,
+            decisions,
+            limit=decision_limit,
+        )
+        for d in supported + unconfirmed:
+            d["tensions"] = _build_dossier_tensions(
+                self._host.vault,
+                query,
+                d,
+                sources,
+                note_cache,
+                relevance_on=relevance_on,
+            )
         return {
             "query": query,
-            "decisions": decisions,
+            "decisions": supported,
+            "unconfirmed_decisions": unconfirmed,
             "sources": sources,
             "retired_excluded": retired_excluded,
+            "rerank_status": rerank_status,
         }
     def graph_expand(
         self, seeds: list[str], *, depth: int = 2, k: int = 10, use_ppr: bool = True,

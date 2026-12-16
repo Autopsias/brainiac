@@ -38,7 +38,7 @@ def _collect_entries(src: Path, limit: int) -> tuple[list[dict], dict[str, str]]
         zone = relative.split("/", 1)[0]
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — logs a warning and treats the note as empty so the inventory loop continues
             logging.getLogger(__name__).warning("migration: unreadable note, treating as empty: %s", exc)
             text = ""
         frontmatter, body = mc.split_frontmatter(text)
@@ -51,7 +51,7 @@ def _collect_entries(src: Path, limit: int) -> tuple[list[dict], dict[str, str]]
                 loaded = yaml.safe_load(frontmatter)
                 if isinstance(loaded, dict):
                     meta = loaded
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — third-party YAML parser: logs a warning and uses empty meta
                 logging.getLogger(__name__).warning("migration: frontmatter YAML failed, using empty meta: %s", exc)
                 meta = {}
         tier, confidence, rationale = mc.classify(

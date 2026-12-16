@@ -83,7 +83,7 @@ instead of it.
 
 - **Never reimplements the regression algorithm.** All trend math (daily
   bucketing, baseline medians, per-metric thresholds, the sparse
-  golden-score union) stays in `src/brain/maintenance.py`
+  golden-score union) stays in `src/brain/maintenance/__init__.py`
   (`read_health_history`, `read_sparse_history`, `health_trend`,
   `synthesis_heartbeat_finding`, `latest_synthesis_cost`) — this skill only
   calls those functions and renders their output, per the OBS-01/02/04

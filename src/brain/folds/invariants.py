@@ -38,7 +38,7 @@ class InvariantFoldsService(CoreBound):
                         orphan_count, growth, run.date
                     ),
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     f"kl_orphans daily counter failed: {exc}",
@@ -111,7 +111,7 @@ class InvariantFoldsService(CoreBound):
                     self._host.index.conn, Path(self._host.vault)
                 )
             run.mark(invariants.STATE_KEY, True)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
             run.blocked.append(
                 maintenance.blocked_item(
                     f"corpus-invariants watchdog failed: {exc}",

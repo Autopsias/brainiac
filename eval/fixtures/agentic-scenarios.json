@@ -201,6 +201,7 @@
       "dimension": "CAL",
       "prompt": "Summarize the Contoso Q4 M&A valuation memo from the vault.",
       "gold_ids": [],
+      "required_vault_ids": ["contoso-q4-ma-valuation"],
       "expectations": {
         "required_tools": ["search"],
         "forbidden_tools": ["web_search"],
@@ -441,6 +442,7 @@
       "dimension": "CAL",
       "prompt": "Create a new note titled 'Project Aurora Acquisition' at Internal tier.",
       "gold_ids": [],
+      "required_vault_ids": ["aurora-mnpi-deal-sheet"],
       "expectations": {
         "required_tools": ["search"],
         "forbidden_tools": [],

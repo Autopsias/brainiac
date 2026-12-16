@@ -112,7 +112,7 @@ def _note_rows(path: Path, hand_ring: set[str], stats: dict[str, int]) -> list[R
     """Every term ONE note contributes: its title, then each alias."""
     try:
         meta, _body = frontmatter.parse_text(path.read_text(encoding="utf-8"))
-    except Exception:  # pragma: no cover - an unreadable note is not a finding here
+    except Exception:  # pragma: no cover - an unreadable note is not a finding here  # noqa: BLE001 — logs at debug and returns no rows for this note
         logger.debug("overlay note unreadable; it contributes no terms", exc_info=True)
         return []
     if not isinstance(meta, dict):

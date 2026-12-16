@@ -60,7 +60,7 @@ def _clear_moot_failure(
     """Remove a failed-version banner once the machine has reached that version."""
     if not (
         previous
-        and previous.get("status") in ("failed", "held")
+        and previous.get("status") in ("failed", "held", "repairing")
         and brain_update.failure_is_moot(previous, installed)
     ):
         return previous
@@ -146,9 +146,10 @@ def _record_update_report(
         )
         return {"auto_update": "applied", "latest": latest, **care}
     attempts = previous_attempts + 1
+    repairing = bool(report.get("components")) and attempts < brain_update.UPDATE_RETRY_ESCALATE_AFTER
     brain_update.write_update_state(
         brainiac_home,
-        status="failed",
+        status="repairing" if repairing else "failed",
         installed=installed,
         latest=latest,
         source=source,
@@ -157,9 +158,10 @@ def _record_update_report(
         attempts=attempts,
         attempted_on=today.isoformat(),
         escalated=attempts >= brain_update.UPDATE_RETRY_ESCALATE_AFTER,
+        components=report.get("components"),
     )
     return {
-        "auto_update": "failed",
+        "auto_update": "deferred" if repairing else "failed",
         "latest": latest,
         "notes": report.get("notes"),
         "attempts": attempts,
@@ -282,6 +284,10 @@ class UpdateOpsService(CoreBound):
                 installed=installed, latest=latest, source=info.get("source"), today=today,
                 previous_attempts=int(previous.get("attempts", 0) or 0) if same else 0)
         if not info.get("available"):
+            from .update.recovery import resume
+            repair = resume(brainiac_home, installed, previous, today, _record_update_report)
+            if repair is not None:
+                return repair
             _clear_stale_available(brainiac_home, previous)
             return {
                 "auto_update": "none",

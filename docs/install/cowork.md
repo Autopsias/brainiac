@@ -339,6 +339,9 @@ A Cowork session can change files staged inside its workspace.
 Each skill now contains a short instruction called a pointer.
 It asks the desk on your computer for the full guide each time the skill starts.
 A guide change needs no plugin update, upload or refresh.
+If your current connection asks for a restart after the first upgrade, quit Claude Desktop and reopen it once.
+After that, the local connection can use an updated engine on its next call.
+A new tool name needs a new connection.
 A new skill, a changed description or a changed pointer still needs a plugin update.
 If a task requires the host, Cowork tells you to use the computer running Brainiac.
 If the desk is unavailable, the skill stops. Open or restart Claude Desktop. Update Brainiac if that fails.

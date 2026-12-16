@@ -29,7 +29,13 @@ Existing users update their plugins once after the engine update and restart Cla
 A new invocation then reads the guide that the latest successful engine update installed.
 A new skill, a changed description or a changed pointer still requires a plugin update.
 A description difference is informational. A version label alone never requires a pointer update.
-The desk reports both versions and suggests a convenient restart if the running code differs from the installed code.
+An older desk reports both versions and suggests a restart if the running code differs from the installed code.
+A host desk with automatic activation checks the installed version before each tool call.
+If it changes, the desk starts a local process with the same interpreter and vault.
+That process must load the expected version from the same package directory.
+It uses the full broker, including the permission checks and audit log.
+The existing connection keeps its original tool names. New tool names require a new connection.
+The desk never repeats a failed write automatically.
 
 ## Hourly updates
 
@@ -37,8 +43,28 @@ If PyPI returns 404 for the release listing, the engine keeps its current guides
 It still checks the publisher and the file digest before installation. Other verification failures still alert the owner.
 The maintenance process keeps its lock while the newly installed engine finishes staging and checks the result.
 This avoids a second maintenance run that would stop at the lock and leave the old hold in place.
-The engine skips a scheduled job refresh only when the job files and their installation paths match the saved copy.
-Changed or uncertain job definitions still require an attended refresh.
+Installed wheels check PyPI even when the computer also has a development checkout.
+Only an editable installation follows the local source version.
+The scheduled update can use a matching host checkout for workspace files.
+It rejects mounted sources and symbolic links in the input directories.
+It retries failed component checks at most once per day, up to three attempts including the first failure.
+It checks an existing user plugin on disk after the Claude Code update command.
+It never reinstalls a removed plugin, selects a different vault or rewrites Desktop settings to make a check pass.
+
+On macOS, the updater recognizes an existing job by its host configuration and vault path, even after a move.
+It refuses ambiguous jobs. A change to the registrar alone can leave a verified hourly job in place.
+A changed schedule, a weekly job change or an uncertain result still requires an attended refresh.
+
+## Anthropic connector support, 16 December 2026
+
+[Skills over MCP](https://claude.com/resources/articles/skills-over-mcp-tasks-and-more) can supply names, descriptions and full instructions together.
+[Anthropic’s server requirements](https://claude.com/docs/connectors/building/skills) specify MCP revision `2026-07-28` and Streamable HTTP for Claude connectors.
+Anthropic also supports local standard input and output in [Claude Code](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers).
+Claude can request permission before loading a skill. Account and model restrictions apply.
+
+In a test with an empty vault, the installed desk selected protocol `2025-11-25` and rejected `server/discover` and `skills/list`.
+Keep the local desk and the short plugin instructions. Recheck when Claude Desktop documents local support and the installed server can advertise skills.
+The [managed file transfer feature](https://claude.com/changelog/desktop-3p-mcp-file-transfers) moves files during a session. It does not update the installed engine.
 
 ## Alternatives rejected
 

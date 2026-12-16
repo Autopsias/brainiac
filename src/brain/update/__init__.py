@@ -91,14 +91,14 @@ def check_update_available(
     *,
     fetch: Callable[[], Optional[str]] = fetch_pypi_latest_version,
 ) -> dict:
-    """Channel-aware: a local-checkout channel compares ``installed`` against the
+    """Only editable installations follow local source. Compare them against the
     checkout's own SSOT (``pyproject.toml`` — no network); a PyPI channel does
     the existing 3s-timeout PyPI fetch. A ``None`` latest, or a downgrade
     (latest <= installed), reports ``available: False`` — never nags."""
     latest: Optional[str] = None
     source: Optional[str] = None
     has_checkout = engine_src is not None and (engine_src / "pyproject.toml").exists()
-    if channel in (CHANNEL_EDITABLE, CHANNEL_VENV_WHEEL) and has_checkout:
+    if channel == CHANNEL_EDITABLE and has_checkout:
         latest = _ssot_version(engine_src)  # type: ignore[arg-type]
         source = "local-ssot"
     elif channel in (CHANNEL_PYPI_UV, CHANNEL_PIPX, CHANNEL_PIP_USER, CHANNEL_VENV_WHEEL):
@@ -115,7 +115,7 @@ def detect_and_check_update(
 ) -> dict:
     """One-call detection the hourly maintain auto-apply uses: resolve the live
     channel + installed version + engine source, then answer "is a newer
-    version available to this machine". Zero network on a local-checkout
+    version available to this machine". Zero network on an editable
     channel; a 3s PyPI fetch otherwise (via ``check_update_available``)."""
     claude_home = claude_home or claude_home_default()
     legacy_bin = _venv_bin(brainiac_home / "venv", "brain")
@@ -270,6 +270,13 @@ def run_update(
         explicit=engine_src,
         claude_home=claude_home,
     )
+    # A marketplace checkout can lag or lead the verified wheel. Never let
+    # a different release supply the installer, VM assets or plugin actions.
+    scheduled = os.environ.get("BRAIN_AUTO_UPDATE") == "1" and pin_version is not None
+    if scheduled:
+        from .components import matching_source
+        if not matching_source(resolved_engine_src, pin_version):
+            resolved_engine_src = None
     callbacks = UpdateFlowCallbacks(
         probe_capability=probe_cli_capability,
         refresh_marketplace=refresh_marketplace,
@@ -287,7 +294,7 @@ def run_update(
         compare=_compare,
         reexec_after_engine_move=reexec_after_engine_move,
     )
-    if os.environ.get('BRAIN_UPDATE_ENGINE_ONLY') == '1':
+    if scheduled or os.environ.get('BRAIN_UPDATE_ENGINE_ONLY') == '1':
         from .engine_only import run_engine_only_flow
         flow = functools.partial(
             run_engine_only_flow, engine_src=resolved_engine_src, brainiac_home=brainiac_home,

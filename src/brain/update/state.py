@@ -38,6 +38,8 @@ def failure_is_moot(state: Optional[dict], installed: Optional[str]) -> bool:
     `available: False`, which also means "could not check".
     """
     target = (state or {}).get("latest")
+    if (state or {}).get("components") and installed == target:
+        return False
     if not target or not installed:
         return False
     try:
@@ -51,10 +53,10 @@ def write_update_state(
     latest: Optional[str] = None, source: Optional[str] = None,
     at: Optional[str] = None, detail: str = "",
     attempts: int = 0, attempted_on: Optional[str] = None,
-    escalated: bool = False,
+    escalated: bool = False, components: list[str] | None = None,
 ) -> Path:
     """Persist the auto-update record the session-start hook reads (file-only,
-    no engine call). ``status`` ∈ {available, applied, failed}.
+    no engine call). ``status`` ∈ {available, applied, held, repairing, failed}.
 
     FIX-04 fields (``attempts``/``attempted_on``/``escalated``): the whole
     record is REWRITTEN on every call (never merged), so every caller passes
@@ -69,7 +71,7 @@ def write_update_state(
         "status": status, "installed": installed, "latest": latest,
         "source": source, "at": at, "detail": detail,
         "attempts": attempts, "attempted_on": attempted_on,
-        "escalated": escalated,
+        "escalated": escalated, **({"components": components} if components else {}),
     }))
     return p
 

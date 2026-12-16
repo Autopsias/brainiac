@@ -202,7 +202,13 @@ def serve(vault: str | None = None) -> None:  # pragma: no cover - transport glu
     from .retrieval import model_worker
 
     model_worker.enable()  # models in an idle-exiting child: the server stays small
-    build_server(BrainCore(vault=vault)).run()
+    server = build_server(BrainCore(vault=vault))
+    if server._brain_role == "host" and server._brain_vault:
+        import asyncio
+        from .update import desk
+        asyncio.run(desk.run(server))
+    else:
+        server.run()
 
 
 def _refuse_unseamed(server: Any, kind: str, obj: Any) -> None:
@@ -347,6 +353,11 @@ def _make_broker_server() -> type:
             )
 
         async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+            desk = getattr(self, "_desk_update", None)
+            if desk and name in TOOLS:
+                result = await desk.forward(name, arguments)
+                if result is not None:
+                    return result
             max_tier = _clamp_max_tier(
                 str((arguments or {}).get("max_tier", cls.HOST_MCP_DEFAULT_MAX_TIER))
             )

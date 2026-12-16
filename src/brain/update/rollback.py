@@ -451,7 +451,7 @@ def recover_interrupted(brainiac_home: Path, run: Runner) -> Optional[dict[str, 
                  "reason": f"the engine on disk is {check.get('version')!r}, not the release {target}"}
     if check["ok"]:
         if check.get("version") and journal.get("from_version") and (
-                check["version"] != journal["from_version"] and not scheduled.same_job_inputs(journal)):
+                check["version"] != journal["from_version"] and not scheduled.same_job_inputs(journal, brainiac_home, job_vaults)):
             mark_job_refresh(brainiac_home, check["version"])
         discard(brainiac_home)
         return {"interrupted": True, "recovered": True,
@@ -498,15 +498,19 @@ def _env_python(env_dir: Path) -> Path:
     return env_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+def _registration(vault: str) -> Path:
+    return Path(vault) / ".brain" / "scheduled-registration.json"
+
+
 def _registered_vaults(brainiac_home: Path) -> list[str]:
-    """BRAIN_VAULT and this host's registry, kept when the installer's
-    registration record is there."""
+    """Registered vaults with a receipt or a host-owned hourly Mac job."""
     from ..setup import workspaces
+    from .._support.launch_jobs import matching_jobs
     found = [e.get("vault_path") for e in workspaces.list_entries(
         registry_path=brainiac_home / "workspaces.json", target="host")]
     vaults: list[str] = []
     for v in [os.environ.get("BRAIN_VAULT", "").strip(), *found]:
-        if (v and (Path(v) / ".brain" / "scheduled-registration.json").is_file()
+        if (v and (_registration(v).is_file() or matching_jobs(v))
                 and os.path.realpath(v) not in map(os.path.realpath, vaults)):
             vaults.append(v)
     return vaults
@@ -516,9 +520,12 @@ def job_installed(vault: str) -> Optional[bool]:
     """Is the vault's job in the scheduler NOW? A registration record outlives
     an uninstall and travels with a copied vault, so it alone proves nothing.
     None: the check could not tell."""
+    from .._support.launch_jobs import matching_jobs
+    matches = matching_jobs(vault)
+    if matches:
+        return True if len(matches) == 1 else None
     try:
-        label = json.loads((Path(vault) / ".brain" / "scheduled-registration.json")
-                           .read_text(encoding="utf-8")).get("label")
+        label = json.loads(_registration(vault).read_text(encoding="utf-8")).get("label")
     except (OSError, ValueError, AttributeError):
         return None
     if not label:
@@ -549,12 +556,13 @@ def job_installed(vault: str) -> Optional[bool]:
     if sys.platform == "darwin":
         agents = os.environ.get("BRAIN_LAUNCH_AGENTS_DIR") or str(
             Path.home() / "Library" / "LaunchAgents")
-        return (Path(agents) / f"{label}.plist").is_file()
+        path = Path(agents) / f"{label}.plist"
+        return None if path.exists() or path.is_symlink() else False
     units = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
     return (units / f"{label}.service").is_file()
 
 
-class JobStateUnknown(Exception):
+class JobStateUnknown(RuntimeError):
     """The scheduler could not say whether a vault's job exists."""
 
     def __init__(self, vaults: list[str]):
@@ -578,13 +586,8 @@ def _plist_carried_env(vault: str) -> dict[str, str]:
     if sys.platform != "darwin":
         return {}
     try:
-        label = json.loads((Path(vault) / ".brain" / "scheduled-registration.json")
-                           .read_text(encoding="utf-8")).get("label")
-        if not label:
-            return {}
-        agents = os.environ.get("BRAIN_LAUNCH_AGENTS_DIR") or str(
-            Path.home() / "Library" / "LaunchAgents")
-        plist_path = Path(agents) / f"{label}.plist"
+        from ..config import nightly_plist_path
+        plist_path = nightly_plist_path(vault)
         if not plist_path.is_file():
             return {}
         data = plistlib.loads(plist_path.read_bytes())

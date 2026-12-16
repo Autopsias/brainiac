@@ -99,9 +99,13 @@ def vault_relative_path(abs_path: str | os.PathLike[str] | None) -> str:
 
 def nightly_label(vault: str | os.PathLike[str] | None = None) -> str:
     """launchd label (macOS) for this vault's nightly maintenance task, made
-    PER-VAULT so two registered vaults don't install to one shared label and
-    clobber each other's job. The legacy single label
+    PER-VAULT. Keep an existing label across moves so two jobs cannot
+    serve the same vault. The legacy single label
     ``com.profile-a-brain.daily-brief`` is migrated away from on next install."""
+    from ._support.launch_jobs import matching_jobs
+    matches = matching_jobs(vault)
+    if len(matches) == 1:
+        return matches[0].stem
     return f"com.brainiac.nightly.{vault_slug8(vault)}"
 
 
@@ -119,7 +123,9 @@ def nightly_plist_path(vault: str | os.PathLike[str] | None = None, *,
     base = launch_agents_dir or os.environ.get("BRAIN_LAUNCH_AGENTS_DIR")
     root = (Path(base).expanduser() if base
             else Path.home() / "Library" / "LaunchAgents")
-    return root / f"{nightly_label(vault)}.plist"
+    from ._support.launch_jobs import matching_jobs
+    matches = matching_jobs(vault, root)
+    return matches[0] if len(matches) == 1 else root / f"com.brainiac.nightly.{vault_slug8(vault)}.plist"
 
 
 def snapshot_dir(vault: str | os.PathLike[str] | None = None) -> Path:

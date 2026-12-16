@@ -72,7 +72,13 @@ def _vault_slug8(vault: str | None) -> str | None:
 
 
 def mac_label(vault: str | None) -> str:
-    """Per-vault launchd label; matches brain.config.nightly_label."""
+    """Preserve an existing per-vault label, including one from before a move."""
+    if vault:
+        try:
+            from brain.config import nightly_label
+            return nightly_label(vault)
+        except ImportError:
+            pass
     slug = _vault_slug8(vault)
     return f"com.brainiac.nightly.{slug}" if slug else "com.brainiac.nightly.<BRAIN_VAULT-unset>"
 

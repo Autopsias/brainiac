@@ -337,6 +337,7 @@
     "src/brain/_support/key_support.py",
     "src/brain/_support/keystore.py",
     "src/brain/_support/keystore_status.py",
+    "src/brain/_support/launch_jobs.py",
     "src/brain/_support/maintain_state_read.py",
     "src/brain/_support/mount_rules.py",
     "src/brain/_support/outcome_items.py",
@@ -743,12 +744,15 @@
     "src/brain/supersession/errors.py",
     "src/brain/update/__init__.py",
     "src/brain/update/channels.py",
+    "src/brain/update/components.py",
+    "src/brain/update/desk.py",
     "src/brain/update/engine_only.py",
     "src/brain/update/flow.py",
     "src/brain/update/host_lock.py",
     "src/brain/update/model.py",
     "src/brain/update/plugins.py",
     "src/brain/update/pycache_cleanup.py",
+    "src/brain/update/recovery.py",
     "src/brain/update/rollback.py",
     "src/brain/update/scheduled.py",
     "src/brain/update/stage_failure.py",
@@ -829,5 +833,5 @@
     "vault/raw/2026-06-27-arctic-vs-e5-benchmark.md",
     "vault/raw/README.md"
   ],
-  "count": 828
+  "count": 832
 }

@@ -22,12 +22,24 @@ def _job_inputs(env: Path) -> dict[str, bytes]:
     return {str(f.relative_to(env)): f.read_bytes() for f in files}
 
 
-def same_job_inputs(snapshot: dict) -> bool:
+def same_job_inputs(snapshot: dict, home=None, jobs=None) -> bool:
     """Compare the kept wheel with the newly installed one before discarding the copy."""
     try:
         prior = _job_inputs(Path(snapshot["copy"]))
-        return bool(prior) and prior == _job_inputs(Path(snapshot["env_dir"]))
-    except (OSError, KeyError):
+        current = _job_inputs(Path(snapshot["env_dir"]))
+        if not prior or prior.keys() != current.keys():
+            return False
+        changed = [key for key in prior if prior[key] != current[key]]
+        if not changed:
+            return True
+        # A registrar-only change cannot change a loaded command. Never
+        # use hourly evidence to clear a pending weekly or template change.
+        if len(changed) != 1 or not changed[0].endswith("/scripts/register_tasks.py") or not jobs:
+            return False
+        from .._support.launch_jobs import hourly_job_current
+        vaults = jobs(home)
+        return bool(vaults) and all(hourly_job_current(v, home) for v in vaults)
+    except (OSError, KeyError, RuntimeError):
         return False
 
 

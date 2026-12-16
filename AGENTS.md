@@ -6,6 +6,8 @@
 
 **Profile A** is a local, any-LLM second brain on **Markdown + YAML**, indexed by `brain` (`sqlite-vec` + `FTS5` + `bge-m3-int8`; `docs/substrate-spec.md`).
 
+**User goal.** Design for people without technical training. After setup, routine use should require no manual maintenance. Verify that users can save information, recall accurate answers with sources, and distinguish decisions from proposals. Automatically repair and verify safe, reversible failures. Alert users only when a decision or action is needed. Preserve approval requirements for sensitive or irreversible actions.
+
 ## 1 · The substrate in one screen
 
 ```

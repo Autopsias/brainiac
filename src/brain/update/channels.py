@@ -223,7 +223,7 @@ def _check_or_switch_back(kept, ok, brain_bin, run, vault, brainiac_home, old_ve
             "check": check,
         }
     if check["ok"]:
-        if check.get("version") != kept.get("from_version") and not scheduled.same_job_inputs(kept):
+        if check.get("version") != kept.get("from_version") and not scheduled.same_job_inputs(kept, brainiac_home, rollback.job_vaults):
             rollback.mark_job_refresh(brainiac_home, check.get("version") or "")
         rollback.discard(brainiac_home)
         return ok, detail, {"kept": True, "used": False, "check": check}

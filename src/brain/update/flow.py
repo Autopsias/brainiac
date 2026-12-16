@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -417,9 +418,21 @@ def _run_session_hook(
                 "detail": f"{type(exc).__name__}: {exc}"}
 
 
+def _refresh_existing_hooks(claude_home, dry_run):
+    from ..hooks.session_hook import HOOKS, _is_registered
+    return (not dry_run and os.environ.get("BRAIN_AUTO_UPDATE") == "1"
+            and os.environ.get("BRAIN_UPDATE_ENGINE_ONLY") != "1"
+            and all(_is_registered(claude_home, hook) for hook in HOOKS))
+
+
 def _post_install(engine_src, brainiac_home, claude_home, run, dry_run, callbacks, engine_only,
                   dist_fn=None, stage_fn=None):
     """Rebuild, stage and check once, in the engine that owns these definitions."""
+    if os.environ.get("BRAIN_AUTO_UPDATE") == "1":
+        from .._version import __version__
+        from .components import matching_source
+        if not matching_source(engine_src, __version__):
+            engine_src = None
     dist, has_source, no_source = (dist_fn or _run_dist_rebuild)(
         engine_src, run, dry_run=dry_run, callbacks=callbacks)
     steps = {"dist_rebuild": dist}
@@ -428,7 +441,10 @@ def _post_install(engine_src, brainiac_home, claude_home, run, dry_run, callback
     steps["workspace_restage"] = (stage_fn or _run_workspace_restage)(
         engine_src, brainiac_home, run, dry_run=dry_run, engine_src_available=has_source,
         no_checkout_detail=no_source, callbacks=callbacks)
-    if not engine_only:
+    if not dry_run and os.environ.get("BRAIN_AUTO_UPDATE") == "1":
+        from .components import refresh_plugins
+        steps["pending_plugins"] = refresh_plugins(claude_home, run)
+    if not engine_only or _refresh_existing_hooks(claude_home, dry_run):
         steps["session_hook"] = _run_session_hook(engine_src, claude_home, dry_run=dry_run)
     return steps, callbacks.run_doctor(brainiac_home=brainiac_home, claude_home=claude_home)
 
@@ -444,10 +460,15 @@ def _finish(result, table, engine_src, brainiac_home, claude_home, run, dry_run,
         steps, after = _post_install(engine_src, brainiac_home, claude_home, run, dry_run,
                                      callbacks, engine_only, dist_fn, stage_fn)
     result["steps"].update(steps)
+    if refresh.get("installed_python"):
+        from .components import check
+        result["components"] = check(steps, after)
     if after is None:
         result["notes"] = f"dist rebuild failed: {steps['dist_rebuild']['detail']}"
         return result
     (finalize or _finalize_update)(result, table, after, callbacks)
+    if result.get("components"):
+        result.update(ok=False, notes="Pending components: " + ", ".join(result["components"]))
     failed = [row for row in steps["workspace_restage"] if row.get("status") == "failed"]
     if failed:
         result["ok"] = False

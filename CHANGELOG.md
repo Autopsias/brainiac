@@ -7,6 +7,15 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.25.1] — 2026-12-16
+### Changed
+- Installed wheels check PyPI even when a local development checkout has a different version.
+  Only host files used for packaging and workspace updates affect the checkout safety check.
+- The improve skill shares review outcomes across checkouts. The packaged instructions now explain the goal of automatic maintenance.
+- Existing host connections can use the updated engine on the next call. Older connections need one restart for this change.
+- The hourly check recognizes Mac jobs after a vault move and verifies existing user plugin updates on disk.
+  Failed component updates can retry without a second engine installation.
+
 ## [0.25.0] — 2026-12-16
 ### Changed
 - The 13 kernel and extras skills load their guides from the installed engine in Cowork and Claude Code.

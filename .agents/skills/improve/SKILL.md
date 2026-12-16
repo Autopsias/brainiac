@@ -107,17 +107,25 @@ sweep — never silence the rest of the audit because of args.
 
 ## Phase 0 — load prior learnings
 
-Look for `_evidence/_improve_learnings.md` (or this repo's equivalent
-learnings log) before anything else. It tracks acceptance rates by category
-and modify signals from prior runs.
+On the host, read the feedback log before the review. In Cowork, skip local
+logs and report that limitation.
 
+- Use `_evidence/_improve_learnings.md` relative to the project root.
+  In Git, run `git worktree list --porcelain -z` from the current checkout.
+  The first record identifies the primary checkout. Keep spaces in paths.
+- Read the primary log and the current checkout's local log if they exist.
+  Compare resolved paths and read the same file once. Count a shared decision once.
+  Keep later revisions distinct. Do not copy or merge old entries.
+- Select the primary log for new outcomes, even if it does not yet exist.
+  Outside Git, use the local log. If the primary checkout is bare or unavailable,
+  or its log cannot be used safely, use the local log and report why.
+  Never follow a symlink outside the checkout or bypass an access restriction.
+  If neither destination is safe, report the gap without writing.
 - Deprioritise finding categories consistently rejected.
 - Boost categories consistently accepted.
 - Adapt rule-writing style based on modify signals (e.g. if the user
   repeatedly softens NEVER → Avoid, propose softer language for
   non-critical rules).
-- If the file doesn't exist, proceed normally — create it at the end of
-  this run.
 
 ## Phase 1 — scope selection
 
@@ -181,9 +189,10 @@ re-draft, re-present once.
 
 ## Phase 6 — close out
 
-Append to `_evidence/_improve_learnings.md`: what was proposed, what was
-accepted/rejected/modified, one line each. This is what Phase 0 of the next
-run reads.
+On the host, append only to the log selected in Phase 0. Create it if needed.
+Record each proposal and its outcome on one line. Verify the append and leave
+the other log unchanged. If the destination becomes unavailable, apply the
+same fallback and check for a completed append before retrying.
 
 ## Hard guardrails
 

@@ -812,6 +812,25 @@ the pipeline does.
 
 ---
 
+## Signed Cowork program files
+
+The publisher builds both Linux programs in a copy of the scanned export.
+Docker must support both Intel and ARM Linux builds. The publisher stops if a build fails.
+The package includes the engine, skill bundles, both programs, launchers and reference files.
+It excludes user data, local model caches and the publisher’s private checkout.
+
+The publisher creates a one-use Ed25519 key in memory. It signs the file list and archive digest.
+Only the public key, signature and file list enter the Python package.
+The package digest and publisher check establish trust in that key.
+The GitHub download alone cannot supply a trusted key.
+
+Keep the matching folder in `dist/workspace-releases/` until publication and verification finish.
+A resumed run reuses the signed bytes for the same export.
+The release step checks the public tag before it uploads `brainiac-workspace.zip`.
+It downloads the archive again and compares its digest.
+If the cache is lost after the tag goes public, recover the original archive from the release or a backup.
+A new signature requires a new release. Never replace the public archive with a different build.
+
 ## 7.11. Claude Desktop `.mcpb` release asset (owner decision 2026-07-31)
 
 The `release-asset` phase runs after `public-git` (the tag has to exist on the

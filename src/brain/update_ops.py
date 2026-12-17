@@ -39,7 +39,8 @@ def _recover_interrupted(brainiac_home: Path) -> dict[str, Any] | None:
     Busy lock: the update that wrote the journal is still running. A managed
     machine's engine belongs to its administrator: report the journal, never
     restore."""
-    if not engine_rollback.journal_present(brainiac_home):
+    has_engine = engine_rollback.journal_present(brainiac_home)
+    if not has_engine and not (brainiac_home / "workspace-switch.json").exists():
         return None  # a damaged journal still counts: recovery reports it and keeps the copy
     if config.is_managed():
         return {"interrupted": True, "recovered": False, "action": "left for the administrator",
@@ -48,6 +49,10 @@ def _recover_interrupted(brainiac_home: Path) -> dict[str, Any] | None:
     try:
         with writer_lock(brainiac_home / UPDATE_LOCK_FILENAME,
                          verb="update-recover", timeout=0.1):
+            if not has_engine:
+                from .update.workspace_switch import finish
+                finish(brainiac_home, commit=False)
+                return None
             return engine_rollback.recover_interrupted(
                 brainiac_home, brain_update._default_runner)
     except WriterLockBusy:
@@ -297,7 +302,7 @@ class UpdateOpsService(CoreBound):
         previous_attempts = 0
         if (
             previous
-            and previous.get("status") == "failed"
+            and previous.get("status") in ("failed", "repairing")
             and previous.get("latest") == latest
         ):
             # FIX-04: a failed update retries itself, bounded, instead of
@@ -309,7 +314,7 @@ class UpdateOpsService(CoreBound):
                     brainiac_home, status="failed", installed=installed,
                     latest=latest, source=info.get("source"),
                     at=today.isoformat(), detail=str(previous.get("detail") or ""),
-                    attempts=previous_attempts, escalated=True,
+                    attempts=previous_attempts, escalated=True, components=previous.get("components"),
                 )
                 return {
                     "auto_update": "escalated",

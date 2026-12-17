@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -344,6 +345,11 @@ def phase_export(worktree: Path, scratch: Path, denylist: Path) -> Path:
             f"hard gate, no override; scrub the tracked files and re-tag")
     _no_cos_gate(worktree / "tools" / "check_cleanroom_dist.py",
                  ["--export-dir", str(export_dir)], worktree, "the export tree")
+    from tools.workspace_package import prepare
+    try:
+        prepare(export_dir, _pp.REPO_ROOT / "dist/workspace-releases")
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        raise _pp.PublishError(f"Signed workspace release build failed: {exc}") from exc
     return export_dir
 
 
@@ -387,6 +393,13 @@ def phase_build(export_dir: Path, version: str, denylist: Path) -> list[Path]:
             f"contamination scan found {hits} hit(s) INSIDE the built sdist — "
             f"the tree scan missed something the artifact carries; hard gate")
     _pp.assert_dist_has_no_cos(export_dir, artifacts)
+    if (export_dir / "src/brain/_support/workspace_release.py").is_file():
+        from tools.workspace_package import verify_wheel
+        try:
+            for wheel in wheels:
+                verify_wheel(wheel, export_dir, version)
+        except (KeyError, ValueError, OSError) as exc:
+            raise _pp.PublishError(f"Wheel failed workspace verification: {exc}") from exc
     return artifacts
 
 

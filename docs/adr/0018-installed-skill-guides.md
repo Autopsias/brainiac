@@ -45,8 +45,28 @@ The maintenance process keeps its lock while the newly installed engine finishes
 This avoids a second maintenance run that would stop at the lock and leave the old hold in place.
 Installed wheels check PyPI even when the computer also has a development checkout.
 Only an editable installation follows the local source version.
-The scheduled update can use a matching host checkout for workspace files.
-It rejects mounted sources and symbolic links in the input directories.
+## Verified workspace updates
+
+The public release includes a signed list of program files in the Python package.
+Each file has a SHA-256 checksum. The package supplies the Ed25519 verification key.
+The host checks the publisher and the package digest before installation.
+The key protects the separate download. It cannot protect against a compromised publisher.
+
+For a registered Cowork workspace, the host downloads the matching archive from the public GitHub release.
+It checks the signature, version, archive size, checksum and every file before replacing any program.
+The host keeps one verified download for offline repairs.
+The scheduled check compares every required workspace file with the signed list, even when the version stays the same.
+A missing or changed file starts a repair. A skipped refresh cannot clear a required repair.
+The updater checks existing instructions through the installed guide reader.
+A development checkout without a release manifest still uses the local packager.
+The host rejects mounted sources and redirected input directories.
+
+The scheduled updater keeps the previous engine and workspace programs through the final checks.
+After an interruption, a host record tells the next scheduled run to restore unfinished changes or finish a verified switch.
+The first upgrade from an older updater follows its existing engine recovery rules.
+Program recovery excludes notes, snapshots, user drafts, models, vendor caches and application settings.
+The updater never tries to undo a write to the vault or an external plugin operation.
+
 It retries failed component checks at most once per day, up to three attempts including the first failure.
 It checks an existing user plugin on disk after the Claude Code update command.
 It never reinstalls a removed plugin, selects a different vault or rewrites Desktop settings to make a check pass.

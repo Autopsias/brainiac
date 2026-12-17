@@ -114,6 +114,9 @@ def check(steps, doctor):
         name = row["surface"]
         if name.startswith("Desktop/Cowork plugin store") and (row.get("raw") or {}).get("action_needed"):
             pending.append("Cowork plugin")
+        if (name.startswith(("Staged workspace", "Staged skill bundles", "Staged VM binary",
+                             "Workspace release files")) and row["status"] in ("stale", "unknown")):
+            pending.append("workspace")
         if name.startswith("MCP server vault") and row["status"] in ("stale", "unknown"):
             pending.append("Desktop connection")
     return sorted(set(pending))

@@ -223,6 +223,8 @@ def _check_or_switch_back(kept, ok, brain_bin, run, vault, brainiac_home, old_ve
             "check": check,
         }
     if check["ok"]:
+        if kept.get("full_update"):
+            return ok, detail, {"kept": True, "used": False, "check": check}
         if check.get("version") != kept.get("from_version") and not scheduled.same_job_inputs(kept, brainiac_home, rollback.job_vaults):
             rollback.mark_job_refresh(brainiac_home, check.get("version") or "")
         rollback.discard(brainiac_home)
@@ -604,6 +606,7 @@ def restage_workspaces(
     *,
     stage_workspace: Callable[..., dict],
     resolve_model_source: Callable[[], tuple[Path, str]],
+    brain_bin: Path | None = None,
 ) -> list[dict]:
     """Restage every registered Cowork workspace."""
     from ..setup import workspaces as workspace_registry_module
@@ -611,7 +614,7 @@ def restage_workspaces(
     results: list[dict] = []
     model_source: tuple[Path, str] | None = None
     model_source_error: str | None = None
-    brain_bin = brainiac_home / "venv" / (
+    brain_bin = brain_bin or brainiac_home / "venv" / (
         "Scripts/brain.exe" if os.name == "nt" else "bin/brain")
     for entry in workspace_registry_module.refresh_entries():
         vault_path = entry.get("vault_path", "")

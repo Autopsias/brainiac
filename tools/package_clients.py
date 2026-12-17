@@ -180,6 +180,9 @@ def sync_engine_assets() -> list[Path]:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
         written.append(dst)
+    # The release publisher adds this file only to the clean export. Never
+    # prune the verification key when rebuilding client bundles there.
+    expected.add(ENGINE_ASSETS_DIR / "workspace-release.json")
     # prune stale mirrored files (a renamed/deleted source must not linger)
     if ENGINE_ASSETS_DIR.is_dir():
         for f in sorted(ENGINE_ASSETS_DIR.rglob("*")):

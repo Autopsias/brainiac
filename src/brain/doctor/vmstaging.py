@@ -236,8 +236,27 @@ def _cowork_staging_root(entry: dict) -> Path:
     return staging_root(_cowork_vault_dir(entry), entry.get("workspace_path") or None)
 
 
-def check_staged_workspaces(registry_entries: list[dict], ssot: str) -> list[dict]:
+def _release_rows(entries):
+    from .._support import workspace_release
+
+    try:
+        manifest = workspace_release.installed()
+    except (OSError, RuntimeError, ValueError) as exc:
+        return [_row("Workspace release files", UNKNOWN, str(exc))]
+    if not manifest:
+        return []
     rows = []
+    roots = {_cowork_staging_root(e) for e in entries if e.get("target") == "cowork-vm"
+             and Path(_cowork_vault_dir(e)).is_dir()}
+    for root in sorted(roots):
+        bad = workspace_release.mismatch(root, manifest)
+        rows.append(_row(f"Workspace release files ({root})", STALE if bad else CURRENT,
+                         f"missing or different: {bad}" if bad else "all signed files verified"))
+    return rows
+
+
+def check_staged_workspaces(registry_entries: list[dict], ssot: str) -> list[dict]:
+    rows = _release_rows(registry_entries)
     for entry in registry_entries:
         if entry.get("target") == "host":
             continue  # host entries ARE the checkout; surfaces 1-4 already cover it
@@ -273,15 +292,8 @@ def check_staged_workspaces(registry_entries: list[dict], ssot: str) -> list[dic
 
 
 # --------------------------------------------------------------------------
-# Surface — staged Cowork skill bundles (cw-02): the .brain/skills/*.skill
-# zips landed by cowork_workspace_install.sh each carry a VERSION file
-# (tools/package_clients.py build_cowork_zips). A separate row from the
-# engine stamp above so a version-matched engine with a stale/missing skill
-# bundle is still visible (best-effort — reads whichever zip is alphabetically
-# first; every zip in one install pass is written from the same SSOT, so one
-# representative sample is enough to catch drift).
-# --------------------------------------------------------------------------
-
+# Inspect each expected bundle for the installed release. Older engines may
+# use another roster, so still check every marker when their version differs.
 # The staged zips sit on the mount the untrusted VM writes and every doctor run
 # reads one (F101), so each read is capped. Sized from the real bundles
 # `build_cowork_zips` makes (14 skills, measured 2026-11-23): biggest zip 271 KB,
@@ -347,34 +359,39 @@ def check_staged_skill_bundles(registry_entries: list[dict], ssot: str) -> list[
                 + ("no skill bundles staged" if exists else "workspace may be gone"),
                 remediation="tools/cowork_workspace_install.sh"))
             continue
-        zips = sorted(skills_dir.glob("*.skill"))
-        if not zips:
-            rows.append(_row(surface, NOT_DETECTABLE, f"no .skill bundles found in {skills_dir}",
-                             remediation="tools/cowork_workspace_install.sh"))
-            continue
-        sample = zips[0]
+        rows.append(_bundle_row(skills_dir, surface, ssot))
+    return rows
+
+
+def _bundle_row(folder, surface, version):
+    from .._support.skill_pointers import ALL_SKILLS
+    from .._version import __version__
+
+    fix = "tools/cowork_workspace_install.sh (re-stage engine + skills)"
+    files = sorted(folder.glob("*.skill"))
+    complete = version == __version__
+    if not files and not complete:
+        return _row(surface, NOT_DETECTABLE, f"no .skill bundles found in {folder}", remediation=fix)
+    if len(files) > 128 or folder.is_symlink():
+        return _row(surface, UNKNOWN, "unexpected bundle folder", remediation=fix)
+    for path in files:
         try:
-            staged = _staged_skill_version(sample)
-        # What a hostile zip really raises here: BadZipFile, zlib.error, EOFError, ValueError
-        # (also UnicodeDecodeError), RuntimeError (encrypted), OverflowError (a zip64 offset
-        # past 2**63), MemoryError. A bundle must read as UNKNOWN, never crash the report.
+            if path.is_symlink():
+                raise ValueError("bundle is not a regular file (link)")
+            staged = _staged_skill_version(path)
         except (OSError, ValueError, EOFError, OverflowError, RuntimeError, MemoryError,
                 zlib.error, zipfile.BadZipFile) as exc:
-            rows.append(_row(surface, UNKNOWN, f"{sample.name}: unreadable ({exc})"))
-            continue
+            return _row(surface, UNKNOWN, f"{path.name}: unreadable ({exc})", remediation=fix)
         if staged is None:
-            rows.append(_row(surface, UNKNOWN,
-                             f"{sample.name}: no VERSION marker (pre-cw-02 bundle?)",
-                             remediation="tools/cowork_workspace_install.sh"))
-            continue
-        if staged == ssot:
-            rows.append(_row(surface, CURRENT, f"staged {staged} == SSOT {ssot} (sample: {sample.name})",
-                             raw={"staged": staged}))
-        else:
-            rows.append(_row(surface, STALE, f"staged {staged} != SSOT {ssot} (sample: {sample.name})",
-                             remediation="tools/cowork_workspace_install.sh (re-stage engine + skills)",
-                             raw={"staged": staged}))
-    return rows
+            return _row(surface, UNKNOWN, f"{path.name}: no VERSION marker", remediation=fix)
+        if staged != version:
+            return _row(surface, STALE, f"staged {staged} != SSOT {version} ({path.name})",
+                        remediation=fix, raw={"staged": staged})
+    missing = set(ALL_SKILLS) - {p.stem for p in files}
+    if complete and missing:
+        return _row(surface, STALE, "missing bundles: " + ", ".join(sorted(missing)), remediation=fix)
+    return _row(surface, CURRENT, f"staged {version} == SSOT {version} ({len(files)} bundles)",
+                raw={"staged": version})
 
 
 # --------------------------------------------------------------------------

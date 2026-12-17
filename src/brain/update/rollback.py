@@ -8,6 +8,7 @@ update run finish a switch that a crash or a kill cut short.
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
 import json
 import os
 import plistlib
@@ -23,6 +24,8 @@ from . import scheduled
 from ..doctor import CHANNEL_PIPX, CHANNEL_PYPI_UV, CHANNEL_VENV_WHEEL
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
+
+full_update = ContextVar('full_update', default=False)
 
 ROLLBACK_DIRNAME = "engine-rollback"
 JOURNAL_NAME = "journal.json"
@@ -244,6 +247,7 @@ def take_snapshot(env_dir: Path, brainiac_home: Path, *, from_version: str,
             launcher = root / "launcher"
             shutil.copy2(brain_bin, launcher)
     journal = {
+        "full_update": full_update.get(),
         "schema": JOURNAL_SCHEMA,
         "phase": "snapshot",
         "env_dir": str(env_dir),
@@ -416,6 +420,22 @@ def discard(brainiac_home: Path) -> None:
     shutil.rmtree(rollback_dir(brainiac_home), ignore_errors=True)
 
 
+def recover_full_update(home, journal):
+    """A read alone cannot commit an interrupted multi-component update."""
+    from . import workspace_switch
+    committed = journal.get("phase") == "verified"
+    try:
+        workspace_switch.finish(home, commit=committed)
+        if committed:
+            discard(home)
+            return {"interrupted": True, "recovered": True, "action": "kept the engine on disk"}
+        result = restore(home)
+    except (OSError, ValueError, RuntimeError) as exc:
+        result = {"restored": False, "reason": str(exc)}
+    return {**result, "interrupted": True, "recovered": bool(result["restored"]),
+            "action": "restored the previous engine" if result["restored"] else "restore failed"}
+
+
 def recover_interrupted(brainiac_home: Path, run: Runner) -> Optional[dict[str, Any]]:
     """Finish a switch that an earlier run left half done.
 
@@ -434,6 +454,8 @@ def recover_interrupted(brainiac_home: Path, run: Runner) -> Optional[dict[str, 
         if rollback_dir(brainiac_home).exists():
             discard(brainiac_home)  # a copy cut short before its journal: never used
         return None
+    if journal.get("full_update"):
+        return recover_full_update(brainiac_home, journal)
     vault, baseline = journal.get("vault"), journal.get("baseline")
     if (vault and not Path(vault).is_dir()) or (not vault and (baseline or {}).get("found")):
         # The original read cannot be repeated (a moved vault): hold the engine

@@ -7,6 +7,14 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.25.3] — 2026-12-17
+### Changed
+- Scheduled updates verify each required Cowork program and skill bundle against a signed file list.
+  The host can download the package without a source checkout and repair damaged files from a verified local copy.
+- The updater keeps the previous engine and workspace programs until the final checks pass.
+  After an interruption, the next scheduled run restores unfinished changes.
+  The first upgrade from an older updater still uses its existing engine recovery rules.
+
 ## [0.25.2] — 2026-12-16
 ### Fixed
 - The updater now syncs each Cowork destination once, even if the Mac changed its name. Separate snapshot destinations still get separate syncs.

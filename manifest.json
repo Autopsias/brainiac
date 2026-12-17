@@ -320,6 +320,7 @@
     "src/brain/_assets/templates/person.md",
     "src/brain/_assets/templates/project.md",
     "src/brain/_assets/templates/state-moc.md",
+    "src/brain/_assets/workspace-release.json",
     "src/brain/_egress/__init__.py",
     "src/brain/_egress/_common.py",
     "src/brain/_egress/lexer.py",
@@ -346,6 +347,7 @@
     "src/brain/_support/vault_paths.py",
     "src/brain/_support/vendor_semantic_deps.py",
     "src/brain/_support/vendor_verify.py",
+    "src/brain/_support/workspace_release.py",
     "src/brain/_version.py",
     "src/brain/alerts/__init__.py",
     "src/brain/alerts/_common.py",
@@ -757,7 +759,9 @@
     "src/brain/update/scheduled.py",
     "src/brain/update/stage_failure.py",
     "src/brain/update/state.py",
+    "src/brain/update/transaction.py",
     "src/brain/update/venv.py",
+    "src/brain/update/workspace_switch.py",
     "src/brain/update_ops.py",
     "src/brain/vectors.py",
     "src/brain/versionlink.py",
@@ -817,6 +821,7 @@
     "tools/validate_invariants.py",
     "tools/vendor_semantic_deps.py",
     "tools/vendored_checkers.sha256",
+    "tools/workspace_package.py",
     "tools/workspace_registry.py",
     "uv.lock",
     "vault/brain/archive/catalog.md",
@@ -833,5 +838,5 @@
     "vault/raw/2026-06-27-arctic-vs-e5-benchmark.md",
     "vault/raw/README.md"
   ],
-  "count": 832
+  "count": 837
 }

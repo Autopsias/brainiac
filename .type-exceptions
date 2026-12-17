@@ -66,6 +66,11 @@
       "count": 1
     },
     {
+      "file": "src/brain/_support/workspace_release.py",
+      "rule": "invalid-argument-type",
+      "count": 1
+    },
+    {
       "file": "src/brain/alerts/scheduled.py",
       "rule": "invalid-argument-type",
       "count": 1

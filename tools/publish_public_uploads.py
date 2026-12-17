@@ -298,6 +298,35 @@ def build_mcpb(export_dir: Path, version: str, scratch: Path) -> Path:
     return bundle
 
 
+def _workspace_asset(export, archive, version):
+    from brain._support.workspace_release import verify_archive, verify_receipt
+    import json
+    receipt = export / "src/brain/_assets/workspace-release.json"
+    if not receipt.exists() and not (export / "src/brain/_support/workspace_release.py").exists():
+        return []  # older release
+    manifest = verify_receipt(json.loads(receipt.read_bytes()), version)
+    verify_archive(archive, manifest)
+    # A resumed run must never overwrite an asset with a fresh signing key.
+    remote = _pp._need(_pp._run([
+        "gh", "api", f"repos/{_pp.PUBLIC_REPO}/contents/src/brain/_assets/workspace-release.json?ref=v{version}",
+        "-H", "Accept: application/vnd.github.raw+json"]), "read signed workspace metadata from tag")
+    if json.loads(remote.stdout) != json.loads(receipt.read_bytes()):
+        raise _pp.PublishError("Workspace release differs from public tag. Restore the original build cache.")
+    return [f"Signed {archive.name} verified against v{version}, sha256 {manifest['sha256']}"]
+
+
+def _upload_workspace_asset(archive, version, back):
+    tag = f"v{version}"
+    common = ["--repo", _pp.PUBLIC_REPO, "--clobber"]
+    _pp._need(_pp._run(["gh", "release", "upload", tag, str(archive), *common], timeout=900),
+              "upload signed workspace archive")
+    _pp._need(_pp._run(["gh", "release", "download", tag, "--pattern", archive.name,
+                       "--dir", str(back), *common], timeout=900), "verify published workspace archive")
+    from brain._support.workspace_release import digest
+    if digest(back / archive.name) != digest(archive):
+        raise _pp.PublishError("Published workspace archive digest mismatch")
+
+
 def phase_release_asset(export_dir: Path, version: str, scratch: Path,
                         gate_fn) -> str:
     """Attach the `.mcpb` to a GitHub release on the public repo at v<version>.
@@ -316,11 +345,13 @@ def phase_release_asset(export_dir: Path, version: str, scratch: Path,
     bundle = _pp.build_mcpb(export_dir, version, scratch)
     digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
     size_kb = bundle.stat().st_size / 1024
+    workspace = scratch / "brainiac-workspace.zip"
+    extra = _workspace_asset(export_dir, workspace, version)
 
     gate_fn("release-asset", f"publish GitHub release v{version} on {_pp.PUBLIC_REPO}",
             "a release is public the moment it is created; the asset can be "
             "replaced but the release itself is visible immediately",
-            [f"{bundle.name} built from the export tree ({size_kb:.1f} KB)",
+            [*extra, f"{bundle.name} built from the export tree ({size_kb:.1f} KB)",
              "MCP handshake passed: read verb set only, no write verbs exposed",
              f"handshake ran against brainiac-cli[mcp]=={version} from PyPI",
              f"sha256 {digest[:16]}…",
@@ -383,7 +414,9 @@ def phase_release_asset(export_dir: Path, version: str, scratch: Path,
         raise _pp.PublishError(
             f"the release serves a brainiac.mcpb whose sha256 ({served[:16]}…) differs "
             f"from the built bundle ({digest[:16]}…) — do not point users at it")
-    return f"{action}; brainiac.mcpb served, sha256 verified ({digest[:16]}…)"
+    if extra:
+        _upload_workspace_asset(workspace, version, back)
+    return f"{action}; brainiac.mcpb served, sha256 verified ({digest[:16]}…)" + " ".join(extra)
 
 
 def phase_post_verify(version: str, scratch: Path,

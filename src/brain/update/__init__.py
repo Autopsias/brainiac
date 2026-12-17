@@ -311,6 +311,9 @@ def run_update(
             dry_run=dry_run,
             callbacks=callbacks,
         )
+    if scheduled and not dry_run:
+        from .transaction import run as run_transaction
+        flow = functools.partial(run_transaction, brainiac_home, flow)
     return flow() if dry_run else run_exclusive(brainiac_home, flow)
 
 

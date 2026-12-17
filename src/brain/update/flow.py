@@ -428,6 +428,13 @@ def _refresh_existing_hooks(claude_home, dry_run):
 def _post_install(engine_src, brainiac_home, claude_home, run, dry_run, callbacks, engine_only,
                   dist_fn=None, stage_fn=None):
     """Rebuild, stage and check once, in the engine that owns these definitions."""
+    if not dry_run:
+        from . import transaction
+        from .._support import workspace_release
+        manifest = workspace_release.installed()
+        if manifest:
+            hook = _run_session_hook if _refresh_existing_hooks(claude_home, False) else None
+            return transaction.deliver(brainiac_home, claude_home, manifest, run, callbacks, hook)
     if os.environ.get("BRAIN_AUTO_UPDATE") == "1":
         from .._version import __version__
         from .components import matching_source

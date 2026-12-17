@@ -269,6 +269,24 @@ def list_entries(registry_path: Path = REGISTRY_PATH, target: Optional[str] = No
     return entries
 
 
+def refresh_entries() -> list[dict]:
+    """Refresh each Cowork destination once, even after the Mac changes hostname."""
+    entries = list_entries()
+    host = socket.gethostname()
+    destinations = {}
+    for i, entry in enumerate(entries):
+        if entry.get("target") != "cowork-vm":
+            continue
+        # The registry stores canonical paths. Keep distinct publication targets.
+        key = (entry.get("arch"), entry.get("vault_path"), entry.get("workspace_path"),
+               entry.get("snapshot_dir") or "")
+        if key not in destinations or entry.get("host") == host:
+            destinations[key] = i
+    selected = set(destinations.values())
+    return [entry for i, entry in enumerate(entries)
+            if entry.get("target") != "cowork-vm" or i in selected]
+
+
 def touch_refreshed(
     vault_path: str,
     workspace_path: Optional[str] = None,

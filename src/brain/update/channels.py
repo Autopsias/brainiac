@@ -613,7 +613,7 @@ def restage_workspaces(
     model_source_error: str | None = None
     brain_bin = brainiac_home / "venv" / (
         "Scripts/brain.exe" if os.name == "nt" else "bin/brain")
-    for entry in workspace_registry_module.list_entries():
+    for entry in workspace_registry_module.refresh_entries():
         vault_path = entry.get("vault_path", "")
         workspace_path = entry.get("workspace_path", "")
         target = entry.get("target")

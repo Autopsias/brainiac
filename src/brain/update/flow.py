@@ -449,7 +449,7 @@ def _post_install(engine_src, brainiac_home, claude_home, run, dry_run, callback
     return steps, callbacks.run_doctor(brainiac_home=brainiac_home, claude_home=claude_home)
 
 
-def _finish(result, table, engine_src, brainiac_home, claude_home, run, dry_run, callbacks,
+def _finish(result, table, before, engine_src, brainiac_home, claude_home, run, dry_run, callbacks,
             dist_fn=None, stage_fn=None, finalize=None):
     refresh = result["steps"]["engine_refresh"]
     engine_only = result.get("mode") == "engine-only"
@@ -467,6 +467,9 @@ def _finish(result, table, engine_src, brainiac_home, claude_home, run, dry_run,
         result["notes"] = f"dist rebuild failed: {steps['dist_rebuild']['detail']}"
         return result
     (finalize or _finalize_update)(result, table, after, callbacks)
+    from .components import only_existing_vault_warnings
+    if not after["ok"] and only_existing_vault_warnings(before, after):
+        result.update(ok=True, notes="Update checks passed. Existing vault warnings remain in brain doctor.")
     if result.get("components"):
         result.update(ok=False, notes="Pending components: " + ", ".join(result["components"]))
     failed = [row for row in steps["workspace_restage"] if row.get("status") == "failed"]
@@ -498,7 +501,7 @@ def run_engine_only_flow(
     if not refreshed['ok'] and not dry_run:
         result['notes'] = f"engine refresh failed: {refreshed['detail']}"
         return result
-    return _finish(result, table, engine_src, brainiac_home, claude_home, run, dry_run, callbacks,
+    return _finish(result, table, before, engine_src, brainiac_home, claude_home, run, dry_run, callbacks,
                    _dist_rebuild, _workspace_restage, _finalize)
 
 
@@ -563,4 +566,4 @@ def run_update_flow(
         )
         return result
 
-    return _finish(result, before_table, engine_src, brainiac_home, claude_home, run, dry_run, callbacks)
+    return _finish(result, before_table, before_doctor, engine_src, brainiac_home, claude_home, run, dry_run, callbacks)

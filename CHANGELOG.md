@@ -7,6 +7,11 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.25.2] — 2026-12-16
+### Fixed
+- The updater now syncs each Cowork destination once, even if the Mac changed its name. Separate snapshot destinations still get separate syncs.
+- Existing warnings about quarantined files and an idle query log stay visible in the health report. They no longer cause a successful update to report failure.
+
 ## [0.25.1] — 2026-12-16
 ### Changed
 - Installed wheels check PyPI even when a local development checkout has a different version.

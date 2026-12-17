@@ -117,3 +117,34 @@ def check(steps, doctor):
         if name.startswith("MCP server vault") and row["status"] in ("stale", "unknown"):
             pending.append("Desktop connection")
     return sorted(set(pending))
+
+
+def _vault_warning(row):
+    """Match only unchanged quarantine counts and idle ledgers, never a capture error."""
+    if row.get("status") != "stale":
+        return None
+    raw = row.get("raw") or {}
+    name = row["surface"]
+    if name == "Quarantined drops (dropped in, not ingested)" and raw.get("live"):
+        return name, raw
+    capture = raw.get("capture") or {}
+    if (name == "Host query capture ledger" and capture.get("state") == "stale"
+            and capture.get("failures") == capture.get("consecutive_failures") == 0
+            and not capture.get("configuration_errors")):
+        return name, capture.get("path"), capture.get("last_capture_at")
+    return None
+
+
+def only_existing_vault_warnings(before, after):
+    """Doctor still reports these. An engine install cannot ingest files or create queries."""
+    from ..doctor._common import _GATING_STATUSES
+    faults = [r for r in after["rows"] if r.get("status") in _GATING_STATUSES]
+    if not faults or len(faults) != after.get("stale_count"):
+        return False
+    previous = [key for row in before["rows"] if (key := _vault_warning(row))]
+    for row in faults:
+        key = _vault_warning(row)
+        if key not in previous:
+            return False
+        previous.remove(key)
+    return True

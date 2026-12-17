@@ -7,6 +7,11 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.25.4] — 2026-12-17
+### Fixed
+- Older or independently installed skill bundles no longer block Cowork updates.
+  Brainiac checks every skill it manages and leaves other bundles in place.
+
 ## [0.25.3] — 2026-12-17
 ### Changed
 - Scheduled updates verify each required Cowork program and skill bundle against a signed file list.

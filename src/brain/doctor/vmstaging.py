@@ -368,8 +368,13 @@ def _bundle_row(folder, surface, version):
     from .._version import __version__
 
     fix = "tools/cowork_workspace_install.sh (re-stage engine + skills)"
-    files = sorted(folder.glob("*.skill"))
     complete = version == __version__
+    # Only this release's bundles can be repaired. Older releases have no local inventory.
+    if complete:
+        expected = (folder / f"{name}.skill" for name in sorted(ALL_SKILLS))
+        files = [path for path in expected if os.path.lexists(path)]
+    else:
+        files = sorted(folder.glob("*.skill"))
     if not files and not complete:
         return _row(surface, NOT_DETECTABLE, f"no .skill bundles found in {folder}", remediation=fix)
     if len(files) > 128 or folder.is_symlink():

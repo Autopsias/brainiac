@@ -122,12 +122,12 @@ class ModelProxy:
         # platform, as warm_engine and parse_worker do; the child then takes the
         # server's own import path from spawn's preparation data.
         with _spawn_lock:
-            flags = _mp_util._args_from_interpreter_flags
-            _mp_util._args_from_interpreter_flags = lambda: ["-I", *flags()]
+            flags = getattr(_mp_util, "_args_from_interpreter_flags")  # private: not in typeshed
+            setattr(_mp_util, "_args_from_interpreter_flags", lambda: ["-I", *flags()])
             try:
                 proc.start()
             finally:
-                _mp_util._args_from_interpreter_flags = flags
+                setattr(_mp_util, "_args_from_interpreter_flags", flags)
         child.close()
         self._proc, self._conn = proc, parent
 

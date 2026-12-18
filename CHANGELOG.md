@@ -7,6 +7,10 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.25.6] — 2026-12-18
+### Fixed
+- Type checks in the public repository pass again. The 0.25.5 link fix used two typing forms that the checker rejects. Behavior is unchanged.
+
 ## [0.25.5] — 2026-12-18
 ### Fixed
 - The command guard now explains how to rewrite a command that uses `$(...)` or backticks.

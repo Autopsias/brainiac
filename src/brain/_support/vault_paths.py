@@ -14,7 +14,7 @@ import re
 import stat
 import sys
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
@@ -139,7 +139,7 @@ def _vault_id_path(vault: str | os.PathLike[str] | None = None) -> Path:
 
 
 @contextlib.contextmanager
-def _vault_id_dir(p: Path, create: bool) -> Iterator[tuple[Path, int | None]]:
+def _vault_id_dir(p: Path, create: bool) -> Generator[tuple[Path, int | None]]:
     """Yield ``(name, dir_fd)`` for ``p``: the vault folder and ``.brain`` are each
     opened ``O_NOFOLLOW`` below the one above (a link there raises ``OSError``)
     and made as real directories when ``create``. A stdlib copy of

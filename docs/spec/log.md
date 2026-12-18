@@ -137,3 +137,51 @@ A: "B1"
 ## L34 · 2026-11-30 · vision · principles · answer
 Q: C. Keys and the operating system: C1: the key store works the same way on every operating system, for example a key file that Brainiac protects itself; C2: Brainiac never uses an operating system's key store.
 A: "C1"
+
+## L35 · 2026-12-18 · review · requirements · accept
+P: R1 (built; see SPEC.md) is one of your requirements.
+A: "R1 tiered CI tests"
+
+## L36 · 2026-12-18 · review · requirements · accept
+P: R2 (built; see SPEC.md) is one of your requirements.
+A: "R2 honest quality checks"
+
+## L37 · 2026-12-18 · review · requirements · accept
+P: R4 (built; see SPEC.md) is one of your requirements.
+A: "R4 retrieval watch"
+
+## L38 · 2026-12-18 · review · requirements · accept
+P: R5 (built; see SPEC.md) is one of your requirements.
+A: "R5 agentic eval"
+
+## L39 · 2026-12-18 · review · requirements · accept
+P: R7 (built; see SPEC.md) is one of your requirements.
+A: "R7 dead skills removed"
+
+## L40 · 2026-12-18 · review · requirements · accept
+P: R8 (built; see SPEC.md) is one of your requirements.
+A: "R8 coherent docs"
+
+## L41 · 2026-12-18 · review · requirements · accept
+P: R13 (built; see SPEC.md) is one of your requirements.
+A: "R13 nightly in Python"
+
+## L42 · 2026-12-18 · review · requirements · accept
+P: R14 (built; see SPEC.md) is one of your requirements.
+A: "R14 Asdrubal relay"
+
+## L43 · 2026-12-18 · review · requirements · accept
+P: R16 (built; see SPEC.md) is one of your requirements.
+A: "R16 domain subpackages"
+
+## L44 · 2026-12-18 · review · requirements · accept
+P: R17 (built; see SPEC.md) is one of your requirements.
+A: "R17 typed services"
+
+## L45 · 2026-12-18 · review · requirements · accept
+P: R18 (built; see SPEC.md) is one of your requirements.
+A: "R18 no path hacks"
+
+## L46 · 2026-12-18 · review · requirements · accept
+P: R19 (built; see SPEC.md) is one of your requirements.
+A: "R19 type debt burned"

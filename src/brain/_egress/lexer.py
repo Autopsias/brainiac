@@ -206,6 +206,37 @@ def _forbidden_pair_msg(ch: str, nxt: str, *, in_double: bool) -> str | None:
     return None
 
 
+def _rewrite_hint(command: str, i: int) -> str:
+    """Tell the agent how to redo a refused substitution as plain commands.
+
+    Advice only: the refusal stays fail-closed and the inner command is
+    checked on its own when the agent runs it as a separate call.
+    """
+    ch, inner = command[i], ""
+    if ch == "$" and command[i + 1 : i + 2] == "'":
+        return " Rewrite: use printf '\\t' (or a plain literal) instead of $'...'."
+    if ch == "$" and command[i + 1 : i + 2] == "(":
+        depth, j = 1, i + 2
+        while j < len(command) and depth:
+            depth += {"(": 1, ")": -1}.get(command[j], 0)
+            j += 1
+        inner = command[i + 2 : j - 1] if depth == 0 else ""
+    elif ch == "`":
+        j = command.find("`", i + 1)
+        inner = command[i + 1 : j] if j > 0 else ""
+    if inner and not any(c in inner for c in "$`\n"):
+        return (
+            f" Rewrite: (1) run `{inner.strip()}` as its own call; (2) paste its output"
+            " into the original command as plain text, or save it to a temp file"
+            " and read it with `xargs < file` / `< file`. Do not retry with a substitution."
+        )
+    return (
+        " Rewrite: run the inner command as its own call, then paste its output"
+        " into the original command as plain text, or save it to a temp file"
+        " and read it with `xargs < file` / `< file`. Do not retry with a substitution."
+    )
+
+
 def _check_forbidden_bash(command: str) -> str | None:
     """Reject `$'...'`, `$(...)`, backticks, `<(...)`, `>(...)`, and open quotes."""
     state = "normal"
@@ -223,7 +254,7 @@ def _check_forbidden_bash(command: str) -> str | None:
             if ch == '"':
                 state = "normal"
             elif msg := _forbidden_pair_msg(ch, nxt, in_double=True):
-                return msg
+                return msg + _rewrite_hint(command, i)
         else:
             if ch == "#" and (i == 0 or command[i - 1] in _COMMENT_BOUNDARY_CHARS):
                 nl = command.find("\n", i)
@@ -232,7 +263,7 @@ def _check_forbidden_bash(command: str) -> str | None:
             if ch in ("'", '"'):
                 state = "single" if ch == "'" else "double"
             elif msg := _forbidden_pair_msg(ch, nxt, in_double=False):
-                return msg
+                return msg + _rewrite_hint(command, i)
         i += 1
     if state != "normal":
         return "unterminated quote in shell command — REFUSING, fail-closed."

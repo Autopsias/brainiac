@@ -905,6 +905,9 @@ def _build_runner_cmd(
             "--no-session-persistence",
             "--allowedTools",
             "Bash(brain:*)",
+            # The trial HOME is empty, so Semgrep Guardian finds no login and opens a browser tab per call.
+            "--settings",
+            json.dumps({"enabledPlugins": {"semgrep@claude-plugins-official": False}}),
         ]
         if model:
             cmd.extend(["--model", model])

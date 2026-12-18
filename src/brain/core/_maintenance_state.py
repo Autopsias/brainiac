@@ -267,14 +267,37 @@ class MaintenanceStateService(CoreBound):
 
     def _read_inbox(self) -> list[dict[str, Any]]:
         from .. import inbox as ibx
+        from ..ingest.pipeline_files import pinned_parent, read_nofollow
         p = self._host._inbox_path()
-        return ibx.parse_inbox(p.read_text(encoding="utf-8")) if p.exists() else []
+        if not (p.exists() or p.is_symlink()):
+            return []
+        # .brain/ and memory/ are VM-writable on a co-located mount: never follow
+        # a planted link, or its target is copied onto the mount by the next write.
+        with pinned_parent(p, 2, create=False) as (name, dir_fd):
+            return ibx.parse_inbox(read_nofollow(name, dir_fd=dir_fd).decode("utf-8"))
 
     def _write_inbox(self, entries: list[dict[str, Any]]) -> None:
+        import contextlib
+        import os as _os
         from .. import inbox as ibx
+        from ..atomic_temp import atomic_temp_path
+        from ..ingest.pipeline_files import pinned_parent
         p = self._host._inbox_path()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(ibx.render_inbox(entries), encoding="utf-8")
+        data = ibx.render_inbox(entries).encode("utf-8")
+        flags = _os.O_WRONLY | _os.O_CREAT | _os.O_EXCL | getattr(_os, "O_NOFOLLOW", 0)
+        # Pinned dirs + O_EXCL temp + rename: a VM-planted link at the name is
+        # replaced, never written through (CWE-59).
+        with pinned_parent(p, 2) as (name, dir_fd):
+            tmp = name.with_name(atomic_temp_path(p).name)
+            fd = _os.open(tmp, flags, 0o644, dir_fd=dir_fd)
+            try:
+                with _os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                _os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    _os.unlink(tmp, dir_fd=dir_fd)
+                raise
     def enqueue_question(self, question: dict[str, Any], *,
                          source: str = "", today: Any = None) -> bool:
         """Queue ONE owner-only decision (validated options+default). Idempotent

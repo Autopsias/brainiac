@@ -134,6 +134,42 @@ def vm_binaries_verdict(status: dict, ssot: str | None) -> tuple[bool, str]:
     )
 
 
+#: The markers sit on the mount the untrusted Cowork VM writes, and a marker's
+#: text is echoed into the doctor row, so only a short, version-shaped string
+#: from a regular file is accepted (the same shape alerts/staging.py accepts).
+_VM_MARKER_MAX_BYTES = 64
+_VM_MARKER_RE = re.compile(r"\d+\.\d+\.\d+[0-9A-Za-z.+-]{0,32}")
+
+
+def _vm_marker_version(marker: Path) -> str | None:
+    """The version in one ``.version`` marker, or None when the marker is a
+    link, not a regular file, over the cap, or not a version string. A link is
+    never followed: it would copy a host file into doctor output (F2)."""
+    if marker.is_symlink():
+        return None
+    try:
+        # O_NONBLOCK: a FIFO named *.version must not wait for a writer.
+        fd = os.open(marker, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        data = os.read(fd, _VM_MARKER_MAX_BYTES + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    try:
+        text = data.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        return None
+    if len(data) > _VM_MARKER_MAX_BYTES or not _VM_MARKER_RE.fullmatch(text):
+        return None
+    return text
+
+
 def check_staged_vm_binaries(registry_entries: list[dict], ssot: str) -> list[dict]:
     """``brain doctor`` surface for ``.brain/bin/brain-linux-*``.
 
@@ -149,9 +185,10 @@ def check_staged_vm_binaries(registry_entries: list[dict], ssot: str) -> list[di
         vault_dir = _cowork_vault_dir(entry)
         surface = f"Staged VM binary ({vault_dir})"
         bin_dir = _cowork_staging_root(entry) / "bin"
+        # Only the names the installers stage: any other entry name is VM-chosen text.
         elves = [
-            p for p in sorted(bin_dir.glob("brain-linux-*"))
-            if p.suffix != ".version" and p.name != "SHA256SUMS"
+            bin_dir / f"brain-linux-{arch}" for arch in sorted(ARCHES)
+            if os.path.lexists(bin_dir / f"brain-linux-{arch}")
         ] if bin_dir.is_dir() else []
         if not elves:
             # Legitimately optional: a VM with python3 runs the staged source
@@ -162,12 +199,15 @@ def check_staged_vm_binaries(registry_entries: list[dict], ssot: str) -> list[di
             continue
         seen: dict[str, str] = {}
         unversioned = []
+        unreadable = []
         for elf in elves:
             marker = elf.with_name(elf.name + ".version")
-            if marker.is_file():
-                seen[elf.name] = marker.read_text(encoding="utf-8").strip()
-            else:
+            if not os.path.lexists(marker):
                 unversioned.append(elf.name)
+            elif (version := _vm_marker_version(marker)) is None:
+                unreadable.append(marker.name)
+            else:
+                seen[elf.name] = version
         if unversioned:
             rows.append(_row(
                 surface, UNKNOWN,
@@ -175,6 +215,15 @@ def check_staged_vm_binaries(registry_entries: list[dict], ssot: str) -> list[di
                 "existed, so freshness cannot be proven (SHA256SUMS proves integrity only)",
                 remediation=remediation,
                 raw={"unversioned": unversioned, "versioned": seen}))
+            continue
+        if unreadable:
+            # Never echo the marker's text: it is VM-written and failed the version check.
+            rows.append(_row(
+                surface, UNKNOWN,
+                f"unreadable .version marker {', '.join(unreadable)} — not a regular file "
+                "holding a version string, so freshness cannot be proven",
+                remediation=remediation,
+                raw={"unreadable": unreadable, "versioned": seen}))
             continue
         stale = {name: v for name, v in seen.items() if v != ssot}
         if stale:

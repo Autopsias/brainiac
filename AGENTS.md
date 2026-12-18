@@ -105,6 +105,7 @@ Ready != cutover (`docs/substrate-readiness.md`); migration/cutover hooks: `docs
 - **Pre-hand-in + symbol-grep tests:** `.venv/bin/python -B -m pytest -q tests/test_client_name_gate_splits_identifiers.py tests/test_export_cleanroom.py tests/test_cowork_skill_verbs.py tests/test_architecture_invariants.py` + changed tests + `git grep -l '<changed symbol/flag>' tests`.
 - **Full suite (once at gate):** `~/.claude/scripts/govrun --max-wait 0 -- .venv/bin/python -B -m pytest -n auto --dist loadfile --timeout 300 -q tests` (a hook refuses bare `-n`)
   Keep flags, no `-x`; wait out `actions-runners.*pytest`; check RAM via `memory_pressure`; after one fix, re-run only that file.
+- **Before adding tests, run `wc -l` on the test file:** over 700 lines, put them in a new test file (the size ratchet blocks >800 and fails the commit).
 - **Quality ratchets (`--staged` size/length/complexity):** never `--no-verify` (`SKIP=...` only with commit-body reason; CI checks full repo). Re-record baselines (`tools/check_file_sizes.py --generate-baseline` + siblings) only for inherited debt on merge; `tools/check_*.py` are vendored — never hand-edit.
 
 ## 9 · Session memory (host-only)

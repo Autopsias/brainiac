@@ -20,9 +20,11 @@ from __future__ import annotations
 import multiprocessing
 import os
 import threading
+from multiprocessing import util as _mp_util
 from typing import Any
 
 _enabled = False
+_spawn_lock = threading.Lock()  # one start at a time swaps the flags hook below
 
 
 def enable() -> None:
@@ -114,7 +116,18 @@ class ModelProxy:
         ctx = multiprocessing.get_context("spawn")  # fork would copy the server's threads
         parent, child = ctx.Pipe()
         proc = ctx.Process(target=_child, args=(child, self._model, _idle_s()), daemon=True)
-        proc.start()
+        # spawn runs the child (and its resource tracker) as `python -c ...`, which puts
+        # the working folder first on the import path, so a planted multiprocessing/
+        # there would run as the owner. -I keeps that folder off on every Python and
+        # platform, as warm_engine and parse_worker do; the child then takes the
+        # server's own import path from spawn's preparation data.
+        with _spawn_lock:
+            flags = _mp_util._args_from_interpreter_flags
+            _mp_util._args_from_interpreter_flags = lambda: ["-I", *flags()]
+            try:
+                proc.start()
+            finally:
+                _mp_util._args_from_interpreter_flags = flags
         child.close()
         self._proc, self._conn = proc, parent
 

@@ -6,10 +6,15 @@ lookup made HERE (``_app_data_base``) must patch this module.
 """
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
 import os
+import re
+import stat
 import sys
 import unicodedata
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -124,8 +129,58 @@ def refuse_key_folder_overlap(path: str | os.PathLike[str]) -> None:
                 "Move that root, or point $BRAIN_APP_DATA_DIR somewhere else.")
 
 
+_VAULT_ID_RE = re.compile(r"[0-9a-f]{16}")  # what ``secrets.token_hex(8)`` mints
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_HAS_DIR_FD = os.open in os.supports_dir_fd
+
+
 def _vault_id_path(vault: str | os.PathLike[str] | None = None) -> Path:
     return vault_root(vault) / ".brain" / "vault-id"
+
+
+@contextlib.contextmanager
+def _vault_id_dir(p: Path, create: bool) -> Iterator[tuple[Path, int | None]]:
+    """Yield ``(name, dir_fd)`` for ``p``: the vault folder and ``.brain`` are each
+    opened ``O_NOFOLLOW`` below the one above (a link there raises ``OSError``)
+    and made as real directories when ``create``. A stdlib copy of
+    ``ingest.pipeline_files.pinned_parent(p, 2)``: this module is a leaf. Where
+    ``dir_fd`` is unsupported (Windows) it is the same check-then-use."""
+    if not _HAS_DIR_FD:
+        if p.parent.is_symlink() or p.parent.parent.is_symlink():
+            raise OSError(errno.ELOOP, "symlinked vault folder refused", str(p.parent))
+        if create:
+            p.parent.mkdir(parents=True, exist_ok=True)
+        yield p, None
+        return
+    if create:
+        p.parent.parent.parent.mkdir(parents=True, exist_ok=True)
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    fd = os.open(p.parent.parent.parent, dir_flags)
+    try:
+        for name in (p.parent.parent.name, p.parent.name):
+            if create:
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(name, dir_fd=fd)
+            child = os.open(name, dir_flags | _NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield Path(p.name), fd
+    finally:
+        os.close(fd)
+
+
+def _read_vault_id(name: Path, dir_fd: int | None) -> str:
+    """The id in a regular file of at most 64 bytes, never through a link; else ``""``."""
+    if dir_fd is None and name.is_symlink():
+        return ""
+    # O_NONBLOCK: a planted FIFO must not block the open before S_ISREG refuses it.
+    fd = os.open(name, os.O_RDONLY | _NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=dir_fd)
+    try:
+        data = os.read(fd, 65) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
+    finally:
+        os.close(fd)
+    vid = data.decode("utf-8", "replace").strip() if len(data) <= 64 else ""
+    return vid if _VAULT_ID_RE.fullmatch(vid) else ""
 
 
 def vault_id(vault: str | os.PathLike[str] | None = None, *, create: bool = False) -> str | None:
@@ -136,10 +191,17 @@ def vault_id(vault: str | os.PathLike[str] | None = None, *, create: bool = Fals
     this id does not — so the index and the hash-chained audit log survive a
     move (no full re-embed, no silent audit-chain fork). ``.brain/`` travels
     WITH the vault folder, so the id persists across a move. Returns ``None``
-    if absent and ``create`` is False; best-effort on a read-only vault."""
+    if absent and ``create`` is False; best-effort on a read-only vault.
+
+    The file sits on the mount a Cowork VM can write, and the id is published
+    back onto it (``pinned-verify.json``, ``exceptions.json``). So it is read
+    and replaced without following a link, through the vault and ``.brain``
+    folders pinned ``O_NOFOLLOW``, and only the 16-hex form minted below is
+    trusted: a link, a non-regular file or any other content counts as absent."""
     p = _vault_id_path(vault)
     try:
-        vid = p.read_text(encoding="utf-8").strip()
+        with _vault_id_dir(p, create=False) as (name, dir_fd):
+            vid = _read_vault_id(name, dir_fd)
         if vid:
             return vid
     except OSError:
@@ -149,8 +211,20 @@ def vault_id(vault: str | os.PathLike[str] | None = None, *, create: bool = Fals
     import secrets
     vid = secrets.token_hex(8)
     try:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(vid + "\n", encoding="utf-8")
+        with _vault_id_dir(p, create=True) as (name, dir_fd):
+            # A new name created O_EXCL|O_NOFOLLOW, then renamed over the entry:
+            # a planted link is replaced, never written through.
+            tmp = name.with_name(f".{name.name}.{secrets.token_hex(8)}.tmp")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW
+            fd = os.open(tmp, flags, 0o644, dir_fd=dir_fd)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(vid + "\n")
+                os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp, dir_fd=dir_fd)
+                raise
     except OSError:
         return None  # read-only vault — caller falls back to the legacy slug
     return vid

@@ -7,6 +7,13 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.25.5] — 2026-12-18
+### Fixed
+- The command guard now explains how to rewrite a command that uses `$(...)` or backticks.
+  It still refuses these commands. The message names the inner command to run first.
+- The host no longer follows links that the Cowork VM plants in the vault folder.
+  This covers the staged VM binary check, the owner inbox, the model worker start and the vault id file.
+
 ## [0.25.4] — 2026-12-17
 ### Fixed
 - Older or independently installed skill bundles no longer block Cowork updates.

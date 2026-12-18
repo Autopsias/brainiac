@@ -283,6 +283,10 @@ state FAIL
   echo "- action: run /autoresearch (on-invoke tuning) in the engine repo; if a"
   echo "  change is KEPT, apply it as a reviewed code change and refresh the"
   echo "  baseline (run scripts/brain-retrieval-watch.sh --rebaseline)"
-} >> "$HOT"
+} | PYTHONSAFEPATH=1 PYTHONPATH="$REPO/src${PYTHONPATH:+:$PYTHONPATH}" "$PY" -c \
+    'import sys; from brain.ingest.pinned_text import cli_append; sys.exit(cli_append(sys.argv[1]))' "$HOT" \
+  || log "WARNING — hot.md entry not written (refused or unwritable; see stderr)"
+# Not `>> "$HOT"`: .brain/ is VM-writable on a co-located mount, and a shell
+# append follows a planted link to any owner file (security finding F7).
 osascript -e 'display notification "retrieval quality regressed vs baseline — run /autoresearch" with title "brainiac retrieval-watch"' 2>/dev/null || true
 exit 1

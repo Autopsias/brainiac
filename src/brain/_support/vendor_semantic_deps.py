@@ -30,15 +30,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import zipfile
 from pathlib import Path
 
+from . import staging_writer
 from .vendor_verify import PINNED_VERSIONS, _verify_record
 
 ARCHS = ("aarch64", "x86_64")
@@ -208,21 +207,16 @@ def _download_jobs(arch: str, python_exe: str) -> tuple[list[str], ...]:
 
 def _replace_generation(staging: Path, arch_dir: Path) -> None:
     """Promote a fully verified staging tree, preserving the old generation
-    until the new one has passed all validation."""
-    backup = Path(tempfile.mkdtemp(prefix=f".{arch_dir.name}.backup-", dir=arch_dir.parent))
-    backup.rmdir()  # reserve a unique sibling name for the atomic rename below
-    moved_old = False
-    try:
-        if arch_dir.exists():
-            os.replace(arch_dir, backup)
-            moved_old = True
-        os.replace(staging, arch_dir)
-    except OSError:
-        if moved_old and backup.exists() and not arch_dir.exists():
-            os.replace(backup, arch_dir)
-        raise
-    if backup.exists():
-        shutil.rmtree(backup, ignore_errors=True)
+    until the new one has passed all validation.
+
+    ``vendor/`` is on the mount the Cowork VM writes, so a link planted at it,
+    at ``.brain`` or at the vault folder would steer this rename and the old
+    generation's delete into a host folder. ``vendor`` and the two folders
+    above it are opened without following links, and the promote and the
+    delete go through that handle. ``staging`` is a HOST temp folder.
+    """
+    with staging_writer.open_pinned(arch_dir.parent, levels=3) as vendor:
+        staging_writer.promote_tree(vendor, staging, arch_dir.name)
 
 
 def _has_deps(arch_dir: Path) -> bool:
@@ -290,8 +284,9 @@ def _download_and_unpack(arch: str, arch_dir: Path, python_exe: str) -> bool:
             )
             return False
 
-        arch_dir.parent.mkdir(parents=True, exist_ok=True)
-        staging = Path(tempfile.mkdtemp(prefix=f".{arch}.stage-", dir=arch_dir.parent))
+        # Built and checked in the host temp folder, never on the mount.
+        staging = downloads / f".{arch}.stage"
+        staging.mkdir()
         try:
             for wheel in wheels:
                 if not check_wheel_tag(wheel.name):
@@ -311,9 +306,6 @@ def _download_and_unpack(arch: str, arch_dir: Path, python_exe: str) -> bool:
         except (OSError, ValueError, zipfile.BadZipFile) as exc:
             print(f"[vendor] REFUSING {arch} wheel generation: {exc}", file=sys.stderr)
             return False
-        finally:
-            if staging.exists():
-                shutil.rmtree(staging, ignore_errors=True)
 
 
 def stage_vendor(brain_dir, *, archs=ARCHS, python_exe: str | None = None,
@@ -337,19 +329,12 @@ def stage_vendor(brain_dir, *, archs=ARCHS, python_exe: str | None = None,
 def write_shim(brain_dir) -> Path:
     """Write the vendored-deps-aware zero-install shim to ``<brain_dir>/brain``."""
     p = Path(brain_dir) / "brain"
-    # F35: the folder is on the mount the VM can write to, so `p` may be a planted
-    # symlink. Write a fresh O_EXCL temp file and rename it over `p`: a rename
-    # replaces the link itself and never follows it.
-    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".brain-shim.")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            out.write(SHIM_CONTENT)
-            # The shim is the `brain` launcher, so it must be executable.
-            os.fchmod(out.fileno(), 0o755)  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
-        os.replace(tmp, p)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    # F35/F6: the folder is on the mount the VM can write to, so `p`, `.brain`
+    # or the vault folder may be a planted link. The writer opens the two
+    # folders without following links and renames a fresh O_EXCL temp file
+    # over `p`, which replaces a link there and never follows it. The shim is
+    # the `brain` launcher, so it must be executable.
+    staging_writer.put_bytes(p, SHIM_CONTENT.encode("utf-8"), 0o755, levels=2)
     return p
 
 

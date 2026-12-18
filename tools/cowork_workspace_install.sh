@@ -40,6 +40,11 @@
 #                      places and BOTH must be passed: the notes live off the
 #                      mount, the engine the VM executes stays on it.
 set -euo pipefail
+# Every python call below (-m, -c, stdin) would otherwise put the current
+# folder first on the import path, and the owner may run this from the
+# VM-writable workspace. Python < 3.11 ignores it; package_clients.py adds
+# its own folder itself.
+export PYTHONSAFEPATH=1
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 VAULT="${1:?usage: cowork_workspace_install.sh <vault-dir> <model-cache-dir> [dist-dir] [workspace-dir]}"
@@ -195,145 +200,9 @@ case "$_snap_real/" in
     fi ;;
 esac
 
-mkdir -p "$BRAIN_DIR/bin" "$BRAIN_DIR/model" "$SNAPSHOT_DEST" \
-         "$BRAIN_DIR/capture-inbox" "$BRAIN_DIR/skills" "$BRAIN_DIR/routines"
-
-# AND AGAIN, NOW THAT IT EXISTS. The check above reasons about a path; this one
-# reads the filesystem. They can disagree -- a symlink anywhere in the tail, a
-# component created by `mkdir -p` itself -- and if they do, the directory that
-# now exists is the authority. Nothing has been published into it yet.
-if [ "$_colocated" != yes ]; then
-  _snap_after="$(cd "$SNAPSHOT_DEST" && pwd -P)"
-  case "$_snap_after/" in
-    "$_ws_real"/*|"$_ws_real/")
-      echo "[install] FATAL: the snapshot directory just created at" >&2
-      echo "            $_snap_after" >&2
-      echo "          resolves inside the attached Cowork workspace" >&2
-      echo "            $_ws_real" >&2
-      echo "          Nothing was published into it. Remove it, point" >&2
-      echo "          \$BRAIN_SNAPSHOT_DIR at a host-only directory, re-run." >&2
-      exit 1 ;;
-  esac
-fi
-
-# (a) the engine, ZERO-INSTALL by default: the brain package is pure Python
-# with stdlib-only graceful degradation, so the VM runs it STRAIGHT FROM a
-# staged source copy (python3 -m brain.cli) — nothing is installed in the VM.
-# Dense query embedding needs the VENDORED wheels this installer stages below
-# via tools/vendor_semantic_deps.py (onnxruntime/numpy/tokenizers/sqlite-vec,
-# pinned to the VM's Python 3.10 ABI — the VM has NO network and the base
-# image ships none of them; in-VM pip is not a thing). Without them the read
-# verbs run lexical-first (BM25/grep/frontmatter), which is the design.
-echo "[install] engine source -> $BRAIN_DIR/engine/brain/"
-rm -rf "$BRAIN_DIR/engine"
-mkdir -p "$BRAIN_DIR/engine"
-cp -R "$REPO/src/brain" "$BRAIN_DIR/engine/brain"
-find "$BRAIN_DIR/engine" -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
-cat > "$BRAIN_DIR/brain" <<'SHIM'
-#!/bin/sh
-# zero-install shim: run the staged brain engine from source, with the ENGINE
-# first on the path and the vendored semantic deps (tokenizers/sqlite-vec,
-# staged per-arch below) AFTER it, so real query embedding works offline in the
-# VM (DV-04) while an untrusted vendored wheel cannot shadow the engine
-# (codex 2026-07-19). Keep in lockstep with tools/vendor_semantic_deps.py.
-DIR="$(cd "$(dirname "$0")" && pwd)"
-ARCH="$(uname -m)"
-PYTHONPATH="$DIR/engine:$DIR/vendor/$ARCH${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m brain.cli "$@"
-SHIM
-chmod 755 "$BRAIN_DIR/brain"
-
-# Verify the staged engine carries the COMMITTED version stamp (ADR-0005
-# Ruling 1). The stamp is git-tracked and written by the release pipeline —
-# the cp -R above carries it; if it's missing, the VM would report
-# 0.0.0+unknown on every surface, which is exactly the defect DV-01 fixed.
-STAGED_VERSION="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$BRAIN_DIR/engine/brain/_version.py" 2>/dev/null || true)"
-if [ -z "$STAGED_VERSION" ]; then
-  echo "[install] ERROR: staged engine has no version stamp" \
-       "($BRAIN_DIR/engine/brain/_version.py missing or malformed)." >&2
-  echo "          Run tools/package_clients.py in the checkout and retry." >&2
-  exit 1
-fi
-echo "[install] staged engine version: $STAGED_VERSION"
-
-echo "[install] frozen ELFs (optional, for VMs without python3) -> $BRAIN_DIR/bin/"
-shipped=0
-for arch in x86_64 aarch64; do
-  src="$DIST/brain-linux-$arch"
-  if [ -f "$src" ]; then
-    cp -f "$src" "$BRAIN_DIR/bin/brain-linux-$arch"
-    chmod 755 "$BRAIN_DIR/bin/brain-linux-$arch"
-    # Carry the version marker WITH the binary (2026-08-16). Without it the
-    # host can only verify the ELF's integrity, never its freshness — a
-    # 0.17.0 binary sat under a 0.20.12 engine for a month and every check
-    # passed. tools/build_brain_binary.sh writes it at build time; an ELF
-    # built before that change has none, and doctor reports it as unknown
-    # rather than assuming it is current.
-    if [ -f "$src.version" ]; then
-      cp -f "$src.version" "$BRAIN_DIR/bin/brain-linux-$arch.version"
-    else
-      rm -f "$BRAIN_DIR/bin/brain-linux-$arch.version"
-    fi
-    shipped=$((shipped+1))
-  fi
-done
-[ "$shipped" -gt 0 ] || echo "[install] note: no frozen ELFs staged (fine — the VM runs the staged source via .brain/brain; ELFs are only for VMs without python3)"
-
-if [ "$shipped" -gt 0 ]; then
-echo "[install] writing SHA256SUMS -> $BRAIN_DIR/bin/SHA256SUMS"
-# Supply-chain manifest (hardening pass): tools/cowork_session_bootstrap.sh
-# verifies these hashes on the VM leg BEFORE trusting/symlinking a binary.
-# Regenerated on every install, so a re-run after rebuilding the ELFs always
-# ships a manifest matching what's actually in bin/.
-if command -v sha256sum >/dev/null 2>&1; then
-  ( cd "$BRAIN_DIR/bin" && sha256sum brain-linux-* > SHA256SUMS )
-elif command -v shasum >/dev/null 2>&1; then
-  ( cd "$BRAIN_DIR/bin" && shasum -a 256 brain-linux-* > SHA256SUMS )
-else
-  echo "[install] WARN: neither sha256sum nor shasum found — no SHA256SUMS" \
-       "manifest written; the VM leg's integrity check will skip-with-warning" >&2
-fi
-fi
-
-echo "[install] model cache -> $BRAIN_DIR/model/ (bundled; VM has no HF egress)"
-# -RL dereferences: an HF-cache snapshot dir is all symlinks into ../../blobs/,
-# so copying links verbatim (cp -a) stages a model made of dangling symlinks.
-# Replace the directory wholesale: otherwise an e5 -> BGE upgrade retains the
-# old model.onnx beside model_int8.onnx and inflates the VM bundle silently.
-# DESTRUCTION GUARD (2026-08-17): the rm -rf below runs BEFORE the copy, so a
-# caller passing the DESTINATION as <model-cache-dir> — the natural "this vault
-# already has its model" case — deletes the model and then copies nothing.
-# Measured: 561 MB of staged bge-m3-int8 destroyed on a live vault, and
-# `cp: … are identical` aborted the run under `set -e` before the snapshot and
-# init phases. Same path in, nothing to do.
-if [ "$MODEL_SRC" -ef "$BRAIN_DIR/model" ]; then
-  echo "[install] model cache -> already in place (source IS the destination); skipping copy"
-else
-  rm -rf "$BRAIN_DIR/model"
-  mkdir -p "$BRAIN_DIR/model"
-  cp -RL "$MODEL_SRC/." "$BRAIN_DIR/model/"
-fi
-DANGLING="$(find -L "$BRAIN_DIR/model" -type l 2>/dev/null)"
-if [ -n "$DANGLING" ]; then
-  echo "[install] ERROR: dangling symlinks in staged model cache:" >&2
-  echo "$DANGLING" >&2
-  exit 1
-fi
-if [ -z "$(find "$BRAIN_DIR/model" -name 'model*.onnx' -size +1M 2>/dev/null | head -1)" ]; then
-  echo "[install] ERROR: no model*.onnx (>1MB) in staged model cache — check <model-cache-dir>" >&2
-  exit 1
-fi
-
-# Vendored semantic deps (tokenizers/sqlite-vec) are staged below via the shared
-# tools/vendor_semantic_deps.py helper — the SAME code `brain update` uses, so
-# install and update never drift (DV-04). It runs after HOST_PY is resolved
-# (it needs a networked interpreter), just before the snapshot build.
-
-# Build the authoritative index on the host, then publish the read-only snapshot
-# the VM reads. The index itself lives in app-data (never in the workspace).
-# Use the install venv's interpreter when present: bare system python3 lacks
-# onnxruntime/tokenizers, silently falls back to the HASH embedder, and bakes
-# non-semantic vectors into the published snapshot — VM semantic search would
-# then be garbage regardless of what's installed in the sandbox.
+# The interpreter is resolved BEFORE the first write: every write below goes
+# through it (the staging writer), and a host with no `python3` (a python.org
+# install on Windows has `python`/`py` only) must still find one.
 # Resolve a SEMANTIC-CAPABLE interpreter, or stop. The old version hardcoded
 # `python3` with a warning-and-continue fallback, which on Windows picked nothing
 # at all: a python.org install provides `python`/`py`, never `python3`, and a
@@ -384,6 +253,178 @@ if [ -z "$HOST_PY" ]; then
   echo "          snapshot with $HOST_PY. VM search will be lexical-only." >&2
 fi
 echo "[install] host interpreter: $HOST_PY"
+
+# EVERY WRITE INTO THE STAGING ROOT GOES THROUGH _stage (F1, F6). $BRAIN_DIR is
+# on the mount the Cowork VM can write, so a write by path there (`cat >`,
+# `cp -f`, `rm -rf`, `mkdir -p`, `mktemp`) follows a link the VM planted, at the
+# leaf name or at any folder on the way (.brain, bin, engine, model, routines,
+# snapshot, ...), and writes, truncates, chmods or deletes a HOST file. Checking
+# first does not help: the VM swaps a folder for a link between check and write.
+# brain._support.staging_writer walks from the physical $WORKSPACE_ROOT, which
+# the VM cannot rename, one folder at a time without following links, and
+# renames a fresh O_EXCL file over each name. It prints "[install] REFUSED" and
+# exits 1 on any planted link, so `set -e` stops the install there.
+_stage() {
+  PYTHONPATH="$REPO/src" "$HOST_PY" -m brain._support.staging_writer \
+    "$WORKSPACE_ROOT" "$BRAIN_DIR" "$@"
+}
+_stage mkdirs bin model capture-inbox skills routines docs
+
+# The snapshot folder. Co-located it is inside the attached folder, so it goes
+# through the writer from the workspace root too. Relocated, the guard above
+# proved it is off the mount (host-only), where `mkdir -p` by path is safe.
+# The SPELLED path decides first: `_snap_real` went through `pwd -P`, so a link
+# the VM planted at `.brain/snapshot` would make it look like a host folder.
+_snap_abs="$SNAPSHOT_DEST"
+case "$_snap_abs" in /*) : ;; *) _snap_abs="$PWD/$_snap_abs" ;; esac
+_snap_target=""
+for _cand in "$_snap_abs" "$_snap_real"; do
+  case "$_cand/" in
+    "$_ws_real"/*|"$_ws_real/") _snap_target="$_cand"; break ;;
+  esac
+done
+if [ -n "$_snap_target" ]; then
+  _SNAP_ROOT="$_ws_real"
+else
+  mkdir -p "$SNAPSHOT_DEST"
+  _SNAP_ROOT="$(cd "$SNAPSHOT_DEST" && pwd -P)"
+  _snap_target="$_SNAP_ROOT"
+fi
+_stage_snap() {
+  PYTHONPATH="$REPO/src" "$HOST_PY" -m brain._support.staging_writer \
+    "$_SNAP_ROOT" "$_snap_target" "$@"
+}
+_stage_snap mkdirs
+
+# AND AGAIN, NOW THAT IT EXISTS. The check above reasons about a path; this one
+# reads the filesystem. They can disagree -- a symlink anywhere in the tail, a
+# component created by `mkdir -p` itself -- and if they do, the directory that
+# now exists is the authority. Nothing has been published into it yet.
+if [ "$_colocated" != yes ]; then
+  _snap_after="$(cd "$SNAPSHOT_DEST" && pwd -P)"
+  case "$_snap_after/" in
+    "$_ws_real"/*|"$_ws_real/")
+      echo "[install] FATAL: the snapshot directory just created at" >&2
+      echo "            $_snap_after" >&2
+      echo "          resolves inside the attached Cowork workspace" >&2
+      echo "            $_ws_real" >&2
+      echo "          Nothing was published into it. Remove it, point" >&2
+      echo "          \$BRAIN_SNAPSHOT_DIR at a host-only directory, re-run." >&2
+      exit 1 ;;
+  esac
+fi
+
+# (a) the engine, ZERO-INSTALL by default: the brain package is pure Python
+# with stdlib-only graceful degradation, so the VM runs it STRAIGHT FROM a
+# staged source copy (python3 -m brain.cli) — nothing is installed in the VM.
+# Dense query embedding needs the VENDORED wheels this installer stages below
+# via tools/vendor_semantic_deps.py (onnxruntime/numpy/tokenizers/sqlite-vec,
+# pinned to the VM's Python 3.10 ABI — the VM has NO network and the base
+# image ships none of them; in-VM pip is not a thing). Without them the read
+# verbs run lexical-first (BM25/grep/frontmatter), which is the design.
+echo "[install] engine source -> $BRAIN_DIR/engine/brain/"
+_stage rm engine
+_stage tree "$REPO/src/brain" engine/brain   # skips __pycache__
+_stage put - brain 755 <<'SHIM'
+#!/bin/sh
+# zero-install shim: run the staged brain engine from source, with the ENGINE
+# first on the path and the vendored semantic deps (tokenizers/sqlite-vec,
+# staged per-arch below) AFTER it, so real query embedding works offline in the
+# VM (DV-04) while an untrusted vendored wheel cannot shadow the engine
+# (codex 2026-07-19). Keep in lockstep with tools/vendor_semantic_deps.py.
+DIR="$(cd "$(dirname "$0")" && pwd)"
+ARCH="$(uname -m)"
+PYTHONPATH="$DIR/engine:$DIR/vendor/$ARCH${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m brain.cli "$@"
+SHIM
+
+# Verify the staged engine carries the COMMITTED version stamp (ADR-0005
+# Ruling 1). The stamp is git-tracked and written by the release pipeline —
+# the cp -R above carries it; if it's missing, the VM would report
+# 0.0.0+unknown on every surface, which is exactly the defect DV-01 fixed.
+STAGED_VERSION="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$BRAIN_DIR/engine/brain/_version.py" 2>/dev/null || true)"
+if [ -z "$STAGED_VERSION" ]; then
+  echo "[install] ERROR: staged engine has no version stamp" \
+       "($BRAIN_DIR/engine/brain/_version.py missing or malformed)." >&2
+  echo "          Run tools/package_clients.py in the checkout and retry." >&2
+  exit 1
+fi
+echo "[install] staged engine version: $STAGED_VERSION"
+
+echo "[install] frozen ELFs (optional, for VMs without python3) -> $BRAIN_DIR/bin/"
+shipped=0
+for arch in x86_64 aarch64; do
+  src="$DIST/brain-linux-$arch"
+  if [ -f "$src" ]; then
+    _stage put "$src" "bin/brain-linux-$arch" 755
+    # Carry the version marker WITH the binary (2026-08-16). Without it the
+    # host can only verify the ELF's integrity, never its freshness — a
+    # 0.17.0 binary sat under a 0.20.12 engine for a month and every check
+    # passed. tools/build_brain_binary.sh writes it at build time; an ELF
+    # built before that change has none, and doctor reports it as unknown
+    # rather than assuming it is current.
+    if [ -f "$src.version" ]; then
+      _stage put "$src.version" "bin/brain-linux-$arch.version" 644
+    else
+      _stage rm "bin/brain-linux-$arch.version"
+    fi
+    shipped=$((shipped+1))
+  fi
+done
+[ "$shipped" -gt 0 ] || echo "[install] note: no frozen ELFs staged (fine — the VM runs the staged source via .brain/brain; ELFs are only for VMs without python3)"
+
+if [ "$shipped" -gt 0 ]; then
+echo "[install] writing SHA256SUMS -> $BRAIN_DIR/bin/SHA256SUMS"
+# Supply-chain manifest (hardening pass): tools/cowork_session_bootstrap.sh
+# verifies these hashes on the VM leg BEFORE trusting/symlinking a binary.
+# Regenerated on every install, so a re-run after rebuilding the ELFs always
+# ships a manifest matching what's actually in bin/. Only the two ELF names and
+# their .version markers are hashed, and only as regular files: a glob would
+# also hash names the VM planted (their names land in the file as lines).
+_stage sums bin
+fi
+
+echo "[install] model cache -> $BRAIN_DIR/model/ (bundled; VM has no HF egress)"
+# -RL dereferences: an HF-cache snapshot dir is all symlinks into ../../blobs/,
+# so copying links verbatim (cp -a) stages a model made of dangling symlinks.
+# Replace the directory wholesale: otherwise an e5 -> BGE upgrade retains the
+# old model.onnx beside model_int8.onnx and inflates the VM bundle silently.
+# DESTRUCTION GUARD (2026-08-17): the rm -rf below runs BEFORE the copy, so a
+# caller passing the DESTINATION as <model-cache-dir> — the natural "this vault
+# already has its model" case — deletes the model and then copies nothing.
+# Measured: 561 MB of staged bge-m3-int8 destroyed on a live vault, and
+# `cp: … are identical` aborted the run under `set -e` before the snapshot and
+# init phases. Same path in, nothing to do.
+if [ "$MODEL_SRC" -ef "$BRAIN_DIR/model" ]; then
+  echo "[install] model cache -> already in place (source IS the destination); skipping copy"
+else
+  # The writer follows links in the SOURCE (like cp -RL) and refuses a
+  # dangling one, so the staged copy holds regular files only.
+  _stage tree "$MODEL_SRC" model
+fi
+# Checked on the host source, which the copy above reproduces file for file;
+# the staged copy is on the mount, where a planted link would steer a `find`.
+DANGLING="$(find -L "$MODEL_SRC" -type l 2>/dev/null)"
+if [ -n "$DANGLING" ]; then
+  echo "[install] ERROR: dangling symlinks in staged model cache:" >&2
+  echo "$DANGLING" >&2
+  exit 1
+fi
+if [ -z "$(find -L "$MODEL_SRC" -name 'model*.onnx' -size +1M 2>/dev/null | head -1)" ]; then
+  echo "[install] ERROR: no model*.onnx (>1MB) in staged model cache — check <model-cache-dir>" >&2
+  exit 1
+fi
+
+# Vendored semantic deps (tokenizers/sqlite-vec) are staged below via the shared
+# tools/vendor_semantic_deps.py helper — the SAME code `brain update` uses, so
+# install and update never drift (DV-04). It runs after HOST_PY is resolved
+# (it needs a networked interpreter), just before the snapshot build.
+
+# Build the authoritative index on the host, then publish the read-only snapshot
+# the VM reads. The index itself lives in app-data (never in the workspace).
+# Use the install venv's interpreter when present: bare system python3 lacks
+# onnxruntime/tokenizers, silently falls back to the HASH embedder, and bakes
+# non-semantic vectors into the published snapshot — VM semantic search would
+# then be garbage regardless of what's installed in the sandbox.
 # (c3) VENDOR the offline semantic deps + refresh the shim via the shared helper
 # (DV-04) — the SAME code path `brain update` re-stages with, so the two can't
 # drift. Advisory: a networkless host just leaves the arch lexical-only.
@@ -405,14 +446,15 @@ if ! PYTHONPATH="$REPO/src" "$HOST_PY" -m brain.cli sync; then
   echo "[install]   sync failed (index missing/corrupt beyond sync's own guard) — falling back to full rebuild" >&2
   PYTHONPATH="$REPO/src" "$HOST_PY" -m brain.cli rebuild
 fi
-# The dest is VM-writable: tee through a symlink planted at the final name would
-# overwrite any host file. Write a random-named file (mktemp is O_EXCL) and rename
-# it over the name; rename replaces a planted link, never follows it.
-SNAP_RECORD_TMP="$(mktemp "$SNAPSHOT_DEST/.export-snapshot.XXXXXXXX")"
+# The dest is VM-writable when co-located: a `mktemp`/`tee`/`chmod` there follows
+# a link the VM planted at the folder. Re-check the folder right before the
+# publish, keep the record in a HOST temp folder, and stage it through the writer.
+_stage_snap mkdirs
+_snap_record_dir="$(mktemp -d)"
 PYTHONPATH="$REPO/src" "$HOST_PY" -m brain.cli snapshot --dest "$SNAPSHOT_DEST" \
-  --json | tee "$SNAP_RECORD_TMP"
-chmod 644 "$SNAP_RECORD_TMP"
-mv -f "$SNAP_RECORD_TMP" "$SNAPSHOT_DEST/export-snapshot.json"
+  --json | tee "$_snap_record_dir/export-snapshot.json"
+_stage_snap put "$_snap_record_dir/export-snapshot.json" export-snapshot.json 644
+rm -rf "$_snap_record_dir"
 
 # (c1b) EXC-03: stage the pinned verification identity (public key +
 # vault_id) the Cowork VM's `brain --role vm alerts` checks the signed
@@ -495,7 +537,7 @@ fi
 skills_shipped=0
 for s in "$COWORK_SKILLS"/*.skill; do
   [ -f "$s" ] || continue
-  cp -f "$s" "$BRAIN_DIR/skills/"
+  _stage put "$s" "skills/$(basename "$s")" 644
   skills_shipped=$((skills_shipped+1))
 done
 echo "[install] shipped $skills_shipped skill bundle(s)"
@@ -504,7 +546,9 @@ echo "[install] shipped $skills_shipped skill bundle(s)"
 # engine (cw-02) — both are written from the same pyproject SSOT in the same
 # install pass, so a mismatch here means the packager and the engine copy
 # disagree, which should stop the install rather than ship a split version.
-SKILL_SAMPLE="$BRAIN_DIR/skills/$(basename "$(ls "$BRAIN_DIR/skills"/*.skill | head -1)")"
+# Read from the host copy just staged: the staged folder is VM-writable, so a
+# name read back from it could be a planted link or a planted bundle.
+SKILL_SAMPLE="$(ls "$COWORK_SKILLS"/*.skill | head -1)"
 SKILL_SAMPLE_NAME="$(basename "$SKILL_SAMPLE" .skill)"
 STAGED_SKILL_VERSION="$("$HOST_PY" -c "
 import zipfile, sys
@@ -525,7 +569,7 @@ echo "[install] staged skill bundle version: $STAGED_SKILL_VERSION (matches engi
 # (e) task manifest (s07) — the host/VM-aware scheduled-task manifest the
 # registrar + `brain init` consume.
 echo "[install] task manifest -> $BRAIN_DIR/routines/manifest.json"
-cp -f "$REPO/routines/manifest.json" "$BRAIN_DIR/routines/manifest.json"
+_stage put "$REPO/routines/manifest.json" routines/manifest.json 644
 
 # (e1) the two VM probes, staged into every workspace (0755) so a Cowork
 # session can run either verbatim from the workspace root:
@@ -537,8 +581,7 @@ cp -f "$REPO/routines/manifest.json" "$BRAIN_DIR/routines/manifest.json"
 for _vm_script in vm-selftest.sh vm-boundary-probe.sh; do
   if [ -f "$REPO/scripts/$_vm_script" ]; then
     echo "[install] vm probe -> $BRAIN_DIR/$_vm_script"
-    cp -f "$REPO/scripts/$_vm_script" "$BRAIN_DIR/$_vm_script"
-    chmod 0755 "$BRAIN_DIR/$_vm_script"
+    _stage put "$REPO/scripts/$_vm_script" "$_vm_script" 755
   fi
 done
 
@@ -552,9 +595,8 @@ done
 #     if a given Cowork build doesn't auto-load (custom instructions / first
 #     message), unchanged from before
 echo "[install] conventions contract -> $BRAIN_DIR/AGENTS.md"
-mkdir -p "$BRAIN_DIR/docs"
-cp -f "$REPO/docs/retrieval-knobs.md" "$BRAIN_DIR/docs/retrieval-knobs.md"
-cp -f "$REPO/AGENTS.md" "$BRAIN_DIR/AGENTS.md"
+_stage put "$REPO/docs/retrieval-knobs.md" docs/retrieval-knobs.md 644 \
+       "$REPO/AGENTS.md" AGENTS.md 644
 # WORKSPACE_ROOT is resolved once, at the top of this script --- it may be
 # PASSED as $4 rather than derived from the vault's parent. Re-deriving it here
 # is exactly what made this file assume the vault lives inside the mount.
@@ -583,7 +625,8 @@ set -o noclobber
 if [ -f "$WORKSPACE_ROOT/CLAUDE.md" ] && \
    grep -q "BEGIN BRAIN-CONTRACT" "$WORKSPACE_ROOT/CLAUDE.md"; then
   echo "[install] re-syncing BRAIN-CONTRACT block in $WORKSPACE_ROOT/CLAUDE.md"
-  if awk -v src="$BRAIN_DIR/AGENTS.md" '
+  # The contract is read from the repo, never from the staged copy on the mount.
+  if awk -v src="$REPO/AGENTS.md" '
     /<!-- BEGIN BRAIN-CONTRACT/ { print; while ((getline line < src) > 0) print line; close(src); skip=1; next }
     /<!-- END BRAIN-CONTRACT/   { skip=0 }
     !skip
@@ -628,18 +671,27 @@ HDR
 fi
 set +o noclobber
 echo "[install] session prompt -> $BRAIN_DIR/routines/cowork-session-prompt.md"
-cp -f "$REPO/docs/install/cowork-session-prompt.md" "$BRAIN_DIR/routines/cowork-session-prompt.md"
+_stage put "$REPO/docs/install/cowork-session-prompt.md" routines/cowork-session-prompt.md 644
 
 # (f) brain init --full (INS-02). Run as the VM/Cowork client (BRAIN_ROLE=vm)
 # so it scaffolds+validates the overlay in the workspace vault and emits the
 # idempotent Cowork task paste-prompt (the VM leg registers nothing itself —
 # persistence-budget.md locks the VM OS-scheduled count at 0). No host mutation.
+# F1: init writes its report and the paste-prompt into a HOST temp folder, and
+# they are staged from there through the writer. The prompt is built from the
+# repo's manifest, never the staged copy, which the VM can swap after the copy.
 echo "[install] brain init --full (client=cowork/VM)"
+_init_out="$(mktemp -d)"
 PYTHONPATH="$REPO/src" BRAIN_ROLE=vm "$HOST_PY" -m brain.cli --vault "$VAULT" init --full \
   --overlay-dir "$VAULT/overlay" \
-  --manifest "$BRAIN_DIR/routines/manifest.json" \
-  --save-cowork-prompt "$BRAIN_DIR/routines/cowork-registrar-prompt.md" \
-  --json | tee "$BRAIN_DIR/routines/brain-init-report.json" >/dev/null
+  --manifest "$REPO/routines/manifest.json" \
+  --save-cowork-prompt "$_init_out/cowork-registrar-prompt.md" \
+  --json > "$_init_out/brain-init-report.json"
+_stage put "$_init_out/brain-init-report.json" routines/brain-init-report.json 644
+if [ -f "$_init_out/cowork-registrar-prompt.md" ]; then
+  _stage put "$_init_out/cowork-registrar-prompt.md" routines/cowork-registrar-prompt.md 644
+fi
+rm -rf "$_init_out"
 echo "[install] brain init report -> $BRAIN_DIR/routines/brain-init-report.json"
 echo "[install] cowork task paste-prompt -> $BRAIN_DIR/routines/cowork-registrar-prompt.md"
 

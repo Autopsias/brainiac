@@ -24,6 +24,7 @@
     ".claude-plugin/marketplace.json",
     ".claude/hooks/block-main-checkout-branch-switch.py",
     ".claude/hooks/block-vault-recursive-scan.py",
+    ".claude/hooks/memory_files.py",
     ".claude/hooks/pre-compact.sh",
     ".claude/hooks/session-start.sh",
     ".claude/settings.json",
@@ -53,6 +54,7 @@
     ".codex/hooks.json",
     ".codex/hooks/block-main-checkout-branch-switch.py",
     ".codex/hooks/block-vault-recursive-scan.py",
+    ".codex/hooks/memory_files.py",
     ".codex/hooks/pre-compact.sh",
     ".codex/hooks/session-start.sh",
     ".complexity-exceptions",
@@ -344,6 +346,7 @@
     "src/brain/_support/outcome_items.py",
     "src/brain/_support/quarantine_remedy.py",
     "src/brain/_support/skill_pointers.py",
+    "src/brain/_support/staging_writer.py",
     "src/brain/_support/vault_paths.py",
     "src/brain/_support/vendor_semantic_deps.py",
     "src/brain/_support/vendor_verify.py",
@@ -557,6 +560,7 @@
     "src/brain/ingest/handlers/xlsx.py",
     "src/brain/ingest/handlers/zip.py",
     "src/brain/ingest/parse_worker.py",
+    "src/brain/ingest/pinned_text.py",
     "src/brain/ingest/pipeline.py",
     "src/brain/ingest/pipeline_anchor.py",
     "src/brain/ingest/pipeline_common.py",
@@ -838,5 +842,5 @@
     "vault/raw/2026-06-27-arctic-vs-e5-benchmark.md",
     "vault/raw/README.md"
   ],
-  "count": 837
+  "count": 841
 }

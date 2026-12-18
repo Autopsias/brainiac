@@ -270,6 +270,7 @@ class CoreBriefingService(CoreBound):
         from ..reports import brief as brief_mod
         from .. import egress
         from .. import maintenance as maint
+        from ..ingest import pinned_text
         from .. import overlay as ov
 
         self._host._require_host("write the HTML morning brief")
@@ -298,18 +299,19 @@ class CoreBriefingService(CoreBound):
 
         open_recs: list[dict[str, Any]] = []
         try:
-            open_path = config.recommendations_open_path(self._host.vault)
-            if open_path.exists():
-                open_recs = maint.parse_recommendation_lines(open_path.read_text(encoding="utf-8"))
+            # No link followed, no FIFO waited on (F7): .brain/ is VM-writable.
+            open_text = pinned_text.read_text(config.recommendations_open_path(self._host.vault), 2)
+            if open_text is not None:
+                open_recs = maint.parse_recommendation_lines(open_text)
         except Exception as exc:  # noqa: BLE001 — logs a warning and reports no open recommendations
             logging.getLogger(__name__).warning("brief_html: open recommendations unreadable; reporting none: %s", exc)
             open_recs = []
 
         hot_head: list[str] = []
         try:
-            hot_path = self._host._hot_md_path()
-            if hot_path.exists():
-                hot_head = brief_mod.parse_hot_entries(hot_path.read_text(encoding="utf-8"))[-5:]
+            hot_text = pinned_text.read_text(self._host._hot_md_path(), 2)
+            if hot_text is not None:
+                hot_head = brief_mod.parse_hot_entries(hot_text)[-5:]
         except Exception as exc:  # noqa: BLE001 — logs a warning and reports no hot.md entries
             logging.getLogger(__name__).warning("brief_html: hot.md unreadable; reporting none: %s", exc)
             hot_head = []
@@ -324,11 +326,10 @@ class CoreBriefingService(CoreBound):
         )
 
         out_dir = config.brief_dir(self._host.vault)
-        out_dir.mkdir(parents=True, exist_ok=True)
         dated = out_dir / f"brief-{d.isoformat()}.html"
         latest = out_dir / "brief-latest.html"
-        dated.write_text(html_text, encoding="utf-8")
-        latest.write_text(html_text, encoding="utf-8")
+        _write_brief_file(dated, html_text)
+        _write_brief_file(latest, html_text)
         return {"path": str(dated), "latest_path": str(latest), "bytes": len(html_text)}
     def digest_html(
         self, *, days: int = 7, max_tier: str = classification.VM_DEFAULT_MAX_TIER,
@@ -352,11 +353,10 @@ class CoreBriefingService(CoreBound):
         html_text = brief_mod.render_digest_html(base, brand=brand)
 
         out_dir = config.brief_dir(self._host.vault)
-        out_dir.mkdir(parents=True, exist_ok=True)
         dated = out_dir / f"digest-{d.isoformat()}.html"
         latest = out_dir / "digest-latest.html"
-        dated.write_text(html_text, encoding="utf-8")
-        latest.write_text(html_text, encoding="utf-8")
+        _write_brief_file(dated, html_text)
+        _write_brief_file(latest, html_text)
         return {"path": str(dated), "latest_path": str(latest), "bytes": len(html_text)}
     def health_report(self, *, today: Any = None, days: int | None = None) -> dict[str, Any]:
         """Render + write the static HTML health report (``brain
@@ -375,7 +375,6 @@ class CoreBriefingService(CoreBound):
 
         self._host._require_host("render the health report")
         out_dir = config.brief_dir(self._host.vault)
-        out_dir.mkdir(parents=True, exist_ok=True)
         if days is not None:
             if days < 1:
                 raise ValueError("days must be >= 1")
@@ -384,7 +383,7 @@ class CoreBriefingService(CoreBound):
             )
             html_text = hr.render_month_report_html(data)
             path = out_dir / f"health-report-{days}d.html"
-            path.write_text(html_text, encoding="utf-8")
+            _write_brief_file(path, html_text)
             return {
                 "path": str(path),
                 "verdict": data["verdict"],
@@ -394,7 +393,7 @@ class CoreBriefingService(CoreBound):
         data = hr.collect_health_report_data(self._host, today=today)
         html_text = hr.render_health_report_html(data)
         path = out_dir / "health-latest.html"
-        path.write_text(html_text, encoding="utf-8")
+        _write_brief_file(path, html_text)
         return {"path": str(path), "verdict": data["verdict"], "act_now": data["act_now"]}
     def graph_report(self, *, today: Any = None) -> dict[str, Any]:
         """Render + write the static HTML graph explorer (``brain
@@ -409,3 +408,11 @@ class CoreBriefingService(CoreBound):
 
         self._host._require_host("render the graph report")
         return gr.generate_graph_report(self._host, today=today)
+
+
+def _write_brief_file(path: Path, html_text: str) -> None:
+    """Write ``.brain/brief/<name>`` through pinned folders (F7): a temp file
+    renamed over the name replaces a VM-planted link instead of writing through it."""
+    from ..ingest import pinned_text
+
+    pinned_text.replace_text(path, html_text, 2)

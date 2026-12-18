@@ -17,22 +17,15 @@ else
   PROJECT_DIR="$(pwd)"
 fi
 VAULT_DIR="${BRAIN_VAULT:-$PROJECT_DIR/vault}"
-MEMORY_DIR="$VAULT_DIR/.brain/memory"
-HANDOFF="$MEMORY_DIR/handoff.md"
 TS="$(date -u +%Y-%m-%dT%H:%MZ)"
 
-mkdir -p "$MEMORY_DIR"
-if [ -f "$HANDOFF" ]; then
-  # Keep ONE marker: drop earlier checkpoint lines (and the blank line each
-  # older version wrote before it), then append the new one. Appending forever
-  # left a handoff of 19 markers and no state (2026-10-17).
-  TMP="$HANDOFF.tmp.$$"
-  awk '/<!-- pre-compact checkpoint /{held=0; next}
-       /^$/{if (held) print ""; held=1; next}
-       held{print ""; held=0}
-       {print}
-       END{if (held) print ""}' "$HANDOFF" > "$TMP"
-  echo "<!-- pre-compact checkpoint $TS - context was compacting; in-flight state may be partial -->" >> "$TMP"
-  mv "$TMP" "$HANDOFF"
-fi
+# Keep ONE marker: drop earlier checkpoint lines (and the blank line each
+# older version wrote before it), then append the new one. Appending forever
+# left a handoff of 19 markers and no state (2026-10-17). memory_files.py does
+# it through pinned folders and a renamed temp file, never by path: the Cowork
+# VM can plant a link at handoff.md or its temp name (security finding F7).
+_HOOK_DIR=${BASH_SOURCE[0]%/*}
+[ "$_HOOK_DIR" != "${BASH_SOURCE[0]}" ] || _HOOK_DIR=.
+python3 -I "$_HOOK_DIR/memory_files.py" pre-compact "$VAULT_DIR" "$TS" \
+  || echo "pre-compact.sh: the checkpoint marker was not written" >&2
 exit 0

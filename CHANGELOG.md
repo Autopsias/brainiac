@@ -7,6 +7,17 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.25.7] — 2026-12-18
+### Fixed
+- The Cowork installer no longer follows links that the Cowork VM plants in the staging folder.
+  Every write into `.brain/` goes through one writer that refuses a linked folder and replaces a linked file.
+  A linked staging folder now stops the install with `[install] REFUSED`.
+- The installer's Python calls no longer import code from the folder you run the installer in.
+- `brain init` writes the Cowork prompt without following a planted link, and reads the trusted repository manifest.
+- The host no longer follows planted links at the session memory files, the brief, digest and health pages,
+  and the engine feedback notes. This covers the session-start and pre-compact hooks and the retrieval watch.
+  A link or FIFO at the handoff now gives one "SESSION MEMORY REFUSED" line instead of its text.
+
 ## [0.25.6] — 2026-12-18
 ### Fixed
 - Type checks in the public repository pass again. The 0.25.5 link fix used two typing forms that the checker rejects. Behavior is unchanged.

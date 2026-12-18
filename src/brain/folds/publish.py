@@ -129,12 +129,14 @@ class PublishFoldsService(CoreBound):
 
     def _recommendations_aging_fold(self, today: Any) -> dict[str, Any]:
         """Surface each aged open recommendation into hot.md exactly once."""
+        from ..ingest import pinned_text
+
         open_path = config.recommendations_open_path(self._host.vault)
-        if not open_path.exists():
+        # Read and rewritten through pinned folders (F7): .brain/ is VM-writable.
+        open_text = pinned_text.read_text(open_path, 2)
+        if open_text is None:
             return {"scanned": 0, "surfaced": 0, "appended_to_hot": 0}
-        entries = maintenance.parse_recommendation_lines(
-            open_path.read_text(encoding="utf-8")
-        )
+        entries = maintenance.parse_recommendation_lines(open_text)
         updated, newly = maintenance.recommendations_aging_scan(entries, today)
         appended = 0
         for entry in newly:
@@ -144,8 +146,8 @@ class PublishFoldsService(CoreBound):
             ):
                 appended += 1
         if newly:
-            open_path.write_text(
-                maintenance.render_recommendation_lines(updated), encoding="utf-8"
+            pinned_text.replace_text(
+                open_path, maintenance.render_recommendation_lines(updated), 2
             )
         return {
             "scanned": len(entries),

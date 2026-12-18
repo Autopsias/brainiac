@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -24,23 +25,30 @@ def reap_future_dated_artifacts(brief_dir: Path, today: datetime.date) -> list[s
     next real nightly reaps it, so the corruption clears with no manual ritual
     (self-organizing-vault ruling). Touches only derived, regenerable
     `.brain/brief/` files — never a source note. Returns reaped basenames."""
+    from ..ingest.pinned_text import pinned_dir
+
     reaped: list[str] = []
-    if not brief_dir.is_dir():
+    # Listed and unlinked through the pinned folder (F7): a VM-planted link at
+    # .brain/brief must not aim these deletes at an owner folder.
+    try:
+        with pinned_dir(brief_dir, 2, create=False) as d:
+            for name in d.names():
+                m = _DATED_ARTIFACT.match(name)
+                if not m:
+                    continue
+                try:
+                    fdate = datetime.date.fromisoformat(m.group(1))
+                except ValueError:
+                    continue
+                if fdate > today:
+                    try:
+                        os.unlink(name if d.dir_fd is not None else brief_dir / name,
+                                  dir_fd=d.dir_fd)
+                        reaped.append(name)
+                    except OSError:
+                        pass
+    except OSError:  # missing, or not a real folder: nothing to reap
         return reaped
-    for f in sorted(brief_dir.glob("*.html")):
-        m = _DATED_ARTIFACT.match(f.name)
-        if not m:
-            continue
-        try:
-            fdate = datetime.date.fromisoformat(m.group(1))
-        except ValueError:
-            continue
-        if fdate > today:
-            try:
-                f.unlink()
-                reaped.append(f.name)
-            except OSError:
-                pass
     return reaped
 
 

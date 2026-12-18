@@ -307,8 +307,12 @@ def _register_tasks(
             out["cowork"]["prompt"] = prompt
         if save_cowork_prompt:
             dest = Path(save_cowork_prompt)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text(prompt, encoding="utf-8")
+            # F1: the usual dest is <vault>/.brain/routines/ on the mount the
+            # Cowork VM writes. Pin `.brain` and `routines` (no link followed)
+            # and rename a fresh O_EXCL file over the name: a planted link there
+            # is replaced, never written through.
+            from .._support.staging_writer import put_bytes
+            put_bytes(dest, prompt.encode("utf-8"), 0o644, levels=2)
             out["cowork"]["saved_to"] = str(dest)
     return out
 

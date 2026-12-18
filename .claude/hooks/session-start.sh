@@ -30,34 +30,18 @@ fi
 VAULT_DIR="${BRAIN_VAULT:-$PROJECT_DIR/vault}"
 MEMORY_DIR="$VAULT_DIR/.brain/memory"
 HANDOFF="$MEMORY_DIR/handoff.md"
-HOT="$MEMORY_DIR/hot.md"
-LESSONS="$MEMORY_DIR/lessons.md"
 
-# --- idempotent scaffold (docs/session-memory.md contract) -----------------
-mkdir -p "$MEMORY_DIR/archive"
-[ -f "$HANDOFF" ] || cat > "$HANDOFF" <<'EOF'
-<!-- Session handoff — live. Rewritten (not appended) at session end.
-     Rotates to archive/ once this file exceeds ~8 KB. See
-     docs/session-memory.md. Host-only; never indexed, never read by a VM. -->
-EOF
-[ -f "$HOT" ] || cat > "$HOT" <<'EOF'
-<!-- Hot queue — judgment calls awaiting the owner. One dated entry per
-     item; see docs/session-memory.md for the entry format. -->
-EOF
-[ -f "$LESSONS" ] || cat > "$LESSONS" <<'EOF'
-<!-- Lessons — durable rules learned from experience. One dated entry per
-     lesson with Why: / How to apply:. See docs/session-memory.md. -->
-EOF
-
-# --- size-triggered archive rotation ----------------------------------------
-if [ -f "$HANDOFF" ]; then
-  SIZE=$(wc -c < "$HANDOFF" 2>/dev/null | tr -d ' ')
-  if [ -n "$SIZE" ] && [ "$SIZE" -gt 8000 ]; then
-    TS="$(date -u +%Y-%m-%dT%H%MZ)"
-    mv "$HANDOFF" "$MEMORY_DIR/archive/handoff-$TS.md"
-    printf '<!-- Session handoff — live. Rotated from archive/handoff-%s.md -->\n' "$TS" > "$HANDOFF"
-  fi
-fi
+# --- idempotent scaffold + size-triggered archive rotation -----------------
+# Done in memory_files.py, never by path here: the Cowork VM can write
+# .brain/ on a co-located mount, and `cat >`, `mv` or `mkdir -p` follow a link
+# it plants to any owner file (security finding F7). The helper also copies the
+# handoff to a host-private temp file, which is what the sanitizer below reads.
+HANDOFF_SHOWN="$HANDOFF"
+HANDOFF=$(mktemp "${TMPDIR:-/tmp}/brain-handoff.XXXXXX")
+trap 'rm -f "$HANDOFF"' EXIT
+_HOOK_DIR=${BASH_SOURCE[0]%/*}
+[ "$_HOOK_DIR" != "${BASH_SOURCE[0]}" ] || _HOOK_DIR=.
+MEMNOTE=$(python3 -I "$_HOOK_DIR/memory_files.py" session-start "$VAULT_DIR" "$HANDOFF") || MEMNOTE=""
 
 # --- one-time fence marker (M-6) --------------------------------------------
 # A triple-backtick fence is FORGEABLE: one line of three backticks inside
@@ -178,6 +162,7 @@ import glob
 import json
 import os
 import re
+import stat
 import sys
 
 # EVERY registered vault, not just this project's (field 2026-07-16). The PUSH
@@ -225,9 +210,19 @@ def _runtime_dir(vault: str) -> str:
 
 def _open_count(vault: str) -> int:
     n = 0
+    path = os.path.join(_runtime_dir(vault), "memory", "inbox.jsonl")
     try:
-        with open(os.path.join(_runtime_dir(vault), "memory", "inbox.jsonl"),
-                  encoding="utf-8") as f:
+        # O_NONBLOCK + regular-file check: a FIFO planted here by a Cowork VM
+        # would hang every session start; O_NOFOLLOW: never count a linked file.
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return 0
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return 0
+    try:
+        with open(fd, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if not line:
@@ -238,7 +233,7 @@ def _open_count(vault: str) -> int:
                     continue
                 if isinstance(e, dict) and e.get("status", "open") == "open":
                     n += 1
-    except FileNotFoundError:
+    except (OSError, ValueError):
         pass
     return n
 
@@ -317,6 +312,11 @@ if [ -n "$PUSH" ]; then
 
 $PUSH"
 fi
+if [ -n "$MEMNOTE" ]; then
+  CONTEXT="$CONTEXT
+
+$MEMNOTE"
+fi
 
 if [ -n "$GATE" ]; then
   CONTEXT="$GATE
@@ -333,12 +333,13 @@ fi
 # fences, stale-nightly, merge-gate lines, the omission pointer and the
 # engine-feedback notices; then git log and alert lines at whole lines; the rest
 # (minus a 500-character margin) goes to the handoff, cut at a line end.
-CAPPED=$(python3 - "$FENCE_MARKER" "$HANDOFF" "${BRAIN_HOOK_CONTEXT_LIMIT:-10000}" 3<<<"$CONTEXT" <<'PYEOF'
+CAPPED=$(python3 - "$FENCE_MARKER" "$HANDOFF" "${BRAIN_HOOK_CONTEXT_LIMIT:-10000}" "$HANDOFF_SHOWN" 3<<<"$CONTEXT" <<'PYEOF'
 import os
 import re
 import sys
 
 marker, handoff_path, limit = sys.argv[1], sys.argv[2], int(sys.argv[3])
+shown = sys.argv[4] if len(sys.argv) > 4 else handoff_path  # the real path; handoff_path is its copy
 MARGIN, SECTION_CAP = 500, 1500
 target = limit - MARGIN
 with open(3, encoding="utf-8", errors="replace") as f:
@@ -364,7 +365,7 @@ for i in fb_idx:
     n, path = FB.match(tail[i]).groups()
     fb_short[i] = f"{n} engine-feedback notice(s) omitted — see {path}/"
 inbox_full = {i: tail[i] for i in inbox_idx}
-one_line = re.sub(r"[\x00-\x1f\x7f-\x9f  ]", " ", handoff_path)
+one_line = re.sub(r"[\x00-\x1f\x7f-\x9f  ]", " ", shown)
 total = 0
 try:
     with open(handoff_path, encoding="utf-8", errors="replace") as hf:

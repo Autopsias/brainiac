@@ -207,8 +207,8 @@ class MaintenanceStateService(CoreBound):
         ``archive/hot-*.md`` segments, so an entry rotated out by
         ``_rotate_hot_md`` is never re-appended under the same key."""
         import os as _os
+        from ..ingest import pinned_text
         path = self._host._hot_md_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
         for root in {str(self._host.vault), str(Path(self._host.vault).resolve())}:
             entry_md = entry_md.replace(root.rstrip(_os.sep) + _os.sep, "")
         # Paths OUTSIDE the vault (a plan worktree, a log) still leak the host
@@ -216,22 +216,33 @@ class MaintenanceStateService(CoreBound):
         for home in {str(Path.home()), str(Path.home().resolve())}:
             entry_md = entry_md.replace(home.rstrip(_os.sep) + _os.sep, "~/")
         marker = f"<!-- idempotency-key: {key} -->"
-        existing = path.read_text(encoding="utf-8") if path.exists() else ""
-        if marker in existing:
-            return False
+        # .brain/ is VM-writable on a co-located mount (F7): hot.md is read and
+        # appended through one no-follow descriptor in pinned folders.
+        with pinned_text.open_for_append(path, 2) as fd:
+            existing = pinned_text.read_fd(fd).decode("utf-8")
+            if marker in existing or self._hot_archive_has(path, marker):
+                return False
+            sep = "\n" if existing and not existing.endswith("\n") else ""
+            _os.write(fd, (sep + marker + "\n" + entry_md.rstrip("\n") + "\n\n").encode("utf-8"))
+        return True
+    def _hot_archive_has(self, path: Path, marker: str) -> bool:
+        """True when a rotated ``archive/hot-*.md`` segment holds ``marker``."""
+        from ..ingest import pinned_text
         # ponytail: linear scan of rotated segments; index them if they ever
         # number in the hundreds.
-        for seg in sorted((path.parent / "archive").glob("hot-*.md")):
-            try:
-                if marker in seg.read_text(encoding="utf-8"):
-                    return False
-            except OSError:
-                continue
-        with path.open("a", encoding="utf-8") as fh:
-            if existing and not existing.endswith("\n"):
-                fh.write("\n")
-            fh.write(marker + "\n" + entry_md.rstrip("\n") + "\n\n")
-        return True
+        try:
+            with pinned_text.pinned_dir(path.parent / "archive", 3, create=False) as d:
+                for name in d.names():
+                    if not (name.startswith("hot-") and name.endswith(".md")):
+                        continue
+                    try:
+                        if marker in d.read_text(name):
+                            return True
+                    except OSError:
+                        continue
+        except FileNotFoundError:
+            pass
+        return False
     def _rotate_hot_md(self, today: Any) -> bool:
         """Rotate aged, resolved hot.md entries into ``archive/hot-<date>.md``
         once the live file exceeds the soft cap (retro signature
@@ -239,19 +250,18 @@ class MaintenanceStateService(CoreBound):
         Pure judgment lives in ``maintenance.rotate_hot_md``; this method is
         the file I/O. Returns True when a rotation happened."""
         from .. import maintenance as maint
+        from ..ingest import pinned_text
         path = self._host._hot_md_path()
-        if not path.exists():
+        text = pinned_text.read_text(path, 2)  # no link followed (F7/F120)
+        if text is None:
             return False
-        kept, rotated = maint.rotate_hot_md(
-            path.read_text(encoding="utf-8"), today)
+        kept, rotated = maint.rotate_hot_md(text, today)
         if not rotated:
             return False
-        archive_dir = path.parent / "archive"
-        archive_dir.mkdir(parents=True, exist_ok=True)
-        seg = archive_dir / f"hot-{today.isoformat()}.md"
-        with seg.open("a", encoding="utf-8") as fh:
-            fh.write(rotated)
-        path.write_text(kept, encoding="utf-8")
+        with pinned_text.pinned_dir(path.parent / "archive", 3) as d:
+            d.append_text(f"hot-{today.isoformat()}.md", rotated)
+        # A temp file renamed over hot.md replaces a link swapped in since the read.
+        pinned_text.replace_text(path, kept, 2)
         return True
     def _inbox_path(self) -> Path:
         return config.memory_dir(self._host.vault) / "inbox.jsonl"
@@ -277,27 +287,12 @@ class MaintenanceStateService(CoreBound):
             return ibx.parse_inbox(read_nofollow(name, dir_fd=dir_fd).decode("utf-8"))
 
     def _write_inbox(self, entries: list[dict[str, Any]]) -> None:
-        import contextlib
-        import os as _os
         from .. import inbox as ibx
-        from ..atomic_temp import atomic_temp_path
-        from ..ingest.pipeline_files import pinned_parent
-        p = self._host._inbox_path()
-        data = ibx.render_inbox(entries).encode("utf-8")
-        flags = _os.O_WRONLY | _os.O_CREAT | _os.O_EXCL | getattr(_os, "O_NOFOLLOW", 0)
+        from ..ingest import pinned_text
         # Pinned dirs + O_EXCL temp + rename: a VM-planted link at the name is
         # replaced, never written through (CWE-59).
-        with pinned_parent(p, 2) as (name, dir_fd):
-            tmp = name.with_name(atomic_temp_path(p).name)
-            fd = _os.open(tmp, flags, 0o644, dir_fd=dir_fd)
-            try:
-                with _os.fdopen(fd, "wb") as fh:
-                    fh.write(data)
-                _os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-            except BaseException:
-                with contextlib.suppress(OSError):
-                    _os.unlink(tmp, dir_fd=dir_fd)
-                raise
+        pinned_text.replace_bytes(
+            self._host._inbox_path(), ibx.render_inbox(entries).encode("utf-8"), 2)
     def enqueue_question(self, question: dict[str, Any], *,
                          source: str = "", today: Any = None) -> bool:
         """Queue ONE owner-only decision (validated options+default). Idempotent
@@ -358,16 +353,16 @@ class MaintenanceStateService(CoreBound):
         engine-repo prompt into ``.brain/engine-feedback/`` for each. Host-only,
         idempotent (one file per signature per day). Returns the signature ->
         evidence map plus the feedback files written."""
+        from ..ingest import pinned_text
         from ..runtime import retro as rmod
         import datetime as _dt
         import re
         self._host._require_host("run the retro fold")
         d = today or _dt.date.today()
 
-        hot_path = self._host._hot_md_path()
-        hot_text = hot_path.read_text(encoding="utf-8") if hot_path.exists() else ""
-        hot_bytes = hot_path.stat().st_size if hot_path.exists() else 0
-        findings = rmod.scan(hot_text, config.brief_dir(self._host.vault), d, hot_md_bytes=hot_bytes)
+        hot_raw = pinned_text.read_bytes(self._host._hot_md_path(), 2) or b""
+        findings = rmod.scan(hot_raw.decode("utf-8"), config.brief_dir(self._host.vault), d,
+                             hot_md_bytes=len(hot_raw))
 
         written: list[str] = []
         fb_dir = self._host._engine_feedback_dir()
@@ -378,27 +373,35 @@ class MaintenanceStateService(CoreBound):
         # fresh name every run (measured 2026-07-27). A fingerprint already
         # sitting in resolved/ is a defect the operator has closed: never
         # re-open it. Genuinely new evidence yields a new fingerprint and files.
-        seen = {
-            m.group(1)
-            for p in list(fb_dir.glob("*.md")) + list((fb_dir / "resolved").glob("*.md"))
-            for m in [re.search(r"-([0-9a-f]{12})\.md$", p.name)] if m
-        }
-        for signature, evidence in findings.items():
-            fp = rmod.evidence_fingerprint(signature, evidence)
-            if fp in seen:
-                continue
-            slug, md = rmod.render_engine_feedback(signature, evidence, d)
-            fpath = fb_dir / f"{slug}.md"
-            if not fpath.exists():
-                fb_dir.mkdir(parents=True, exist_ok=True)
-                fpath.write_text(md, encoding="utf-8")
-                written.append(fpath.name)
-                seen.add(fp)
+        md_names = (pinned_text.subdir_names(fb_dir, 2, _is_md)
+                    + pinned_text.subdir_names(fb_dir / "resolved", 3, _is_md))
+        seen = {m.group(1) for n in md_names
+                for m in [re.search(r"-([0-9a-f]{12})\.md$", n)] if m}
+        todo = [(fp, rmod.render_engine_feedback(sig, ev, d))
+                for sig, ev in findings.items()
+                if (fp := rmod.evidence_fingerprint(sig, ev)) not in seen]
+        if todo:
+            # Pinned, not by path (F7): a plain file where the folder belongs
+            # raises here, outside the per-file FileExistsError below.
+            with pinned_text.pinned_dir(fb_dir, 2) as fb:
+                for fp, (slug, md) in todo:
+                    if fp in seen:
+                        continue
+                    try:
+                        fb.create_text(f"{slug}.md", md)  # O_EXCL: a planted link is skipped
+                    except FileExistsError:
+                        continue
+                    written.append(f"{slug}.md")
+                    seen.add(fp)
         return {"date": d.isoformat(), "findings": findings, "feedback_written": written}
     def pending_engine_feedback(self) -> list[str]:
         """Filenames of engine-feedback prompts waiting to be fired at the repo.
 
         No ``src/`` code calls this: the SessionStart hooks and ``brain alerts``
         count ``engine-feedback/*.md`` with their own glob."""
-        fb_dir = self._host._engine_feedback_dir()
-        return sorted(f.name for f in fb_dir.glob("*.md")) if fb_dir.is_dir() else []
+        from ..ingest import pinned_text
+        return pinned_text.subdir_names(self._host._engine_feedback_dir(), 2, _is_md)
+
+
+def _is_md(name: str) -> bool:
+    return name.endswith(".md") and not name.startswith(".")

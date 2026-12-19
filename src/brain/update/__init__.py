@@ -20,6 +20,7 @@ drive an unversioned CLI blind.
 """
 from __future__ import annotations
 
+import datetime
 import functools
 import os
 import re
@@ -33,6 +34,7 @@ from typing import Any, Callable, Optional
 
 from ..runtime.reexec import reexec_after_engine_move  # noqa: F401
 from .host_lock import run_exclusive
+from ..doctor.staging import _is_valid_version_string
 from ..doctor.vmstaging import stage_vm_binaries, vm_binaries_verdict
 from ..setup.claude_cli import resolve_claude_bin as resolve_claude_bin
 from ..doctor import (
@@ -57,12 +59,22 @@ from .channels import (
     restage_workspaces as restage_workspaces_impl,
 )
 from .flow import UpdateFlowCallbacks, run_update_flow
+from . import release_policy as release_policy  # noqa: F401  (registers host policy resolvers)
 from .plugins import _default_runner as _default_runner  # noqa: F401
 from .state import (  # noqa: F401  (facade re-export)
+    LOOKUP_LOCK_FILENAME as LOOKUP_LOCK_FILENAME,
+    LOOKUP_STATE_FILENAME as LOOKUP_STATE_FILENAME,
+    LOOKUP_STATE_SCHEMA_VERSION as LOOKUP_STATE_SCHEMA_VERSION,
     UPDATE_RETRY_ESCALATE_AFTER as UPDATE_RETRY_ESCALATE_AFTER,
+    cached_lookup_is_fresh as cached_lookup_is_fresh,
+    coordinated_lookup as coordinated_lookup,
     failure_is_moot as failure_is_moot,
+    lookup_state_path as lookup_state_path,
+    read_lookup_state as read_lookup_state,
     read_update_state as read_update_state,
+    record_lookup_state as record_lookup_state,
     retry_decision as retry_decision,
+    run_pypi_fetch as run_pypi_fetch,
     update_state_path as update_state_path,
     write_update_state as write_update_state,
 )
@@ -84,39 +96,113 @@ Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 # channel" — channel-aware and zero-network when a local checkout is the SSOT.
 # --------------------------------------------------------------------------
 
+def check_update_available_detailed(
+    installed: Optional[str],
+    channel: str,
+    engine_src: Optional[Path],
+    *,
+    fetch: Callable[[], Any] = fetch_pypi_latest_version,
+    brainiac_home: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Only editable installations follow local source. Compare them against the
+    checkout's own SSOT (``pyproject.toml`` — no network); a PyPI channel does
+    the bounded PyPI fetch (or private pilot TUF policy lookup when locally enrolled).
+    Returns existing public fields plus an explicit ``lookup_outcome``
+    (``current`` | ``update_available`` | ``lookup_failed``) and bounded
+    ``reason_code`` so callers never confuse an outage with current."""
+    latest: Optional[str] = None
+    source: Optional[str] = None
+    policy_verdict: Optional[dict[str, Any]] = None
+    has_checkout = engine_src is not None and (engine_src / "pyproject.toml").exists()
+    if channel == CHANNEL_EDITABLE and has_checkout:
+        source = "local-ssot"
+        ssot = _ssot_version(engine_src)  # type: ignore[arg-type]
+        if not _is_valid_version_string(ssot):
+            return {
+                "available": False, "installed": installed, "latest": None, "source": source,
+                "lookup_outcome": "lookup_failed", "reason_code": "lookup_malformed",
+                "lookup_detail": "missing or invalid version in pyproject.toml",
+            }
+        latest = str(ssot).strip()
+    elif channel in (CHANNEL_PYPI_UV, CHANNEL_PIPX, CHANNEL_PIP_USER, CHANNEL_VENV_WHEEL):
+        source = "pypi"
+        if fetch is fetch_pypi_latest_version and brainiac_home is not None:
+            from . import release_policy
+            if release_policy.policy_configured(brainiac_home):
+                from ..doctor.staging import fetch_release_candidate_detailed
+                fetched = run_pypi_fetch(lambda: fetch_release_candidate_detailed(brainiac_home))
+            else:
+                fetched = run_pypi_fetch(fetch)
+        else:
+            fetched = run_pypi_fetch(fetch)
+        if fetched.get("source"):
+            source = str(fetched["source"])
+        policy_verdict = fetched.get("policy_verdict")
+        if not fetched["ok"]:
+            return {
+                "available": False, "installed": installed, "latest": None, "source": source,
+                "lookup_outcome": "lookup_failed", "reason_code": fetched["reason_code"],
+                "lookup_detail": fetched["detail"],
+                **({"policy_verdict": policy_verdict} if policy_verdict is not None else {}),
+            }
+        latest = fetched["version"]
+    else:
+        return {
+            "available": False, "installed": installed, "latest": None, "source": None,
+            "lookup_outcome": "lookup_failed", "reason_code": "lookup_malformed",
+            "lookup_detail": f"unsupported or incomplete channel: {channel}",
+        }
+    if not installed or not _is_valid_version_string(installed):
+        return {
+            "available": False, "installed": installed, "latest": latest, "source": source,
+            "lookup_outcome": "lookup_failed", "reason_code": "installed_version_unknown",
+            "lookup_detail": "installed version is missing or invalid",
+        }
+    cmp_val = _compare(installed, latest)
+    if cmp_val < 0:
+        return {
+            "available": True, "installed": installed, "latest": latest, "source": source,
+            "lookup_outcome": "update_available", "reason_code": "ok_update_available",
+            "lookup_detail": f"newer release {latest} available",
+            **({"policy_verdict": policy_verdict} if policy_verdict is not None else {}),
+        }
+    detail = (
+        "installed version matches latest release"
+        if cmp_val == 0
+        else f"installed version {installed} is ahead of {latest}"
+    )
+    return {
+        "available": False, "installed": installed, "latest": latest, "source": source,
+        "lookup_outcome": "current", "reason_code": "ok_current", "lookup_detail": detail,
+        **({"policy_verdict": policy_verdict} if policy_verdict is not None else {}),
+    }
+
+
 def check_update_available(
     installed: Optional[str],
     channel: str,
     engine_src: Optional[Path],
     *,
-    fetch: Callable[[], Optional[str]] = fetch_pypi_latest_version,
-) -> dict:
-    """Only editable installations follow local source. Compare them against the
-    checkout's own SSOT (``pyproject.toml`` — no network); a PyPI channel does
-    the existing 3s-timeout PyPI fetch. A ``None`` latest, or a downgrade
-    (latest <= installed), reports ``available: False`` — never nags."""
-    latest: Optional[str] = None
-    source: Optional[str] = None
-    has_checkout = engine_src is not None and (engine_src / "pyproject.toml").exists()
-    if channel == CHANNEL_EDITABLE and has_checkout:
-        latest = _ssot_version(engine_src)  # type: ignore[arg-type]
-        source = "local-ssot"
-    elif channel in (CHANNEL_PYPI_UV, CHANNEL_PIPX, CHANNEL_PIP_USER, CHANNEL_VENV_WHEEL):
-        latest = fetch()
-        source = "pypi"
-    if not latest or not installed:
-        return {"available": False, "installed": installed, "latest": latest, "source": source}
-    available = _compare(installed, latest) < 0
-    return {"available": available, "installed": installed, "latest": latest, "source": source}
+    fetch: Callable[[], Any] = fetch_pypi_latest_version,
+) -> dict[str, Any]:
+    """Preserve the 4-key public dict for legacy callers; use
+    ``check_update_available_detailed`` for explicit lookup outcome and reason."""
+    res = check_update_available_detailed(installed, channel, engine_src, fetch=fetch)
+    return {k: res[k] for k in ("available", "installed", "latest", "source")}
 
 
 def detect_and_check_update(
-    brainiac_home: Path, claude_home: Optional[Path] = None, run: Runner = _default_runner,
-) -> dict:
+    brainiac_home: Path,
+    claude_home: Optional[Path] = None,
+    run: Runner = _default_runner,
+    *,
+    now: Optional[datetime.datetime] = None,
+    cooldown_seconds: Optional[float] = None,
+) -> dict[str, Any]:
     """One-call detection the hourly maintain auto-apply uses: resolve the live
-    channel + installed version + engine source, then answer "is a newer
-    version available to this machine". Zero network on an editable
-    channel; a 3s PyPI fetch otherwise (via ``check_update_available``)."""
+    channel + installed version + engine source, coordinate via a host-private
+    lookup lock + cooldown cache to avoid duplicate registry requests from
+    multiple vaults, and persist lookup state separately from install state."""
     claude_home = claude_home or claude_home_default()
     legacy_bin = _venv_bin(brainiac_home / "venv", "brain")
     which_brain = shutil.which("brain")
@@ -128,15 +214,25 @@ def detect_and_check_update(
     if brain_bin and Path(brain_bin).exists():
         try:
             out = run([str(brain_bin), "--version"])
-            txt = (out.stdout or out.stderr or "").strip()
-            m = re.search(r"(\d+\.\d+\.\d+\S*)", txt)
-            installed = m.group(1) if m else (txt or None)
+            if getattr(out, "returncode", 0) == 0:
+                txt = (out.stdout or out.stderr or "").strip()
+                m = re.search(r"(\d+\.\d+\.\d+\S*)", txt)
+                installed = m.group(1) if m else (txt or None)
         except Exception:  # fail-open: version probe; None means unknown  # noqa: BLE001 — sets installed=None, meaning version unknown
             installed = None
     engine_src = resolve_engine_source(claude_home=claude_home)
-    avail = check_update_available(installed, channel, engine_src)
-    return {**avail, "channel": channel, "engine_src": engine_src,
-            "brain_bin": str(brain_bin) if brain_bin else None}
+    return coordinated_lookup(
+        brainiac_home,
+        installed=installed,
+        channel=channel,
+        engine_src=engine_src,
+        brain_bin=brain_bin,
+        check_fn=lambda: check_update_available_detailed(
+            installed, channel, engine_src, brainiac_home=brainiac_home,
+        ),
+        now=now,
+        cooldown_seconds=cooldown_seconds,
+    )
 
 # --------------------------------------------------------------------------
 # Workspace re-stage — thin wrapper delegating to workspace_registry; never
@@ -246,7 +342,12 @@ def run_update(
     skip_capability_probe: bool = False,
     dry_run: bool = False,
     pin_version: Optional[str] = None,
-    pin_artifact: Optional[dict[str, str]] = None,
+    pin_artifact: Optional[dict[str, Any]] = None,
+    dependency_release: Optional[dict[str, Any]] = None,
+    trusted_public_key: Optional[str] = None,
+    stage_options: Optional[Any] = None,
+    require_policy: bool = False,
+    expected_channel: Optional[str] = None,
 ) -> dict[str, Any]:
     """Chain, in order: capability probe -> marketplace refresh -> per-plugin
     downgrade-safe reinstall -> engine venv refresh -> dist/ rebuild ->
@@ -285,9 +386,15 @@ def run_update(
         decide_plugin_action=decide_plugin_action,
         apply_plugin_action=apply_plugin_action,
         check_installed_cli_plugins=check_installed_cli_plugins,
-        # A-03: the nightly passes the version it verified; never a bare upgrade.
+        # A-03 / RELEASE-09: pass the attested version, artifact, and any verified dependency release.
         refresh_engine_venv=functools.partial(
-            refresh_engine_venv, pin_version=pin_version, pin_artifact=pin_artifact),
+            refresh_engine_venv,
+            pin_version=pin_version,
+            pin_artifact=pin_artifact,
+            dependency_release=dependency_release,
+            trusted_public_key=trusted_public_key,
+            stage_options=stage_options,
+        ),
         rebuild_dist=rebuild_dist,
         restage_workspaces=restage_workspaces,
         render_before_after=render_before_after,
@@ -313,7 +420,15 @@ def run_update(
         )
     if scheduled and not dry_run:
         from .transaction import run as run_transaction
-        flow = functools.partial(run_transaction, brainiac_home, flow)
+        flow = functools.partial(
+            run_transaction,
+            brainiac_home,
+            flow,
+            require_policy=require_policy,
+            expected_version=pin_version,
+            expected_artifact=pin_artifact,
+            expected_channel=expected_channel,
+        )
     return flow() if dry_run else run_exclusive(brainiac_home, flow)
 
 

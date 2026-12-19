@@ -77,6 +77,8 @@ EXCLUDE_PREFIXES = (
     # Private merge gate and release-outcome / Windows-check tooling (require private tests or release only).
     "tools/merge_gate.py",
     "tools/check_product_outcomes.py",
+    "tools/check_autonomous_care.py",
+    "tools/rehearse_autonomous_care.py",
     "tools/windows_check",
     "tools/rehearse_second_brain.py",
     "eval/build_golden_set.py",

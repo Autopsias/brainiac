@@ -8,6 +8,7 @@ code exactly as before.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -353,7 +354,13 @@ def phase_export(worktree: Path, scratch: Path, denylist: Path) -> Path:
     return export_dir
 
 
-def phase_build(export_dir: Path, version: str, denylist: Path) -> list[Path]:
+def phase_build(
+    export_dir: Path,
+    version: str,
+    denylist: Path,
+    *,
+    source_date_epoch: int | None = None,
+) -> list[Path]:
     """Build sdist+wheel FROM THE EXPORT (never the dev tree), then extract
     and scan the sdist — gate the artifact that ships, not its inputs.
 
@@ -362,8 +369,12 @@ def phase_build(export_dir: Path, version: str, denylist: Path) -> list[Path]:
     root: this repo's `build/` OUTPUT DIRECTORY shadows the pypa `build`
     module there ("'build' is a package and cannot be directly executed"),
     which reads as build-not-installed when it is."""
+    build_env = (
+        {**os.environ, "SOURCE_DATE_EPOCH": str(source_date_epoch)}
+        if source_date_epoch is not None else None
+    )
     if shutil.which("uv"):
-        _pp._need(_pp._run(["uv", "build"], cwd=export_dir, timeout=1200), "uv build")
+        _pp._need(_pp._run(["uv", "build"], cwd=export_dir, timeout=1200, env=build_env), "uv build")
     else:
         with tempfile.TemporaryDirectory(prefix="probe-") as neutral:
             if _pp._run([sys.executable, "-m", "build", "--version"],
@@ -372,7 +383,7 @@ def phase_build(export_dir: Path, version: str, denylist: Path) -> list[Path]:
                     "neither uv nor the 'build' package is available — install one "
                     "in YOUR env (python3 -m pip install --upgrade build twine), "
                     "never this repo's")
-        _pp._need(_pp._run([sys.executable, "-m", "build"], cwd=export_dir, timeout=1200),
+        _pp._need(_pp._run([sys.executable, "-m", "build"], cwd=export_dir, timeout=1200, env=build_env),
               "python -m build")
     dist = export_dir / "dist"
     artifacts = sorted(dist.glob(f"brainiac_cli-{version}*"))
@@ -383,6 +394,12 @@ def phase_build(export_dir: Path, version: str, denylist: Path) -> list[Path]:
         raise _pp.PublishError(
             f"expected brainiac_cli-{version} wheel + sdist, found: {built} — "
             f"version skew between tag and build")
+    if source_date_epoch is not None:
+        from tools.release_artifacts import canonicalize_tar_gz, canonicalize_wheel
+        for wheel in wheels:
+            canonicalize_wheel(wheel, source_date_epoch)
+        for sdist in sdists:
+            canonicalize_tar_gz(sdist, source_date_epoch)
     terms = _pp._load_denylist_terms(denylist)
     with tempfile.TemporaryDirectory(prefix="sdist-scan-") as d:
         with tarfile.open(sdists[0]) as tar:

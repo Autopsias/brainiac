@@ -105,9 +105,42 @@ def _run_full_init(args, ctx) -> int:
         manifest=args.manifest,
         save_cowork_prompt=args.save_cowork_prompt,
         seed_vault=args.seed_vault,
+        backup_dest=getattr(args, "backup_dest", None),
+        keys_copied=bool(getattr(args, "keys_copied", False)),
+        accept_same_device=bool(getattr(args, "accept_same_device", False)),
+        decline_backup=bool(getattr(args, "decline_backup", False)),
     )
     if import_report is not None:
         report["import"] = import_report
+    if (report.get("backup") or {}).get("status") == "pending_consent":
+        from ..core import BrainCore
+        from ..folds import backup_enrollment as _enroll
+
+        vpath = ctx.config.vault_root(args.vault)
+        b_rep = _enroll.offer_for_init(
+            vpath,
+            client=report["client"],
+            apply=args.apply,
+            backup_dest=args.backup_dest,
+            keys_copied=bool(getattr(args, "keys_copied", False)),
+            accept_same_device=bool(getattr(args, "accept_same_device", False)),
+            decline_backup=False,
+        )
+        if b_rep.get("status") == "scheduled" and args.apply and isinstance(b_rep.get("schedule"), dict):
+            try:
+                core = BrainCore(vault=vpath, role=ctx.role)
+                first = _enroll.run_first_backup(core, vpath, b_rep["schedule"])
+                b_rep["first_backup"] = first
+                b_rep["archive_verification"] = first.get("archive_verification")
+                b_rep["last_verified"] = first.get("last_verified")
+                if first.get("status") not in ("ok", "already-current"):
+                    b_rep["ok"] = False
+            except Exception as exc:  # noqa: BLE001 — surface first-backup failure cleanly
+                b_rep["first_backup"] = {"status": "failed", "error": str(exc)}
+                b_rep["ok"] = False
+        report["backup"] = b_rep
+        if b_rep.get("ok") is False:
+            report["ok"] = False
     _emit(
         report if args.json else None,
         args.json,

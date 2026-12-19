@@ -79,15 +79,15 @@ else
 fi
 
 if [ -n "$PIN_BAD" ]; then
-  text="BRAINIAC ALERTS: cannot check — the engine pinned in $ALERTS_PIN is missing or not executable, so vault health is UNKNOWN (not healthy). Re-run \`brain install-hook\`."
+  text="BRAINIAC ALERTS: cannot check — the engine pinned in brainiac-alerts.engine is missing or not executable, so vault health is UNKNOWN (not healthy). Re-run \`brain install-hook\`. Confirm recovery with \`brain alerts\`."
 elif [ -z "$BRAIN_BIN" ] && [ -n "$WINDOWS" ]; then
-  text="BRAINIAC ALERTS: cannot check — \`brain\` is not on PATH for this session, so vault health is UNKNOWN (not healthy). Fix PATH or reinstall the engine."
+  text="BRAINIAC ALERTS: cannot check — \`brain\` is not on PATH for this session, so vault health is UNKNOWN (not healthy). Fix PATH or reinstall the engine. Confirm recovery with \`brain alerts\`."
 elif [ -z "$BRAIN_BIN" ]; then
-  text="BRAINIAC ALERTS: cannot check — no \`brain\` engine was found beside this hook, in the managed venv or in a standard install location, so vault health is UNKNOWN (not healthy). Re-run \`brain install-hook\` or reinstall the engine."
+  text="BRAINIAC ALERTS: cannot check — no \`brain\` engine was found beside this hook, in the managed venv or in a standard install location, so vault health is UNKNOWN (not healthy). Re-run \`brain install-hook\` or reinstall the engine. Confirm recovery with \`brain alerts\`."
 elif ! banner=$("$BRAIN_BIN" alerts --one-line 2>/dev/null); then
-  text="BRAINIAC ALERTS: cannot check — \`brain alerts\` failed, so vault health is UNKNOWN (not healthy). Run \`brain alerts\` by hand to see why."
+  text="BRAINIAC ALERTS: cannot check — \`brain alerts\` failed, so vault health is UNKNOWN (not healthy). Run \`brain alerts\` by hand to see why. Confirm recovery when \`brain alerts\` returns no findings."
 else
-  # Empty banner is the all-clear contract: nothing to say, say nothing.
+  # Empty banner is the all-clear contract: nothing actionable to say, say nothing.
   [ -z "$banner" ] && exit 0
   text="$banner"
 fi

@@ -234,6 +234,114 @@ def _task_step(
     ]
 
 
+def _init_backup_explanation() -> str:
+    """Plain explanation of off-device backups and both recovery keys (never asserts keys copied)."""
+    from ..runtime import backup_enrollment as enroll_state
+
+    return enroll_state.explanation()
+
+
+def _backup_decline_or_pending(
+    resolved_vault: Any,
+    apply: bool,
+    *,
+    backup_dest: str | os.PathLike[str] | None,
+    keys_copied: bool,
+    accept_same_device: bool,
+    decline_backup: bool,
+    enroll_state: Any,
+) -> tuple[dict[str, Any], list[str]] | None:
+    from pathlib import Path
+
+    if backup_dest and decline_backup:
+        return {
+            "status": "refused", "ok": False,
+            "error": "--backup-dest and --decline-backup cannot be used together",
+        }, ["encrypted backup: refused"]
+    if decline_backup:
+        if not apply:
+            return {"status": "would_decline", "ok": True, "prompt_again": False}, [
+                "encrypted backup: would_decline"
+            ]
+        try:
+            res = enroll_state.record_declined(resolved_vault)
+            return {"status": "declined", "ok": True, **res}, ["encrypted backup: declined"]
+        except ValueError as exc:
+            return {"status": "refused", "ok": False, "error": str(exc)}, [
+                "encrypted backup: refused"
+            ]
+    if backup_dest:
+        if not keys_copied:
+            return {
+                "status": "refused", "ok": False,
+                "error": "backups stay off until you confirm offline copies of both key files (--keys-copied)",
+                "explanation": _init_backup_explanation(),
+            }, ["encrypted backup: refused"]
+        return {
+            "status": "pending_consent", "ok": True,
+            "dest": str(Path(backup_dest).expanduser()),
+            "accept_same_device": accept_same_device,
+            "keys_copied": keys_copied,
+        }, ["encrypted backup: pending_consent"]
+    return None
+
+
+def _backup_step(
+    vault: str | os.PathLike[str] | None,
+    client: str,
+    role: str,
+    apply: bool,
+    *,
+    backup_dest: str | os.PathLike[str] | None = None,
+    keys_copied: bool = False,
+    accept_same_device: bool = False,
+    decline_backup: bool = False,
+) -> tuple[dict[str, Any], list[str]]:
+    """One-time encrypted backup offer or decline (CONTROL-06, no folds/core import)."""
+    from pathlib import Path
+
+    from .. import config
+    from ..runtime import backup_enrollment as enroll_state
+
+    if client != "host":
+        status = "refused" if (backup_dest or decline_backup) else "skipped"
+        key = "error" if status == "refused" else "reason"
+        return {
+            "status": status, "ok": status != "refused",
+            key: "backup enrollment is host-only (vm role never writes backup consent)",
+        }, [f"encrypted backup: {status}"]
+    resolved_vault: Path | None = Path(vault) if vault is not None else None
+    if resolved_vault is None:
+        try:
+            resolved_vault = config.vault_root(None)
+        except config.VaultNotFoundError:
+            return {"status": "skipped", "ok": True, "reason": "no vault path resolved"}, [
+                "encrypted backup: skipped"
+            ]
+    explicit = _backup_decline_or_pending(
+        resolved_vault, apply,
+        backup_dest=backup_dest, keys_copied=keys_copied,
+        accept_same_device=accept_same_device, decline_backup=decline_backup,
+        enroll_state=enroll_state,
+    )
+    if explicit is not None:
+        return explicit
+    cur = enroll_state.enrollment_state(resolved_vault)
+    if cur["state"] in ("scheduled", "declined", "offered", "unscheduled"):
+        return {
+            "status": cur["state"], "ok": True,
+            "prompt_again": False, "newly_offered": False, **cur,
+        }, [f"encrypted backup: {cur['state']}"]
+    if apply:
+        enroll_state.record_offered(resolved_vault)
+    return {
+        "status": "offered", "ok": True, "prompt_again": False, "newly_offered": True,
+        "explanation": _init_backup_explanation(),
+        "enable_command": "brain backup --schedule --dest <off-device-folder> --keys-copied",
+        "decline_command": "brain backup --decline",
+    }, ["encrypted backup: offered"]
+
+
 def run_full_init(
     *,
     vault: str | os.PathLike[str] | None,
@@ -246,6 +354,10 @@ def run_full_init(
     manifest: str | os.PathLike[str] | None = None,
     save_cowork_prompt: str | os.PathLike[str] | None = None,
     seed_vault: bool = True,
+    backup_dest: str | os.PathLike[str] | None = None,
+    keys_copied: bool = False,
+    accept_same_device: bool = False,
+    decline_backup: bool = False,
     callbacks: InitStepCallbacks,
 ) -> dict[str, Any]:
     """Run the full initialization sequence."""
@@ -291,6 +403,17 @@ def run_full_init(
             save_cowork_prompt,
         )
     steps.extend(task_steps)
+    backup_report, backup_steps = _backup_step(
+        vault,
+        client,
+        role,
+        apply,
+        backup_dest=backup_dest,
+        keys_copied=keys_copied,
+        accept_same_device=accept_same_device,
+        decline_backup=decline_backup,
+    )
+    steps.extend(backup_steps)
 
     host_leg = tasks_report.get("host") or {}
     apply_result = host_leg.get("apply_result")
@@ -300,7 +423,10 @@ def run_full_init(
     )
     index_hard_fail = bool(index_report.get("performed")) and not (
         index_report.get("ok") and index_report.get("ready", {}).get("ok", True))
-    ok = bool(validation["valid"]) and not (task_hard_fail or index_hard_fail or key_failed)
+    backup_hard_fail = backup_report.get("ok") is False
+    ok = bool(validation["valid"]) and not (
+        task_hard_fail or index_hard_fail or key_failed or backup_hard_fail
+    )
 
     return {
         "action": "init-full",
@@ -318,6 +444,7 @@ def run_full_init(
         "overlay": overlay_report,
         "audit_key": key_report,
         "tasks": tasks_report,
+        "backup": backup_report,
         "steps": steps,
     }
 
@@ -422,6 +549,29 @@ def _render_tasks(report: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _render_backup(report: dict[str, Any]) -> list[str]:
+    """Render the optional one-time backup offer or enrollment section."""
+    b = report.get("backup") or {}
+    if not b:
+        return []
+    status = b.get("status", "skipped")
+    lines = ["", f"backup: {status}"]
+    if status == "offered" and b.get("newly_offered"):
+        lines.append("  Encrypted backups are off. Choose an off-device folder and copy both recovery keys offline first.")
+        lines.append(f"  Enable:  {b.get('enable_command')}")
+        lines.append(f"  Decline: {b.get('decline_command')}")
+    elif status == "offered":
+        lines.append("  Encrypted backups were already offered for this vault (not prompting again).")
+    elif status == "refused" and b.get("error"):
+        lines.append(f"  refused: {b['error']}")
+    elif status == "scheduled":
+        lines.append(f"  destination: {b.get('dest')}")
+        fb = b.get("first_backup") or {}
+        if fb:
+            lines.append(f"  first backup: {fb.get('status')}")
+    return lines
+
+
 def render_human(report: dict[str, Any]) -> str:
     """Render the human-readable initialization report."""
     lines = [
@@ -444,4 +594,5 @@ def render_human(report: dict[str, Any]) -> str:
         why = key.get("reason") or key.get("error") or key.get("source")
         lines.append(f"audit key: {key.get('status')}" + (f" ({why})" if why else ""))
     lines.extend(_render_tasks(report))
+    lines.extend(_render_backup(report))
     return "\n".join(lines)

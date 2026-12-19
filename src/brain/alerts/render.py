@@ -9,27 +9,90 @@ from __future__ import annotations
 
 from typing import Any
 
+from . import care
+
+
+def _dedup_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen_incidents: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for item in items:
+        inc_id = item.get("incident_id")
+        if isinstance(inc_id, str) and inc_id:
+            if inc_id in seen_incidents:
+                continue
+            seen_incidents.add(inc_id)
+        out.append(item)
+    return out
+
 
 def render_human(report: dict[str, Any]) -> str:
     """One line per alert. Deliberately terse — this is read at session start."""
-    lines: list[str] = []
-    for item in report["alerts"]:
-        scope = item.get("scope")
-        lines.append(f"  ! {scope + ': ' if scope else ''}{item['text']}")
-    if not lines:
-        lines.append("  no alerts")
+    items = _dedup_items(list(report.get("alerts") or []))
+    actionable: list[str] = []
+    info_lines: list[str] = []
+    for item in items:
+        cclass = care.classify_alert(item)
+        scope = care.sanitize_notice_text(item.get("scope") or "")
+        text = care.sanitize_notice_text(item["text"])
+        prefix = f"{scope}: " if scope else ""
+        if care.is_actionable_class(cclass):
+            actionable.append(f"  ! {prefix}{text}")
+        elif cclass != care.CLASS_SILENT:
+            info_lines.append(f"  i [{cclass}] {prefix}{text}")
+    lines = actionable or ["  no alerts"]
+    lines.extend(info_lines)
     for note in report.get("unreachable", []):
         lines.append(f"  - not checkable from role={report['role']}: {note}")
-    header = f"brain alerts — {len(report['alerts'])} finding(s), role={report['role']}"
+    header = f"brain alerts — {len(actionable)} finding(s), role={report['role']}"
     return "\n".join([header, *lines])
 
 
-def one_line(report: dict[str, Any]) -> str:
-    """The banner form a SessionStart hook injects. Empty when all clear."""
-    if not report["alerts"]:
+def _stored_episode_notified(
+    stored: dict[str, dict[str, Any]], inc_key: str, inc_id: str,
+) -> bool:
+    rec = stored.get(inc_key)
+    return (
+        isinstance(rec, dict)
+        and rec.get("status") == "open"
+        and rec.get("incident_id") == inc_id
+        and rec.get("notified_at") is not None
+    )
+
+
+def one_line(report: dict[str, Any], *, mark_notified: bool = True) -> str:
+    """The banner form a SessionStart hook injects. Empty when all clear or quiet.
+
+    Suppresses already-notified episodes of an unresolved incident so session
+    starts do not repeat the same banner; on-demand ``render_human`` still shows
+    active open incidents until verified recovery. Delivery acknowledgement
+    (``notified_at`` + care-log ``notice_emitted``) happens strictly here when a
+    banner is actually emitted, never during read-only ``collect()``.
+    """
+    bhome = getattr(report, "_brainiac_home", None)
+    now_dt = getattr(report, "_now", None)
+    stored = care.load_incidents(bhome) if bhome is not None else {}
+
+    parts: list[str] = []
+    to_mark: list[tuple[str, str, str, str | None]] = []
+    for item in _dedup_items(list(report.get("alerts") or [])):
+        cclass = care.classify_alert(item)
+        if not care.is_actionable_class(cclass) or item.get("already_notified") is True:
+            continue
+        inc_key = item.get("incident_key")
+        inc_id = item.get("incident_id")
+        if isinstance(inc_key, str) and inc_key and isinstance(inc_id, str) and inc_id:
+            if _stored_episode_notified(stored, inc_key, inc_id):
+                continue
+            if bhome is not None and mark_notified:
+                to_mark.append((inc_key, inc_id, cclass, item.get("reason_code")))
+        scope = care.sanitize_notice_text(item.get("scope") or "")
+        text = care.sanitize_notice_text(item["text"])
+        parts.append(f"{scope}: {text}" if scope else text)
+    if not parts:
         return ""
-    parts = []
-    for item in report["alerts"]:
-        scope = item.get("scope")
-        parts.append(f"{scope}: {item['text']}" if scope else item["text"])
+    for inc_key, inc_id, cclass, reason_code in to_mark:
+        care.mark_incident_notified(
+            bhome, incident_key=inc_key, incident_id=inc_id,
+            care_class=cclass, reason_code=reason_code, now=now_dt,
+        )
     return "BRAINIAC ALERTS: " + " | ".join(parts)

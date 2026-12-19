@@ -12,6 +12,7 @@ from contextvars import ContextVar
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -20,7 +21,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import scheduled
+from . import _rollback_compat as _rc, scheduled
 from ..doctor import CHANNEL_PIPX, CHANNEL_PYPI_UV, CHANNEL_VENV_WHEEL
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -32,6 +33,15 @@ JOURNAL_NAME = "journal.json"
 JOURNAL_SCHEMA = "brain-rollback-journal-v1"
 PROBE_TIMEOUT_S = 600  # a cold model load on a slow disk
 DIST_NAME = "brainiac-cli"
+# Python writes each bytecode cache as <name>.pyc.<number> and renames it into
+# place; a running engine can rename one between copytree's listing and its
+# copy, which failed the 0.25.7 deploy ("nothing installed"). Restore
+# regenerates bytecode, so the copy never needs these.
+_BYTECODE_TEMP = re.compile(r".+\.pyc\.\d+")
+
+
+def _skip_bytecode_temps(_dir: str, names: list[str]) -> set[str]:
+    return {n for n in names if _BYTECODE_TEMP.fullmatch(n)}
 
 
 def rollback_dir(brainiac_home: Path) -> Path:
@@ -224,6 +234,7 @@ def _inside_lexical(path: Path, folder: Path) -> bool:
 def take_snapshot(env_dir: Path, brainiac_home: Path, *, from_version: str,
                   baseline: dict, brain_bin: Optional[Path],
                   vault: Optional[str] = None, to_version: Optional[str] = None,
+                  job_adapter: Any = None,
                   ) -> dict[str, Any]:
     """Copy the working environment aside and journal it. Raises OSError when
     the copy cannot be made, so the caller installs nothing. An unfinished
@@ -235,7 +246,7 @@ def take_snapshot(env_dir: Path, brainiac_home: Path, *, from_version: str,
         shutil.rmtree(root)
     root.mkdir(parents=True)
     copy = root / "env"
-    shutil.copytree(env_dir, copy, symlinks=True)
+    shutil.copytree(env_dir, copy, symlinks=True, ignore=_skip_bytecode_temps)
     launcher = None
     launcher_symlink = None
     if brain_bin and os.path.lexists(brain_bin) and not _inside_lexical(Path(brain_bin), env_dir):
@@ -260,10 +271,28 @@ def take_snapshot(env_dir: Path, brainiac_home: Path, *, from_version: str,
         "brain_bin": str(brain_bin) if brain_bin else None,
         "vault": vault,
         "started": time.time(),
+        **_rc.snapshot_compatibility_fields(copy, baseline, brainiac_home),
     }
     from ..atomic_temp import write_text_atomic
     write_text_atomic(_journal(brainiac_home), json.dumps(journal))
+    _capture_prior_jobs(brainiac_home, job_adapter=job_adapter)
     return journal
+
+
+def _capture_prior_jobs(brainiac_home: Path, *, job_adapter: Any = None) -> None:
+    """Capture prior trusted definitions and executable runner bytes alongside the engine copy."""
+    from . import handoff_snapshot
+    try:
+        real_vaults = [v for v in job_vaults(brainiac_home) if Path(v).is_dir()]
+    except JobStateUnknown:
+        return
+    if not real_vaults:
+        return
+    try:
+        handoff_snapshot.capture_job_snapshot(brainiac_home, real_vaults, adapter=job_adapter, overwrite=False)
+    except OSError:
+        if job_adapter is not None:
+            raise
 
 
 def _inside(path: Path, folder: Path) -> bool:
@@ -309,11 +338,28 @@ def _put_launcher_back(journal: dict) -> None:
         _replace_file(Path(journal["launcher"]), dst)
 
 
-def restore(brainiac_home: Path) -> dict[str, Any]:
-    """Put the copied environment back where the engine runs from.
+def _finish_restore(
+    brainiac_home: Path, journal: dict[str, Any], *, include_jobs: bool, discard_after: bool,
+    how: Optional[str] = None, job_restore_kw: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    from . import handoff_snapshot
+    _put_launcher_back(journal)
+    if include_jobs and not (job_res := handoff_snapshot.restore_job_snapshot(brainiac_home, **(job_restore_kw or {}))).get("restored"):
+        return {"restored": False, "version": journal.get("from_version"), "reason": job_res.get("reason") or "job restore failed"}
+    if discard_after:
+        discard(brainiac_home)
+    out: dict[str, Any] = {"restored": True, "version": journal.get("from_version")}
+    return {**out, "how": how} if how is not None else out
+
+
+def restore(
+    brainiac_home: Path, *, include_jobs: bool = False, discard_after: bool = True,
+    job_restore_kw: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Put the copied environment, launcher, and (when requested) prior job definitions/runner back.
 
     Records ``phase = 'env_restored'`` durably before restoring the launcher so
-    a failed launcher restore can resume on the next run (Codex H1).
+    a failed launcher or job restore can resume on the next run (Codex H1).
     """
     from ..atomic_temp import write_text_atomic
 
@@ -321,12 +367,15 @@ def restore(brainiac_home: Path) -> dict[str, Any]:
     if not journal:
         return {"restored": False, "reason": "no journal"}
     env_dir, copy = Path(journal["env_dir"]), Path(journal["copy"])
-    if journal.get("phase") == "env_restored":
-        _put_launcher_back(journal)
-        discard(brainiac_home)
-        return {"restored": True, "version": journal.get("from_version"), "how": "resumed launcher"}
+    if journal.get("phase") == "env_restored" or journal.get("env_restored") is True:
+        return _finish_restore(
+            brainiac_home, journal, include_jobs=include_jobs,
+            discard_after=discard_after, how="resumed launcher", job_restore_kw=job_restore_kw,
+        )
     if not copy.is_dir():
         return {"restored": False, "reason": f"the kept copy is missing: {copy}"}
+    if not (compat := _rc.check_rollback_compatibility(brainiac_home, journal)).get("compatible"):
+        return {"restored": False, "held": True, "reason_code": compat["reason_code"], "reason": compat["reason"]}
     aside = env_dir.with_name(env_dir.name + f".failed-{os.getpid()}")
     how: Optional[str] = None
     if env_dir.exists() or env_dir.is_symlink():
@@ -340,14 +389,13 @@ def restore(brainiac_home: Path) -> dict[str, Any]:
     if how is None:
         shutil.move(str(copy), str(env_dir))
         shutil.rmtree(aside, ignore_errors=True)
-    # Persist phase before launcher restore so a locked launcher can retry cleanly.
-    write_text_atomic(_journal(brainiac_home), json.dumps({**journal, "phase": "env_restored"}))
-    _put_launcher_back(journal)
-    discard(brainiac_home)
-    out: dict[str, Any] = {"restored": True, "version": journal.get("from_version")}
-    if how is not None:
-        out["how"] = how
-    return out
+    # Persist env_restored without clobbering pending_schedule_refresh so retries still reconcile jobs.
+    next_phase = "pending_schedule_refresh" if journal.get("phase") == "pending_schedule_refresh" else "env_restored"
+    write_text_atomic(_journal(brainiac_home), json.dumps({**journal, "phase": next_phase, "env_restored": True}))
+    return _finish_restore(
+        brainiac_home, journal, include_jobs=include_jobs,
+        discard_after=discard_after, how=how, job_restore_kw=job_restore_kw,
+    )
 
 
 def _same(a: Path, b: Path) -> bool:
@@ -420,15 +468,255 @@ def discard(brainiac_home: Path) -> None:
     shutil.rmtree(rollback_dir(brainiac_home), ignore_errors=True)
 
 
-def recover_full_update(home, journal):
+def schedule_refresh_targets(brainiac_home: Path, journal: dict[str, Any], *, same_inputs_fn: Callable[..., bool] | None = None) -> tuple[bool, list[str] | None]:
+    """Return ``(needs_refresh, vaults_or_None_if_unknown)``. Unchanged jobs or zero jobs need none."""
+    if (same_inputs_fn or scheduled.same_job_inputs)(journal, brainiac_home, job_vaults):
+        return False, []
+    try:
+        vaults = job_vaults(brainiac_home)
+    except JobStateUnknown:
+        return True, None
+    return (True, vaults) if vaults else (False, [])
+
+
+def rollback_pending_update(
+    brainiac_home: Path, *, include_jobs: bool, adapter: Any = None,
+    by_slug: dict[str, Path] | None = None, meta_by_slug: dict[str, dict[str, Any]] | None = None,
+    allowed_slugs: set[str] | None = None, expected_fingerprints: dict[str, str] | None = None,
+    original_fingerprints: dict[str, str] | None = None, allow_corrupt_live: bool = False,
+    discard_on_ok: bool = True,
+) -> dict[str, Any]:
+    """Unified fail-closed rollback of workspaces, engine, and (when modified) ownership-checked jobs."""
+    from . import handoff_snapshot, workspace_switch
+    if include_jobs and allowed_slugs and (missing := handoff_snapshot.missing_snapshot_slugs(brainiac_home, allowed_slugs)):
+        return handoff_snapshot.missing_snapshot_result(missing)
+    has_engine = journal_present(brainiac_home)
+    if (hold := _rc.pre_pending_rollback_hold(brainiac_home, read_journal(brainiac_home) if has_engine else None, present=has_engine)) is not None:
+        return hold
+    ws_res: dict[str, Any] = {"ok": True}
+    try:
+        workspace_switch.finish(brainiac_home, commit=False)
+    except (OSError, ValueError, RuntimeError) as exc:
+        ws_res = {"ok": False, "reason": f"workspace rollback failed: {exc}"}
+    engine_res: dict[str, Any] = {"restored": True, "reason": "no engine snapshot"}
+    if has_engine:
+        try:
+            engine_res = restore(brainiac_home, include_jobs=False, discard_after=False)
+        except OSError as exc:
+            engine_res = {"restored": False, "reason": str(exc)}
+    job_res = (
+        handoff_snapshot.restore_job_snapshot(
+            brainiac_home, adapter=adapter, by_slug=by_slug, meta_by_slug=meta_by_slug, allowed_slugs=allowed_slugs,
+            expected_fingerprints=expected_fingerprints, original_fingerprints=original_fingerprints,
+            verify_ownership=True, allow_corrupt_live=allow_corrupt_live, reload_jobs=True)
+        if include_jobs else {"restored": True, "jobs_restored": 0, "skipped": {}, "reason": "jobs untouched"}
+    )
+    ok = bool(ws_res["ok"]) and bool(engine_res.get("restored")) and bool(job_res.get("restored"))
+    if ok and discard_on_ok:
+        discard(brainiac_home) if has_engine else shutil.rmtree(handoff_snapshot.job_snapshot_dir(brainiac_home), ignore_errors=True)
+    parts = [ws_res.get("reason"), None if engine_res.get("restored") else engine_res.get("reason"),
+             None if job_res.get("restored") else job_res.get("reason")]
+    return {"ok": ok, "restored": ok, "workspace": ws_res, "engine": engine_res, "jobs": job_res,
+            "reason": "" if ok else "; ".join(str(r) for r in parts if r)}
+
+def commit_verified_update(
+    brainiac_home: Path, *, journal: dict[str, Any] | None = None,
+    attempt_id: str | None = None, reason_code: str = "repair_applied", now_ep: float = 0.0,
+) -> str | None:
+    """Monotonic commit: workspaces -> journal phase='verified' -> ledger -> discard -> clear markers."""
+    from ..atomic_temp import write_text_atomic
+    from . import handoff_snapshot, workspace_switch
+    try:
+        workspace_switch.finish(brainiac_home, commit=True)
+        active = read_journal(brainiac_home) if journal is None else journal
+        if active is not None and active.get("phase") != "verified":
+            write_text_atomic(_journal(brainiac_home), json.dumps({**active, "phase": "verified"}))
+        aid = attempt_id or (active.get("handoff_attempt_id") if isinstance(active, dict) else None)
+        if isinstance(aid, str) and aid:
+            handoff_snapshot.record_ledger_attempt(brainiac_home, aid, state="verified", reason_code=reason_code, now_ep=now_ep)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return str(exc)
+    discard(brainiac_home)
+    handoff_snapshot.clear_pending_markers(brainiac_home)
+    return None
+
+def _pending_result(detail: str, **extra: Any) -> dict[str, Any]:
+    return {"interrupted": True, "recovered": False, "action": "pending_schedule_refresh", "detail": detail, **extra}
+
+def _commit_result(brainiac_home: Path, *, journal: dict[str, Any] | None = None, attempt_id: str | None = None, now_ep: float = 0.0, **extra: Any) -> dict[str, Any]:
+    if (err := commit_verified_update(brainiac_home, journal=journal, attempt_id=attempt_id, now_ep=now_ep)) is not None:
+        return {"interrupted": True, "recovered": False, "action": "workspace_commit_failed", "detail": err, **extra}
+    return {"interrupted": True, "recovered": True, "action": "kept the engine on disk", **extra}
+
+def _run_rollback(
+    brainiac_home: Path, *, include_jobs: bool, attempt_id: str | None, ok_state: str, ok_reason: str,
+    now_ep: float, trigger: str, adapter: Any = None, resolve_vaults: Callable[..., Any] | None = None,
+    by_slug: dict[str, Path] | None = None, meta_by_slug: dict[str, dict[str, Any]] | None = None,
+    observations: dict[str, Any] | None = None, **rb_kw: Any,
+) -> dict[str, Any]:
+    from . import handoff_snapshot
+    if include_jobs and (by_slug is None or meta_by_slug is None):
+        by_slug, meta_by_slug = (resolve_vaults or handoff_snapshot.resolve_host_vaults)(brainiac_home)
+    back = rollback_pending_update(brainiac_home, include_jobs=include_jobs, adapter=adapter, by_slug=by_slug, meta_by_slug=meta_by_slug, discard_on_ok=False, **rb_kw)
+    return handoff_snapshot.finalize_rollback_result(brainiac_home, back, attempt_id=attempt_id, ok_state=ok_state, ok_reason=ok_reason, now_ep=now_ep, trigger=trigger, observations=observations, cleanup_rollback=True)
+
+def _reconcile_legacy_attended(
+    brainiac_home: Path, journal: dict[str, Any], *, run: Runner | None,
+    adapter: Any = None, resolve_vaults: Callable[..., Any] | None = None, now_ep: float,
+) -> dict[str, Any]:
+    from ..atomic_temp import write_text_atomic
+    from . import handoff_snapshot
+    attempted = {str(s) for s in (journal.get("attended_refresh_slugs") or []) if isinstance(s, str) and s}
+    if journal.get("env_restored") is True or now_ep > handoff_snapshot.legacy_expiry_epoch(journal):
+        touched = bool(attempted or journal.get("attended_refresh_attempted"))
+        return _run_rollback(
+            brainiac_home, include_jobs=touched, attempt_id=None, ok_state="expired", ok_reason="handoff_expired",
+            now_ep=now_ep, trigger="handoff_expired", adapter=adapter, resolve_vaults=resolve_vaults,
+            allowed_slugs=attempted if touched else None, allow_corrupt_live=True,
+            expected_fingerprints=journal.get("attended_applied_fingerprints") or {},
+            original_fingerprints=journal.get("attended_original_fingerprints") or {})
+    if os.environ.get("BRAIN_AUTO_UPDATE") == "1" or run is None:
+        return _pending_result("awaiting attended job refresh; rollback copy retained")
+    try:
+        vaults = job_vaults(brainiac_home)
+    except JobStateUnknown as exc:
+        return _pending_result(f"job state unknown for {exc.vaults}")
+    if not vaults:
+        return _commit_result(brainiac_home, journal=journal, now_ep=now_ep, job_refresh={"status": "skipped"})
+    updated, prep_err = handoff_snapshot.prepare_legacy_attended_refresh(brainiac_home, vaults, journal, adapter=adapter)
+    if prep_err is not None:
+        return _pending_result(prep_err)
+    write_text_atomic(_journal(brainiac_home), json.dumps(updated))
+    ref = refresh_jobs(brainiac_home, Path(journal["env_dir"]) if journal.get("env_dir") else None,
+                       Path(journal["brain_bin"]) if journal.get("brain_bin") else None, run,
+                       version=str(journal.get("to_version") or ""), target_vaults=vaults)
+    if ref.get("status") in ("done", "skipped"):
+        return _commit_result(brainiac_home, journal=updated, now_ep=now_ep, job_refresh=ref)
+    if ref.get("status") == "failed":
+        write_text_atomic(_journal(brainiac_home), json.dumps(handoff_snapshot.updated_attended_failure_journal(updated, ref, adapter=adapter)))
+    return _pending_result(ref.get("reason") or "attended job refresh failed", job_refresh=ref)
+
+def _reconcile_applied_record(
+    brainiac_home: Path, journal: dict[str, Any], record: dict[str, Any], *, adapter: Any,
+    resolve_vaults: Callable[..., Any] | None, now_ep: float, rollback_started: bool = False,
+) -> dict[str, Any]:
+    from . import handoff_snapshot
+    by_slug, meta_by_slug = (resolve_vaults or handoff_snapshot.resolve_host_vaults)(brainiac_home)
+    obs = handoff_snapshot.observe_applied_targets(record, by_slug, adapter=adapter, now_ep=now_ep)
+    any_failed = any(o["status"] == "failed" for o in obs.values())
+    if not rollback_started and not any_failed and obs and all(o["status"] == "completed" for o in obs.values()):
+        return _commit_result(brainiac_home, journal=journal, attempt_id=record["attempt_id"], now_ep=now_ep, observations=obs)
+    if not rollback_started and not any_failed and now_ep <= float(record["expires_epoch"]):
+        return _pending_result("awaiting verified native run", observations=obs)
+    return _run_rollback(
+        brainiac_home, include_jobs=True, attempt_id=record["attempt_id"], ok_state="rolled_back",
+        ok_reason="repair_rolled_back", now_ep=now_ep, adapter=adapter, by_slug=by_slug, meta_by_slug=meta_by_slug,
+        trigger="native_run_failed" if any_failed else "handoff_expired", observations=obs,
+        allowed_slugs=set(record.get("applied_vault_hashes") or []), allow_corrupt_live=False,
+        expected_fingerprints=record.get("applied_fingerprints") or {},
+        original_fingerprints=record.get("registration_fingerprints") or {})
+
+def _terminal_ledger_outcome(brainiac_home: Path, journal: dict[str, Any], attempt_id: str | None, lstate: str | None, now_ep: float, hs: Any) -> dict[str, Any] | None:
+    if lstate == "verified":
+        return _commit_result(brainiac_home, journal=journal, attempt_id=attempt_id, now_ep=now_ep)
+    return hs.finish_terminal_rollback_cleanup(brainiac_home, lstate) if lstate in ("rolled_back", "expired") else None
+
+def reconcile_pending_refresh(
+    brainiac_home: Path, journal: dict[str, Any], *, run: Runner | None = None,
+    adapter: Any = None, resolve_vaults: Callable[..., Any] | None = None, now: float | None = None,
+) -> dict[str, Any]:
+    """Single canonical reconciliation for ``pending_schedule_refresh`` journals."""
+    from . import handoff_snapshot as hs
+    now_ep, rb_started = (time.time() if now is None else float(now)), (journal.get("env_restored") is True)
+    if hs.journal_handoff_mode(journal) != "native":
+        return _reconcile_legacy_attended(brainiac_home, journal, run=run, adapter=adapter, resolve_vaults=resolve_vaults, now_ep=now_ep)
+    expected_aid = journal.get("handoff_attempt_id") if isinstance(journal.get("handoff_attempt_id"), str) else None
+    lstate, lerr = hs.ledger_attempt_state(brainiac_home, expected_aid)
+    if lerr is not None:
+        return {"interrupted": True, "recovered": False, "action": "ledger_corrupt", "detail": f"ledger {lerr}"}
+    record, err = hs.read_handoff(brainiac_home, now=now_ep)
+    if err is not None or record is None:
+        if (term := _terminal_ledger_outcome(brainiac_home, journal, expected_aid, lstate, now_ep, hs)) is not None:
+            return term
+        touched = lstate in ("claimed", "applied", "rollback_failed")
+        return _run_rollback(
+            brainiac_home, include_jobs=touched, attempt_id=expected_aid, ok_state="rolled_back", ok_reason="repair_rolled_back",
+            now_ep=now_ep, trigger=f"handoff_{err or 'malformed'}", adapter=adapter, resolve_vaults=resolve_vaults,
+            allow_corrupt_live=lstate == "claimed", allowed_slugs=(set(journal.get("handoff_target_hashes") or []) or None) if touched else None)
+    matched, mismatch_reason = hs.handoff_matches_journal(record, journal)
+    if not matched:
+        return {"interrupted": True, "recovered": False, "action": "handoff_mismatch", "reason_code": mismatch_reason, "detail": "handoff record does not match journal attempt or release"}
+    # Host ledger terminal states are monotonic across ALL record states (including replayed pending).
+    if (term := _terminal_ledger_outcome(brainiac_home, journal, record["attempt_id"], lstate, now_ep, hs)) is not None:
+        return term
+    in_flight_ledger = lstate in ("claimed", "applied", "rollback_failed")
+    if record["state"] == "applied":
+        return _reconcile_applied_record(brainiac_home, journal, record, adapter=adapter, resolve_vaults=resolve_vaults, now_ep=now_ep, rollback_started=(rb_started or lstate == "rollback_failed"))
+    if record["state"] == "pending" and not in_flight_ledger:
+        if not rb_started and now_ep <= float(record["expires_epoch"]):
+            return _pending_result("handoff pending consumer execution")
+        return _run_rollback(brainiac_home, include_jobs=False, attempt_id=record["attempt_id"], ok_state="expired", ok_reason="handoff_expired", now_ep=now_ep, trigger="handoff_expired")
+    return _run_rollback(
+        brainiac_home, include_jobs=(record["state"] == "claimed" or in_flight_ledger), attempt_id=record["attempt_id"], ok_state="rolled_back", ok_reason="repair_rolled_back",
+        now_ep=now_ep, trigger="replayed_pending_after_claim" if record["state"] == "pending" else "interrupted_consumer",
+        adapter=adapter, resolve_vaults=resolve_vaults, allowed_slugs=set(record["target_vault_hashes"]),
+        expected_fingerprints=record.get("applied_fingerprints") or {}, original_fingerprints=record.get("registration_fingerprints") or {},
+        allow_corrupt_live=(record["state"] == "claimed" or lstate == "claimed"))
+
+def record_pending_schedule_refresh(
+    brainiac_home: Path, journal: dict[str, Any], *, to_version: str, vaults: list[str] | None,
+    channel: str = CHANNEL_VENV_WHEEL, adapter: Any = None,
+) -> dict[str, Any]:
+    """Record ``pending_schedule_refresh`` (journal -> marker -> handoff) while retaining rollback."""
+    import secrets
+    from ..atomic_temp import write_text_atomic
+    from . import handoff_snapshot as hs
+    now_ep, ttl = time.time(), float(hs.DEFAULT_HANDOFF_TTL_SECONDS)
+    engine_sha = scheduled.engine_release_digest(
+        Path(journal["env_dir"]) if journal.get("env_dir") else None,
+        Path(journal["brain_bin"]) if journal.get("brain_bin") else None)
+    target_hashes, fps, kept_vaults, insp_err = hs.inspect_all_handoff_targets(vaults, adapter=adapter)
+    hp = hs.handoff_path(brainiac_home)
+    reason = insp_err or (None if engine_sha else "engine_digest_unavailable") or ("handoff_path_occupied" if os.path.lexists(hp) else None)
+    if reason is None and engine_sha is not None:
+        attempt_id, publishing, published = "", False, False
+        try:
+            hs.ensure_host_dir(brainiac_home)
+            hs.capture_job_snapshot(brainiac_home, kept_vaults, adapter=adapter, overwrite=False)
+            attempt_id = secrets.token_hex(16)
+            updated, release = hs.build_native_journal(journal, attempt_id=attempt_id, to_version=to_version, engine_sha=engine_sha, channel=channel, now_ep=now_ep, ttl=ttl, target_hashes=target_hashes)
+            # Journal and advisory marker precede repair-handoff.json (SINGLE atomic publish point).
+            write_text_atomic(_journal(brainiac_home), json.dumps(updated))
+            hs.write_host_json_atomic(brainiac_home / PENDING_NAME, {"version": str(to_version), "attempt_id": attempt_id, "vault_hashes": target_hashes})
+            rec = hs.build_pending_handoff_payload(attempt_id=attempt_id, now_ep=now_ep, ttl_seconds=ttl, release=release, target_hashes=target_hashes, fingerprints=fps)
+            publishing = True
+            hs.write_host_json_atomic(hp, rec)
+            published = True
+            return {"status": "pending", "mode": "native", "rollback_retained": True, "attempt_id": attempt_id}
+        except (OSError, ValueError) as exc:
+            if published or (publishing and attempt_id and hp.is_file() and not hp.is_symlink()):
+                return {"status": "pending", "mode": "native", "rollback_retained": True, "attempt_id": attempt_id}
+            reason = f"handoff_publish_failed:{type(exc).__name__}"
+    legacy = hs.build_legacy_journal(journal, now_ep=now_ep, ttl=ttl, fallback_reason=reason)
+    write_text_atomic(_journal(brainiac_home), json.dumps(legacy))
+    write_text_atomic(brainiac_home / PENDING_NAME, json.dumps({"version": str(to_version), "vaults": []}))
+    return {"status": "pending", "mode": "legacy_attended", "rollback_retained": True, "reason": reason}
+
+
+def recover_full_update(
+    home, journal, *, run: Runner | None = None, adapter: Any = None,
+    resolve_vaults: Callable[..., Any] | None = None, now: float | None = None,
+):
     """A read alone cannot commit an interrupted multi-component update."""
     from . import workspace_switch
-    committed = journal.get("phase") == "verified"
+    if journal.get("phase") == "verified":
+        return _commit_result(home, journal=journal, now_ep=time.time() if now is None else float(now))
+    if journal.get("phase") == "pending_schedule_refresh":
+        return reconcile_pending_refresh(home, journal, run=run, adapter=adapter, resolve_vaults=resolve_vaults, now=now)
+    if (hold := _rc.pre_full_rollback_hold(home, journal)) is not None:
+        return hold
     try:
-        workspace_switch.finish(home, commit=committed)
-        if committed:
-            discard(home)
-            return {"interrupted": True, "recovered": True, "action": "kept the engine on disk"}
+        workspace_switch.finish(home, commit=False)
         result = restore(home)
     except (OSError, ValueError, RuntimeError) as exc:
         result = {"restored": False, "reason": str(exc)}
@@ -436,7 +724,25 @@ def recover_full_update(home, journal):
             "action": "restored the previous engine" if result["restored"] else "restore failed"}
 
 
-def recover_interrupted(brainiac_home: Path, run: Runner) -> Optional[dict[str, Any]]:
+def _finish_verified_recovery(
+    brainiac_home: Path, journal: dict[str, Any], check: dict[str, Any],
+) -> dict[str, Any]:
+    if check.get("version") and journal.get("from_version") and check["version"] != journal["from_version"]:
+        needs_refresh, target_vaults = schedule_refresh_targets(brainiac_home, journal)
+        if needs_refresh:
+            info = record_pending_schedule_refresh(
+                brainiac_home, journal, to_version=check["version"], vaults=target_vaults)
+            return {"interrupted": True, "recovered": True,
+                    "action": "kept the engine on disk", "job_refresh": info, "check": check}
+    discard(brainiac_home)
+    return {"interrupted": True, "recovered": True,
+            "action": "kept the engine on disk", "check": check}
+
+
+def recover_interrupted(
+    brainiac_home: Path, run: Runner, *, adapter: Any = None,
+    resolve_vaults: Callable[..., Any] | None = None, now: float | None = None,
+) -> Optional[dict[str, Any]]:
     """Finish a switch that an earlier run left half done.
 
     Call it only while holding the host update lock: then a journal on disk
@@ -454,8 +760,9 @@ def recover_interrupted(brainiac_home: Path, run: Runner) -> Optional[dict[str, 
         if rollback_dir(brainiac_home).exists():
             discard(brainiac_home)  # a copy cut short before its journal: never used
         return None
-    if journal.get("full_update"):
-        return recover_full_update(brainiac_home, journal)
+    if journal.get("phase") in ("verified", "pending_schedule_refresh") or journal.get("full_update"):
+        return recover_full_update(
+            brainiac_home, journal, run=run, adapter=adapter, resolve_vaults=resolve_vaults, now=now)
     vault, baseline = journal.get("vault"), journal.get("baseline")
     if (vault and not Path(vault).is_dir()) or (not vault and (baseline or {}).get("found")):
         # The original read cannot be repeated (a moved vault): hold the engine
@@ -472,12 +779,7 @@ def recover_interrupted(brainiac_home: Path, run: Runner) -> Optional[dict[str, 
         check = {**check, "ok": False,
                  "reason": f"the engine on disk is {check.get('version')!r}, not the release {target}"}
     if check["ok"]:
-        if check.get("version") and journal.get("from_version") and (
-                check["version"] != journal["from_version"] and not scheduled.same_job_inputs(journal, brainiac_home, job_vaults)):
-            mark_job_refresh(brainiac_home, check["version"])
-        discard(brainiac_home)
-        return {"interrupted": True, "recovered": True,
-                "action": "kept the engine on disk", "check": check}
+        return _finish_verified_recovery(brainiac_home, journal, check)
     try:
         restored = restore(brainiac_home)
     except OSError as exc:
@@ -630,7 +932,8 @@ def _plist_carried_env(vault: str) -> dict[str, str]:
 
 def refresh_jobs(brainiac_home: Path, env_dir: Optional[Path], brain_bin: Optional[Path],
                  run: Runner, *, version: str,
-                 python_executable: Optional[str] = None) -> dict[str, Any]:
+                 python_executable: Optional[str] = None,
+                 target_vaults: Optional[list[str]] = None) -> dict[str, Any]:
     """Run the new engine's registrar again for each vault, so the installed
     job matches the engine. The pending record is written FIRST and dropped
     only when every vault succeeded, so a failure is retried by the next
@@ -638,15 +941,21 @@ def refresh_jobs(brainiac_home: Path, env_dir: Optional[Path], brain_bin: Option
     replace the job it runs in."""
     from ..atomic_temp import write_text_atomic
     pending = brainiac_home / PENDING_NAME
-    try:
-        vaults = job_vaults(brainiac_home)
-    except JobStateUnknown as exc:
-        write_text_atomic(pending, json.dumps({"version": version, "vaults": exc.vaults}))
-        return {"status": "pending", "unknown": exc.vaults,
-                "reason": "the scheduler could not say whether these jobs exist"}
+    if target_vaults is not None:
+        vaults = list(target_vaults)
+    else:
+        try:
+            vaults = job_vaults(brainiac_home)
+        except JobStateUnknown as exc:
+            write_text_atomic(pending, json.dumps({"version": version, "vaults": exc.vaults}))
+            return {"status": "pending", "unknown": exc.vaults, "reason": "the scheduler could not say whether these jobs exist"}
     if not vaults:
         pending.unlink(missing_ok=True)
         return {"status": "skipped", "reason": "no vault with an installed job"}
+    from . import handoff_snapshot
+    if os.environ.get("BRAIN_AUTO_UPDATE") == "1" and handoff_snapshot.has_active_handoff(brainiac_home):
+        return {"status": "pending", "vaults": vaults,
+                "reason": "the running job cannot replace itself; an active repair handoff is pending"}
     write_text_atomic(pending, json.dumps({"version": version, "vaults": vaults}))
     if os.environ.get("BRAIN_AUTO_UPDATE") == "1":
         return {"status": "pending", "vaults": vaults,
@@ -661,33 +970,20 @@ def refresh_jobs(brainiac_home: Path, env_dir: Optional[Path], brain_bin: Option
         if brain_bin:
             env["BRAIN_BIN"] = str(brain_bin)
         try:
-            # Security-findings #1: isolated mode (-I) for venvs; -E -P for pip --user /
-            # editable (env_dir is None) so USER_SITE stays importable without cwd on path.
+            # Isolated mode (-I) for venvs; -E -P for pip --user / editable so USER_SITE stays importable.
             if env_dir is None:
                 py_bin = Path(python_executable or sys.executable)
-                py_flags = (
-                    ["-E", "-P", "-c", _REGISTER]
-                    if sys.version_info >= (3, 11)
-                    else ["-E", "-c", _REGISTER]
-                )
+                py_flags = ["-E", "-P", "-c", _REGISTER] if sys.version_info >= (3, 11) else ["-E", "-c", _REGISTER]
             else:
-                py_bin = _env_python(env_dir)
-                py_flags = ["-I", "-c", _REGISTER]
-            proc = run(
-                [str(py_bin), *py_flags],
-                env=env,
-                cwd=str(brainiac_home),
-                timeout=600,
-            )
+                py_bin, py_flags = _env_python(env_dir), ["-I", "-c", _REGISTER]
+            proc = run([str(py_bin), *py_flags], env=env, cwd=str(brainiac_home), timeout=600)
             report = json.loads(proc.stdout or "{}") if proc.returncode == 0 else {}
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             proc, report = None, {"error": f"{type(exc).__name__}: {exc}"}
         applied = report.get("apply_result")
-        ok = (isinstance(applied, dict) and applied.get("exit_code") == 0
-              and report.get("registered_after_apply") is True)
-        results.append({"vault": vault, "ok": ok, "state": report.get("state"),
-                        "detail": (report.get("error") or (applied if not ok else "")
-                                   or (proc.stderr[-300:] if proc is not None else ""))})
+        ok = isinstance(applied, dict) and applied.get("exit_code") == 0 and report.get("registered_after_apply") is True
+        detail = report.get("error") or (applied if not ok else "") or (proc.stderr[-300:] if proc is not None else "")
+        results.append({"vault": vault, "ok": ok, "state": report.get("state"), "detail": detail})
     if all(r["ok"] for r in results):
         pending.unlink(missing_ok=True)
         return {"status": "done", "vaults": results}
@@ -696,4 +992,5 @@ def refresh_jobs(brainiac_home: Path, env_dir: Optional[Path], brain_bin: Option
 
 
 def job_refresh_pending(brainiac_home: Path) -> bool:
-    return (brainiac_home / PENDING_NAME).is_file()
+    from . import handoff_snapshot
+    return (brainiac_home / PENDING_NAME).is_file() or handoff_snapshot.has_active_handoff(brainiac_home)

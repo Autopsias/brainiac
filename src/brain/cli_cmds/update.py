@@ -13,6 +13,16 @@ def _run_update(args, ctx) -> int:
     config = ctx.config
     from .. import update as brain_update
 
+    if getattr(args, "consume_handoff", False):
+        from ..doctor.context import brainiac_home_default
+        from ..update import handoff
+        res = handoff.consume_handoff(brainiac_home_default())
+        if args.json:
+            _emit(res, True)
+        else:
+            _emit(None, False, f"repair handoff: action={res.get('action')} reason={res.get('reason_code')}")
+        return 0 if res.get("ok") else 1
+
     if config.is_managed() and not args.dry_run:
         _emit(
             "brain update is disabled on a managed endpoint "

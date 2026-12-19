@@ -143,7 +143,9 @@ def phase_testpypi(artifacts: list[Path], version: str, scratch: Path) -> str:
         scratch, "testpypi", deps_from=wheels[0])
 
 
-def npm_pack_smoke(export_dir: Path, version: str, scratch: Path) -> str:
+def npm_pack_smoke(
+    export_dir: Path, version: str, scratch: Path, *, source_date_epoch: int | None = None,
+) -> str:
     """Pack the npx bootstrap from the EXPORT tree and run it, WITHOUT publishing.
 
     The publish itself belongs to CI (see `phase_post_verify`), but the tag
@@ -161,6 +163,9 @@ def npm_pack_smoke(export_dir: Path, version: str, scratch: Path) -> str:
     tarballs = list(pack_dir.glob(f"brainiac-install-{version}.tgz"))
     if not tarballs:
         raise _pp.PublishError(f"npm pack produced no brainiac-install-{version}.tgz — version skew")
+    if source_date_epoch is not None:
+        from tools.release_artifacts import canonicalize_tar_gz
+        canonicalize_tar_gz(tarballs[0], source_date_epoch)
     prefix = pack_dir / "install-prefix"
     _pp._need(_pp._run(["npm", "install", "-g", "--prefix", str(prefix),
                 "--install-strategy=hoisted", str(tarballs[0])], cwd=pack_dir, timeout=600),
@@ -184,10 +189,86 @@ def sync_export_into_clone(export_dir: Path, clone: Path) -> None:
         shutil.copytree(child, dst) if child.is_dir() else shutil.copy2(child, dst)
 
 
+def _stage_pilot_approval_in_clone(clone: Path, approval: dict) -> str:
+    import json
+    from tools.release_artifacts import PILOT_APPROVAL_REL
+
+    dst = clone / PILOT_APPROVAL_REL
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    body = json.dumps(approval, indent=2, sort_keys=True) + "\n"
+    dst.write_text(body, encoding="utf-8")
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def _prune_gitignored_in_clone(clone: Path) -> None:
+    """Drop files ignored by the export's own .gitignore so git add -A publishes the exact hashed tree."""
+    from tools.release_artifacts import list_gitignored_export_paths
+
+    for rel in sorted(list_gitignored_export_paths(clone)):
+        target = clone / rel
+        if target.is_file() or target.is_symlink():
+            target.unlink()
+
+
+def _verify_staged_clone_digest(clone: Path, approved: dict) -> None:
+    from tools.release_artifacts import compute_staged_git_export_sha256
+
+    staged_sha = compute_staged_git_export_sha256(clone)
+    expected_sha = approved["artifacts"]["export_sha256"]
+    if staged_sha != expected_sha:
+        raise _pp.PublishError(
+            f"staged public git tree export_sha256 ({staged_sha[:16]}…) differs from "
+            f"pilot-approved digest ({expected_sha[:16]}…) — refusing to commit/push"
+        )
+
+
+def _recheck_public_git_approval(
+    export_dir: Path,
+    version: str,
+    expected_artifacts: dict,
+    *,
+    stage: str,
+    artifacts: list[Path] | None,
+    npm_tarball: Path | None,
+    pilot_approval: Path | None,
+    pilot_approval_pubkey: str | None,
+    withdrawal_pubkey: str | None,
+    withdrawal_decision: Path | None,
+) -> dict:
+    """Re-verify pilot approval, artifact digests, and fresh withdrawal state before each push."""
+    approved_now = _pp.assert_pilot_approval(
+        export_dir, version,
+        artifacts=artifacts,
+        npm_tarball=npm_tarball,
+        approval_path=pilot_approval,
+        approval_pubkey=pilot_approval_pubkey,
+        withdrawal_pubkey=withdrawal_pubkey,
+        withdrawal_path=withdrawal_decision,
+    )
+    if approved_now.get("artifacts") != expected_artifacts:
+        raise _pp.PublishError(f"pilot approval artifacts changed before {stage} — refusing to push")
+    return approved_now
+
+
 def phase_public_git(export_dir: Path, version: str, scratch: Path,
-                     denylist: Path, gate_fn) -> str:
+                     denylist: Path, gate_fn, *,
+                     pilot_approval: Path | None = None,
+                     pilot_approval_pubkey: str | None = None,
+                     withdrawal_pubkey: str | None = None,
+                     withdrawal_decision: Path | None = None,
+                     artifacts: list[Path] | None = None,
+                     npm_tarball: Path | None = None) -> str:
     """Fresh clone of the public repo -> tree := export -> squashed commit ->
     tag -> re-scan the final tree -> gate -> push FROM THE CLONE."""
+    approved = _pp.assert_pilot_approval(
+        export_dir, version,
+        artifacts=artifacts,
+        npm_tarball=npm_tarball,
+        approval_path=pilot_approval,
+        approval_pubkey=pilot_approval_pubkey,
+        withdrawal_pubkey=withdrawal_pubkey,
+        withdrawal_path=withdrawal_decision,
+    )
     url_proc = _pp._need(_pp._run(["git", "remote", "get-url", _pp.PUBLIC_REMOTE_NAME], cwd=_pp.REPO_ROOT),
                      f"reading the public repo URL from remote {_pp.PUBLIC_REMOTE_NAME}")
     url = url_proc.stdout.strip()
@@ -196,12 +277,19 @@ def phase_public_git(export_dir: Path, version: str, scratch: Path,
     default_branch = _pp._need(_pp._run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=clone),
                            "detect default branch").stdout.strip()
 
+    # default_branch receives the squashed candidate export (ADR-0001), so CI
+    # workflows never treat it as the trusted verifier or withdrawal source;
+    # they pin the verifier via vars.RELEASE_VERIFIER_SHA and read withdrawal
+    # state strictly from vars.RELEASE_WITHDRAWAL_DECISION.
     _pp.sync_export_into_clone(export_dir, clone)
     # The built dist/ must not ship in the git tree (public .gitignore carries
     # dist/, but the equality sync above would re-add it if present).
     shutil.rmtree(clone / "dist", ignore_errors=True)
+    _prune_gitignored_in_clone(clone)
+    approval_sha = _stage_pilot_approval_in_clone(clone, approved)
 
-    _pp._need(_pp._run(["git", "add", "-A"], cwd=clone), "git add")
+    _pp._need(_pp._run(["git", "-c", "core.excludesFile=/dev/null", "add", "-A"], cwd=clone), "git add")
+    _verify_staged_clone_digest(clone, approved)
     diff = _pp._need(_pp._run(["git", "diff", "--cached", "--stat"], cwd=clone), "git diff --stat")
     stat_tail = "\n".join(diff.stdout.strip().splitlines()[-5:]) or "(no changes?)"
     if not diff.stdout.strip():
@@ -243,6 +331,8 @@ def phase_public_git(export_dir: Path, version: str, scratch: Path,
             "upload moved to CI)",
             [f"squashed commit on {default_branch} from the verified export",
              "final-tree contamination scan: 0 hits (self-test passed)",
+             f"pilot approval verified (ed25519, sha256 {approval_sha[:16]}…, "
+             f"{approved['pilot_summary']['receipt_count']} receipts across 3 platforms)",
              f"diffstat tail: {stat_tail}",
              # NOT "PyPI publish verified" — it is not, and it cannot be.
              # That line was true while a `pypi` phase uploaded before this
@@ -256,8 +346,28 @@ def phase_public_git(export_dir: Path, version: str, scratch: Path,
              "npm tarball packed from this export and smoke-tested; the tag "
              "push fires npm-publish.yml, which publishes it over OIDC with "
              "a provenance attestation"])
+    # Re-check approval and fresh withdrawal state immediately before EACH
+    # separate interactive push: both gate_fn and the branch push (600s timeout)
+    # can stall while a late withdrawal is issued.
+    _recheck_public_git_approval(
+        export_dir, version, approved["artifacts"], stage="branch push",
+        artifacts=artifacts, npm_tarball=npm_tarball, pilot_approval=pilot_approval,
+        pilot_approval_pubkey=pilot_approval_pubkey, withdrawal_pubkey=withdrawal_pubkey,
+        withdrawal_decision=withdrawal_decision,
+    )
     _pp._need(_pp._run(["git", "push", "origin", default_branch], cwd=clone, interactive=True,
                timeout=600), "git push branch")
+    try:
+        _recheck_public_git_approval(
+            export_dir, version, approved["artifacts"], stage="tag push",
+            artifacts=artifacts, npm_tarball=npm_tarball, pilot_approval=pilot_approval,
+            pilot_approval_pubkey=pilot_approval_pubkey, withdrawal_pubkey=withdrawal_pubkey,
+            withdrawal_decision=withdrawal_decision,
+        )
+    except _pp.PublishError as exc:
+        raise _pp.PublishError(
+            f"{exc} (branch {default_branch} was pushed; tag v{version} was NOT pushed)"
+        ) from exc
     _pp._need(_pp._run(["git", "push", "origin", f"v{version}"], cwd=clone, interactive=True,
                timeout=600), "git push tag")
     head = _pp._need(_pp._run(["git", "rev-parse", "HEAD"], cwd=clone), "rev-parse").stdout.strip()
@@ -327,8 +437,19 @@ def _upload_workspace_asset(archive, version, back):
         raise _pp.PublishError("Published workspace archive digest mismatch")
 
 
+def _assert_workspace_matches_approval(export_dir: Path, version: str, pilot_approval: dict) -> str:
+    from tools.release_artifacts import read_workspace_release_digests
+
+    ws_rel_sha, ws_arch_sha = read_workspace_release_digests(export_dir, version)
+    arts = pilot_approval.get("artifacts") or {}
+    if ws_rel_sha != arts.get("workspace_release_sha256") or ws_arch_sha != arts.get("workspace_archive_sha256"):
+        raise _pp.PublishError("workspace release metadata differs from pilot-approved digests")
+    return f"pilot approval verified for v{version} (export={str(arts.get('export_sha256', ''))[:12]})"
+
+
 def phase_release_asset(export_dir: Path, version: str, scratch: Path,
-                        gate_fn) -> str:
+                        gate_fn, *, pilot_approval: dict | None = None,
+                        recheck_approval=None) -> str:
     """Attach the `.mcpb` to a GitHub release on the public repo at v<version>.
 
     Why this phase exists (2026-07-31): `docs/install/README.md` Path G tells
@@ -347,6 +468,8 @@ def phase_release_asset(export_dir: Path, version: str, scratch: Path,
     size_kb = bundle.stat().st_size / 1024
     workspace = scratch / "brainiac-workspace.zip"
     extra = _workspace_asset(export_dir, workspace, version)
+    if pilot_approval is not None:
+        extra.append(_assert_workspace_matches_approval(export_dir, version, pilot_approval))
 
     gate_fn("release-asset", f"publish GitHub release v{version} on {_pp.PUBLIC_REPO}",
             "a release is public the moment it is created; the asset can be "
@@ -370,11 +493,21 @@ def phase_release_asset(export_dir: Path, version: str, scratch: Path,
         f"See `CHANGELOG.md` section `[{version}]` for what changed."
     )
 
+    def _recheck() -> None:
+        if recheck_approval is not None:
+            fresh = recheck_approval()
+            _assert_workspace_matches_approval(export_dir, version, fresh)
+
     def _upload_onto_existing() -> str:
+        _recheck()
         _pp._need(_pp._run(["gh", "release", "upload", f"v{version}", str(bundle),
                     "--repo", _pp.PUBLIC_REPO, "--clobber"], timeout=600),
               "gh release upload")
         return "re-uploaded the asset onto the existing release"
+
+    # Re-check pilot approval and fresh withdrawal state after build_mcpb and
+    # gate_fn so a late withdrawal stops the GitHub Release upload.
+    _recheck()
 
     # Resume safety: a run that created the release and then died must not fail
     # here on "release already exists" — re-upload over it instead.
@@ -382,6 +515,7 @@ def phase_release_asset(export_dir: Path, version: str, scratch: Path,
     if existing.returncode == 0:
         action = _upload_onto_existing()
     else:
+        _recheck()
         created = _pp._run(["gh", "release", "create", f"v{version}", str(bundle),
                     "--repo", _pp.PUBLIC_REPO, "--title", f"brainiac v{version}",
                     "--notes", notes], timeout=600)
@@ -415,12 +549,16 @@ def phase_release_asset(export_dir: Path, version: str, scratch: Path,
             f"the release serves a brainiac.mcpb whose sha256 ({served[:16]}…) differs "
             f"from the built bundle ({digest[:16]}…) — do not point users at it")
     if extra:
+        # Re-check again before the separate workspace archive upload (up to 600s
+        # upload + 180s download poll elapsed since the release asset upload).
+        _recheck()
         _upload_workspace_asset(workspace, version, back)
     return f"{action}; brainiac.mcpb served, sha256 verified ({digest[:16]}…)" + " ".join(extra)
 
 
 def phase_post_verify(version: str, scratch: Path,
-                      artifacts: list[Path]) -> str:
+                      artifacts: list[Path], *,
+                      pilot_approval: dict | None = None) -> str:
     """The consumption paths a new user actually takes, from clean environments.
 
     BOTH indexes are published by the tag push now, not by this script, so this
@@ -446,7 +584,10 @@ def phase_post_verify(version: str, scratch: Path,
 
     lines.append(_pp.wait_for_pypi(version, scratch))
     lines.append(_pp._clean_venv_check(version, [], scratch, "pypi-final"))
-    lines.append(_pp.verify_served_artifacts(artifacts, version, scratch))
+    if pilot_approval is not None:
+        lines.append(_pp.verify_served_artifacts(artifacts, version, scratch, pilot_approval=pilot_approval))
+    else:
+        lines.append(_pp.verify_served_artifacts(artifacts, version, scratch))
 
     # ~25s of workflow plus the registry's own read-after-write lag. A poll, not
     # a sleep: a run that publishes fast must not pay the worst case.

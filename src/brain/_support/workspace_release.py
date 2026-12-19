@@ -121,8 +121,61 @@ def verify_archive(path, manifest):
                 raise ValueError(f"Invalid workspace file: {name}")
 
 
-def acquire(home, manifest):
-    """Reuse only a fully verified host cache. A partial response never replaces it."""
+import urllib.parse
+
+_PRIVATE_ARCHIVE_RESOLVER = None
+
+
+def register_private_archive_resolver(resolver) -> None:
+    """Register the host TUF release-policy archive resolver (called by ``brain.update.release_policy``)."""
+    global _PRIVATE_ARCHIVE_RESOLVER
+    _PRIVATE_ARCHIVE_RESOLVER = resolver
+
+
+def _origin_of(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    port = parsed.port or (443 if scheme == "https" else 80)
+    host_fmt = f"[{host}]" if ":" in host else host
+    return f"{scheme}://{host_fmt}:{port}"
+
+
+class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, expected_origin: str) -> None:
+        super().__init__()
+        self._expected_origin = expected_origin
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        if _origin_of(resolved) != self._expected_origin:
+            raise ValueError("Workspace archive redirect left verified private feed origin")
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+def _download_workspace_stream(url, *, headers=None, expected_origin=None):
+    if not headers and not expected_origin:
+        return urllib.request.urlopen(url, timeout=60)
+    if expected_origin and _origin_of(url) != expected_origin:
+        raise ValueError("Workspace archive URL left verified private feed origin")
+    handlers = [urllib.request.ProxyHandler({})]
+    if expected_origin:
+        handlers.append(_SameOriginRedirect(expected_origin))
+    opener = urllib.request.build_opener(*handlers)
+    req = urllib.request.Request(url, headers=dict(headers or {}))
+    resp = opener.open(req, timeout=60)
+    if expected_origin and _origin_of(resp.geturl()) != expected_origin:
+        resp.close()
+        raise ValueError("Workspace archive response left verified private feed origin")
+    return resp
+
+
+def acquire(home, manifest, *, private_source=None):
+    """Reuse only a fully verified host cache. A partial response never replaces it.
+
+    Enrolled private pilot hosts resolve and authenticate the archive through
+    the registered TUF release-policy resolver without touching public GitHub releases.
+    """
     from .._support.mount_rules import proven_off_all_mounts
     cache = home / "workspace-downloads"
     if proven_off_all_mounts(cache, what="workspace downloads") != cache:
@@ -135,10 +188,23 @@ def acquire(home, manifest):
             return target
         except (ValueError, zipfile.BadZipFile):
             pass
-    url = f"https://github.com/Autopsias/brainiac/releases/download/v{__version__}/{NAME}"
+    private_spec = private_source
+    if private_spec is None:
+        if _PRIVATE_ARCHIVE_RESOLVER is not None:
+            private_spec = _PRIVATE_ARCHIVE_RESOLVER(home, manifest)
+        elif (home / "pilot-enrollment.json").exists() or (home / "pilot-enrollment.json").is_symlink():
+            raise ValueError("Private pilot enrolled but release-policy archive resolver is not loaded")
+    if private_spec is not None:
+        url = private_spec["url"]
+        headers = private_spec.get("headers") or {}
+        expected_origin = private_spec.get("origin")
+    else:
+        url = f"https://github.com/Autopsias/brainiac/releases/download/v{__version__}/{NAME}"
+        headers = None
+        expected_origin = None
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         part = Path(tmp) / NAME
-        with urllib.request.urlopen(url, timeout=60) as response, part.open("xb") as out:
+        with _download_workspace_stream(url, headers=headers, expected_origin=expected_origin) as response, part.open("xb") as out:
             remaining = manifest["size"]
             while data := response.read(1024 * 1024):
                 remaining -= len(data)

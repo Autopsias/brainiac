@@ -40,7 +40,7 @@ jobs:
         # exit 2 ("option does not take a value") on EVERY run of this workflow,
         # so the whole gate — CVE audit, lock-drift check, SBOM — never once
         # executed on the export repo (first noticed 2026-07-30).
-        run: python -m pip install pip-audit cyclonedx-bom
+        run: python -m pip install pip-audit cyclonedx-bom cryptography packaging
 
       - name: Fail if the lock is stale vs pyproject
         # Regenerate the lock and diff — a drifted lock (a dep added to
@@ -78,6 +78,25 @@ jobs:
             diff requirements.lock /tmp/requirements.check.lock || true
             exit 1
           fi
+
+      - name: Build and verify multi-target release dependency manifest
+        run: |
+          python tools/check_dependency_updates.py \
+            --pyproject pyproject.toml \
+            --verify-lock requirements.lock \
+            --build-manifest dist/dependency-manifest.json \
+            --public-key-out dist/dependency-manifest.pub \
+            --verify-manifest dist/dependency-manifest.json \
+            --trusted-public-key-file dist/dependency-manifest.pub
+
+      - name: Upload multi-target dependency manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-manifest
+          path: |
+            dist/dependency-manifest.json
+            dist/dependency-manifest.pub
+          retention-days: 14
 
       - name: Audit pinned dependencies for known CVEs
         # --no-deps: audit exactly the pinned lines (the lock is the closure).

@@ -7,6 +7,22 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.26.0] — 2026-12-19
+### Added
+- **Autonomous care and self-recovery.** Scheduled update checks now distinguish network or registry outages from an up-to-date install without losing a previously known available version or burning install retries. An independent stopped-job monitor (`brainiac-care-check.py`) detects enrolled schedules that miss two awake hours across macOS, Linux, and Windows, and hands off repairs safely while preserving user pauses, schedules, and uninstalls — rolling back automatically if the first repaired run fails.
+- **Recoverable first backups and owner spending limits.** Backup enrollment verifies the first encrypted archive is recoverable, and `spend_limit` enforces the owner's configured spending cap before paid background synthesis runs.
+- **Verified dependency updates and TUF release policy.** Engine updates verify a signed embedded dependency manifest (`dependency-manifest.json`), stage a replacement environment before an atomic swap with rollback, keep private pilot feeds separate from public updates, and support post-activation withdrawal and rollback.
+- **Calm, deduplicated alerts and local 30-day care reporting.** `brain alerts` suppresses transient noise, emits one actionable notice per repeated incident, and clears on recovery without leaking private paths. `brain health-report --days 30` reports count-only interruption and recovery metrics locally with zero private strings.
+
+### Changed
+- **Unified assistant health and update guidance.** Claude Code, Codex, and Cowork `brainiac-health` and `brainiac-update` skills now share the same classification rules; optional plugins no longer degrade a healthy vault verdict.
+
+### Fixed
+- Scheduled-hook staleness checks now inspect only vaults maintained by a registered job.
+- Engine snapshot copies skip transient Python bytecode temp files renamed away by a running engine.
+- `brain doctor` states plainly when running Desktop servers need no restart.
+- The egress guard's arithmetic hint names `((n++))` instead of a broken command when refusing `$((...))`.
+
 ## [0.25.7] — 2026-12-18
 ### Fixed
 - The Cowork installer no longer follows links that the Cowork VM plants in the staging folder.

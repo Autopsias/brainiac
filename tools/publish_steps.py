@@ -12,6 +12,7 @@ from pathlib import Path
 from tools import publish_public as _source
 from tools.publish_public import (
     assert_signing_configured,
+    assert_pilot_approval,
     Evidence,
     GateDeclined,
     PHASES,
@@ -34,6 +35,7 @@ from tools.publish_public import (
     phase_tests,
     phase_windows_ci,
     phase_worktree,
+    read_pilot_approval_epoch,
     worktree_sha,
 )
 
@@ -131,7 +133,10 @@ def _run_initial_phases(
     verified.append("export contamination scan: 0 hits (scanner self-test passed)")
     print(f"{_step('export')} export + contamination gate: 0 hits (self-test passed)")
 
-    artifacts = phase_build(export_dir, tag.removeprefix("v"), denylist)
+    approval_epoch = read_pilot_approval_epoch(export_dir, _optional_path(getattr(args, "pilot_approval", None)))
+    artifacts = phase_build(
+        export_dir, tag.removeprefix("v"), denylist, source_date_epoch=approval_epoch,
+    )
     names = ", ".join(path.name for path in artifacts)
     ev.record("build", "OK", names)
     verified.append(f"built from export: {names}")
@@ -142,6 +147,18 @@ def _run_initial_phases(
     verified.append(f"windows CI: {summary}")
     print(f"{_step('windows-ci')} windows CI signal: {summary}")
     return worktree, export_dir, artifacts
+
+
+def _optional_path(raw: str | None) -> Path | None:
+    return Path(raw).expanduser() if raw else None
+
+
+def _approval_summary(verified_approval: dict, version: str) -> str:
+    return (
+        f"verified ed25519 approval for v{version} "
+        f"(export={verified_approval['artifacts']['export_sha256'][:12]}, "
+        f"wheel={verified_approval['artifacts']['wheel_sha256'][:12]})"
+    )
 
 
 def _run_upload_phases(
@@ -155,14 +172,54 @@ def _run_upload_phases(
     export_dir: Path,
     artifacts: list[Path],
     denylist: Path,
-) -> None:
+) -> dict:
     # ADR 0013: re-judge the artifacts right before anything leaves this Mac, so
     # a resumed run (`--from`) can never upload a wheel the checker never saw.
     assert_dist_has_no_cos(export_dir, artifacts)
+
+    approval_path = _optional_path(getattr(args, "pilot_approval", None))
+    approval_pubkey = getattr(args, "pilot_approval_pubkey", None)
+    withdrawal_pubkey = getattr(args, "withdrawal_pubkey", None)
+    withdrawal_path = _optional_path(getattr(args, "withdrawal_decision", None))
+    approval_epoch = read_pilot_approval_epoch(export_dir, approval_path)
+
+    npm_tarball: Path | None = None
+    if should_run("public-git"):
+        # Prove and canonicalize the npm tarball BEFORE pilot approval and BEFORE
+        # any upload phase: the push fires npm-publish.yml, and npm versions are permanent.
+        smoke = npm_pack_smoke(export_dir, version, scratch, source_date_epoch=approval_epoch)
+        ev.record("npm-smoke", "OK", smoke)
+        verified.append(f"npm bootstrap: {smoke}")
+        print(f"{_step('public-git')} npm bootstrap (pack + smoke, not published): {smoke}")
+        cand_tgz = scratch / "npm-pack" / f"brainiac-install-{version}.tgz"
+        npm_tarball = cand_tgz if cand_tgz.is_file() else None
+
+    def _verify_approval(*, check_export: bool = True) -> dict:
+        return assert_pilot_approval(
+            export_dir,
+            version,
+            artifacts=artifacts,
+            npm_tarball=npm_tarball,
+            approval_path=approval_path,
+            approval_pubkey=approval_pubkey,
+            withdrawal_pubkey=withdrawal_pubkey,
+            withdrawal_path=withdrawal_path,
+            check_export=check_export,
+        )
+
+    # Enforce authenticated pilot approval and tag-independent withdrawal BEFORE
+    # EVERY upload or resumed verification phase, and re-verify immediately
+    # after each gate/wait so a late withdrawal cannot be bypassed by a cached dict.
+    verified_approval = _verify_approval()
+    approval_line = _approval_summary(verified_approval, version)
+    ev.record("pilot-approval", "OK", approval_line)
+    verified.append(f"pilot approval: {approval_line}")
+
     if should_run("testpypi"):
         gate_fn("testpypi", "upload to TestPyPI",
                 "uploads are permanent per version — a bad artifact burns the number "
                 "even on the test index", verified)
+        verified_approval = _verify_approval()
         summary = phase_testpypi(artifacts, version, scratch)
         ev.record("testpypi", "OK", summary)
         verified.append(f"testpypi: {summary}")
@@ -171,14 +228,19 @@ def _run_upload_phases(
         print(f"{_step('testpypi')} testpypi: skipped (--from {args.from_phase})")
 
     if should_run("public-git"):
-        # Prove the npm tarball BEFORE the push that publishes it: the push
-        # fires npm-publish.yml, and an npm version is permanent.
-        smoke = npm_pack_smoke(export_dir, version, scratch)
-        ev.record("npm-smoke", "OK", smoke)
-        verified.append(f"npm bootstrap: {smoke}")
-        print(f"{_step('public-git')} npm bootstrap (pack + smoke, not published): {smoke}")
-
-        summary = phase_public_git(export_dir, version, scratch, denylist, gate_fn)
+        summary = phase_public_git(
+            export_dir,
+            version,
+            scratch,
+            denylist,
+            gate_fn,
+            pilot_approval=approval_path,
+            pilot_approval_pubkey=approval_pubkey,
+            withdrawal_pubkey=withdrawal_pubkey,
+            withdrawal_decision=withdrawal_path,
+            artifacts=artifacts,
+            npm_tarball=npm_tarball,
+        )
         ev.record("public-git", "OK", summary)
         verified.append(summary)
         print(f"{_step('public-git')} public git: {summary} "
@@ -195,12 +257,26 @@ def _run_upload_phases(
         print(f"{_step('public-git')} public git: skipped (--from {args.from_phase})")
 
     if should_run("release-asset"):
-        summary = phase_release_asset(export_dir, version, scratch, gate_fn)
+        # Re-verify after TestPyPI, public-git, and wait_for_pypi; then re-check
+        # again inside phase_release_asset after build_mcpb and gate_fn
+        # (check_export=False after build_mcpb because build.sh stamps manifest.json
+        # and writes dist/brainiac.mcpb inside export_dir).
+        verified_approval = _verify_approval()
+        ev.record("pilot-approval:release-asset", "OK", _approval_summary(verified_approval, version))
+        summary = phase_release_asset(
+            export_dir,
+            version,
+            scratch,
+            gate_fn,
+            pilot_approval=verified_approval,
+            recheck_approval=lambda: _verify_approval(check_export=False),
+        )
         ev.record("release-asset", "OK", summary)
         verified.append(summary)
         print(f"{_step('release-asset')} release asset: {summary}")
     else:
         print(f"{_step('release-asset')} release asset: skipped (--from {args.from_phase})")
+    return verified_approval
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -232,6 +308,15 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="who authorized the --confirm'd acts and how (e.g. "
                              "'owner via AskUserQuestion, session 2026-07-30'); "
                              "recorded verbatim in the evidence transcript")
+    parser.add_argument("--pilot-approval", default=None,
+                        help="path to signed release-pilot-approval/1 JSON bound to exact candidate digests")
+    parser.add_argument("--pilot-approval-pubkey", default=None,
+                        help="trusted Ed25519 public key (hex or file path) for pilot approval verification")
+    parser.add_argument("--withdrawal-pubkey", default=None,
+                        help="trusted Ed25519 public key (hex or file path) for release withdrawal verification")
+    parser.add_argument("--withdrawal-decision", default=None,
+                        help="path to signed release-eligibility-decision/1 or release-withdrawal-state/1 JSON "
+                             "(required unless $BRAINIAC_RELEASE_WITHDRAWAL_DECISION is set)")
     return parser
 
 
@@ -287,7 +372,7 @@ def main() -> int:
         worktree, export_dir, artifacts = _run_initial_phases(
             args, tag, denylist, ev, should_run, verified, scratch
         )
-        _run_upload_phases(
+        verified_approval = _run_upload_phases(
             args, version, scratch, ev, should_run, verified, gate_fn,
             export_dir, artifacts, denylist
         )
@@ -297,7 +382,10 @@ def main() -> int:
         # tag itself was never pushed. `artifacts` goes in because proving PyPI
         # serves OUR code is now part of this phase — the upload it used to be
         # compared against happened in CI.
-        summary = phase_post_verify(version, scratch, artifacts)
+        if verified_approval is not None:
+            summary = phase_post_verify(version, scratch, artifacts, pilot_approval=verified_approval)
+        else:
+            summary = phase_post_verify(version, scratch, artifacts)
         ev.record("post-verify", "OK", summary)
         print(f"{_step('post-verify')} post-verify:\n{summary}")
 

@@ -67,6 +67,7 @@ the private repo per `tools/export_cleanroom.py`.
 | [`security/`](security/README.md) | reference | Technical | What may be published under `docs/security/`, and the worked example |
 | [`session-memory.md`](session-memory.md) · [`ingestion.md`](ingestion.md) · [`deliverables-shelf.md`](deliverables-shelf.md) | reference | Technical | Session memory, the ingestion lanes, the deliverables shelf |
 | [`operations/`](operations/) | how-to | Technical | Runbooks: macOS notarization, Windows packaging, the owner drain, the off-host watchdog |
+| [`operations/autonomous-care.md`](operations/autonomous-care.md) | reference | Technical | Autonomous-care update lookup, stopped-job detection, repair handoff, spending limits, and local reporting |
 | [`operations/macos-build-notarization-runbook.md`](operations/macos-build-notarization-runbook.md) | how-to | Technical | Build, sign and notarize the macOS package |
 | [`operations/packaging-windows-runbook.md`](operations/packaging-windows-runbook.md) | how-to | Technical | Build and verify the Windows package |
 | [`adr/0008-retrieval-upgrades.md`](adr/0008-retrieval-upgrades.md) | explanation | Technical | ADR 0008: the retrieval upgrades |

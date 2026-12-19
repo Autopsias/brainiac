@@ -674,5 +674,17 @@ def _bucket_daily(history: list[dict[str, Any]], metric: str) -> dict[datetime.d
     return out
 
 # Cross-section binds, deferred past this module's own defs.
+from .care_log import (  # noqa: E402
+    BOUNDED_REASON_CODES as BOUNDED_REASON_CODES,
+    CARE_EVENT_SCOPES as CARE_EVENT_SCOPES,
+    CARE_EVENT_TYPES as CARE_EVENT_TYPES,
+    host_care_log_path as host_care_log_path,
+    read_care_events as read_care_events,
+    record_care_event as record_care_event,
+    sanitize_event_token as sanitize_event_token,
+    sanitize_incident_token as sanitize_incident_token,
+    sanitize_reason_code as sanitize_reason_code,
+    vault_care_log_path as vault_care_log_path,
+)
 from .recommendations import parse_recommendation_lines as parse_recommendation_lines  # noqa: E402
 _log = logging.getLogger("brain.maintenance")  # the facade's logger, by name: no back-edge to brain.maintenance

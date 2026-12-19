@@ -343,6 +343,12 @@ def check_desktop_plugin_store(
     for pname in plugin_dir_names:
         surface = f"Desktop/Cowork plugin store ({pname})"
         if not sessions_root.exists():
+            if pname in _OPTIONAL_IN_COWORK:
+                rows.append(_row(surface, UNMANAGED,
+                                 "not installed in Cowork — optional: its skills manage the "
+                                 "host install and refuse to run in Cowork; nothing to do",
+                                 raw={"action_needed": False, "care_class": "informational"}))
+                continue
             rows.append(_row(surface, MANUAL_REQUIRED,
                              "no local-agent-mode-sessions dir found — best-effort, "
                              "verify manually in the Cowork/Desktop client",
@@ -353,7 +359,7 @@ def check_desktop_plugin_store(
             rows.append(_row(surface, UNMANAGED,
                              "not installed in Cowork — optional: its skills manage the "
                              "host install and refuse to run in Cowork; nothing to do",
-                             raw={"action_needed": False}))
+                             raw={"action_needed": False, "care_class": "informational"}))
             continue
         if not candidates:
             rows.append(_row(surface, MANUAL_REQUIRED,
@@ -510,10 +516,13 @@ def check_mcp_server_code(config_path: Optional[Path] = None,
                              f"none running — Claude Desktop will load {version} when it starts them",
                              raw={"action_needed": False}))
         elif old and guides:
-            # Process age cannot tell us which guide it serves. The tool reports both versions.
+            # Since 0.25.1 a running server hands each tool call to the installed engine
+            # (update/desk.py). The old text named only guides, and was read as "restart
+            # Claude Desktop" (2026-12-18), so the row says plainly that none is needed.
             rows.append(_row(surface, NOT_DETECTABLE,
-                             f"{len(old)} of {len(starts)} running server(s) predate the install "
-                             f"({version}, {when}). Guide requests read the installed files.",
+                             f"{len(old)} of {len(starts)} running server(s) started before the "
+                             f"{version} install ({when}). No restart needed: since 0.25.1 "
+                             "each tool call runs on the installed engine.",
                              raw={"action_needed": False, "version": version, "predate_install": len(old)}))
         elif old:
             rows.append(_row(surface, MANUAL_REQUIRED,

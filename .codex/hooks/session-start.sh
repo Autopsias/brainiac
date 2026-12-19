@@ -15,8 +15,8 @@
 #   - handoff content is SANITIZED and injected as fenced, labelled DATA (a
 #     session-memory file is untrusted content per AGENTS.md — never bare
 #     instruction text);
-#   - a stale-nightly check reads .brain/maintain-state.json (may not exist
-#     yet — s08 — and no-ops gracefully if absent/malformed).
+#   - a stale-nightly check reads .brain/maintain-state.json of every
+#     registered vault (and $BRAIN_VAULT), no-op if absent/malformed.
 #
 # Degrades silently: no jq -> no additionalContext emitted, still exit 0.
 set -e
@@ -108,48 +108,82 @@ if command -v git >/dev/null 2>&1 && [ -e "$PROJECT_DIR/.git" ]; then
   RECENT=$(cd "$PROJECT_DIR" && git log --oneline -10 2>/dev/null || true)
 fi
 
-# --- stale-nightly heartbeat check (ADR-0003 Ruling 5; state file may not
-# exist yet -- s08 lands the writer -- no-op gracefully if absent/malformed) --
-STALE=""
-STATE_FILE="$VAULT_DIR/.brain/maintain-state.json"
-if [ -f "$STATE_FILE" ]; then
-  STALE=$(python3 - "$STATE_FILE" <<'PYEOF'
+# --- stale-nightly heartbeat check (ADR-0003 Ruling 5) ----------------------
+# Checks the vaults a nightly job maintains: every vault in the workspace
+# registry (install registers the job and the vault together), plus
+# $BRAIN_VAULT when it is set. The default $PROJECT_DIR/vault is checked only
+# when it is registered: in the framework repo it is a sample vault with no
+# job, so one hand-run `brain maintain` (2026-12-12) made every session here
+# say STALE-NIGHTLY while the real vaults ran daily (field 2026-12-18).
+STALE=$(python3 - "$VAULT_DIR" "${BRAIN_VAULT:+explicit}" <<'PYEOF'
 import datetime
 import json
+import os
+import stat
 import sys
 
-try:
-    with open(sys.argv[1], encoding="utf-8") as f:
-        state = json.load(f)
-except Exception:
-    sys.exit(0)
+project_vault, explicit = os.path.abspath(sys.argv[1]), sys.argv[2] == "explicit"
 
-entry = state.get("daily") if isinstance(state, dict) else None
-if entry is None:
-    sys.exit(0)
 
-if isinstance(entry, dict):
-    last_run = entry.get("last_run")
-    failed = bool(entry.get("failed") or entry.get("status") == "failed")
-else:
-    last_run, failed = entry, False
+def _registered() -> list[str]:
+    try:
+        with open(os.path.expanduser("~/.brainiac/workspaces.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        return [os.path.abspath(e["vault_path"]) for e in data.get("entries", [])
+                if isinstance(e, dict) and isinstance(e.get("vault_path"), str)]
+    except Exception:
+        return []
 
-if not last_run:
-    sys.exit(0)
 
-try:
-    last_dt = datetime.date.fromisoformat(str(last_run))
-except Exception:
-    sys.exit(0)
+def _state(vault: str):
+    # O_NOFOLLOW + O_NONBLOCK + regular-file check: .brain/ can be VM-writable,
+    # and a FIFO or link planted at this name must not hang or redirect the read.
+    try:
+        fd = os.open(os.path.join(vault, ".brain", "maintain-state.json"),
+                     os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        return json.loads(os.read(fd, 1 << 20).decode("utf-8"))
+    except Exception:
+        return None
+    finally:
+        os.close(fd)
 
-age_h = (datetime.datetime.now(datetime.timezone.utc).date() - last_dt).days * 24
-if failed:
-    print(f"STALE-NIGHTLY: last daily maintain run ({last_run}) recorded failures.")
-elif age_h > 48:
-    print(f"STALE-NIGHTLY: last daily maintain run was {last_run} ({age_h}h ago, >48h).")
+
+def _verdict(state) -> str | None:
+    entry = state.get("daily") if isinstance(state, dict) else None
+    if isinstance(entry, dict):
+        last_run = entry.get("last_run")
+        failed = bool(entry.get("failed") or entry.get("status") == "failed")
+    else:
+        last_run, failed = entry, False
+    try:
+        last_dt = datetime.date.fromisoformat(str(last_run))
+    except Exception:
+        return None
+    age_h = (datetime.datetime.now(datetime.timezone.utc).date() - last_dt).days * 24
+    if failed:
+        return f"last daily maintain run ({last_run}) recorded failures."
+    if age_h > 48:
+        return f"last daily maintain run was {last_run} ({age_h}h ago, >48h)."
+    return None
+
+
+registered = _registered()
+vaults = []
+for v in ([project_vault] if explicit or project_vault in registered else []) + registered:
+    if v not in vaults and os.path.isdir(v):
+        vaults.append(v)
+for v in vaults:
+    msg = _verdict(_state(v))
+    if msg:
+        name = "".join(c if c.isprintable() else "?" for c in v)  # one line per vault
+        print(f"STALE-NIGHTLY: {msg} Vault: {name}" if len(vaults) > 1 else f"STALE-NIGHTLY: {msg}")
 PYEOF
-)
-fi
+) || STALE=""
 
 # --- owner inbox + engine-feedback push (PUSH redesign, field 2026-07-13) ----
 # The owner will not open hot.md/brief by hand; every session becomes the

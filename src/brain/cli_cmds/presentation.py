@@ -131,9 +131,9 @@ def _run_health_report(args, ctx) -> int:
                 args.json,
             )
             return 2
-        res = core.health_report(days=days)
+        res = core.health_report(days=days, include_path=not args.json)
         if args.json:
-            _emit(res, True)
+            _emit({k: v for k, v in res.items() if k != "path"}, True)
         else:
             mr = res["month_report"]
             al = mr["alerts"]

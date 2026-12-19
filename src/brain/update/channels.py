@@ -18,7 +18,7 @@ from ..doctor import (
     CHANNEL_VENV_WHEEL,
 )
 from .pycache_cleanup import prune_orphan_cos_pycache
-from . import rollback, scheduled
+from . import rollback
 from .. import config
 
 
@@ -110,6 +110,74 @@ def upgrade_venv_wheel(
     return run([str(pip_path), "install", "--upgrade", target], timeout=ENGINE_INSTALL_TIMEOUT_S)
 
 
+def resolve_base_python(env_dir: Path, fallback: str, *, python_version: str | None = None) -> Path:
+    """Resolve the base interpreter from ``pyvenv.cfg``, preferring the matching minor version."""
+    cfg = env_dir / "pyvenv.cfg"
+    if cfg.is_file() and not cfg.is_symlink():
+        parsed: dict[str, str] = {}
+        for line in cfg.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                parsed[k.strip().lower()] = v.strip()
+        exe = parsed.get("executable")
+        if exe and Path(exe).is_file():
+            return Path(exe)
+        home = parsed.get("home")
+        if home:
+            minor = python_version
+            if not minor:
+                raw_ver = parsed.get("version_info") or parsed.get("version") or ""
+                parts = raw_ver.split(".")
+                if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+                    minor = f"{parts[0]}.{parts[1]}"
+            if os.name == "nt":
+                names: tuple[str, ...] = ("python.exe", "python")
+            elif minor:
+                names = (f"python{minor}", "python3", "python")
+            else:
+                names = ("python3", "python")
+            for cand_name in names:
+                cand = Path(home) / cand_name
+                if cand.is_file():
+                    return cand
+    return Path(fallback)
+
+
+def probe_isolated_pip(candidate: Path, target_python: Path, run: Runner) -> Optional[list[str]]:
+    """Return ``[candidate, -m, pip, --isolated, --python, target_python, install]`` when supported.
+
+    ``--python`` and ``--isolated`` are pip global options and MUST precede the ``install`` subcommand.
+    """
+    prefix = [str(candidate), "-m", "pip", "--isolated", "--python", str(target_python)]
+    try:
+        probe = run([*prefix, "--version"], timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if probe.returncode == 0 and "pip " in (probe.stdout or "").lower():
+        return [*prefix, "install"]
+    return None
+
+
+def _venv_wheel_install_cmd(
+    env_dir: Path, python_executable: str, target: str, run: Runner,
+) -> Optional[list[str]]:
+    """Select an external installer for an unseeded ``venv-wheel`` env lacking ``bin/pip``."""
+    env_py = rollback._env_python(env_dir)
+    uv_bin = shutil.which("uv")
+    if uv_bin:
+        return [uv_bin, "pip", "install", "--no-config", "--python", str(env_py), "--upgrade", target]
+    seen: set[str] = set()
+    for cand in (resolve_base_python(env_dir, python_executable), Path(python_executable)):
+        key = str(cand)
+        if key in seen:
+            continue
+        seen.add(key)
+        pip_cmd = probe_isolated_pip(cand, env_py, run)
+        if pip_cmd is not None:
+            return [*pip_cmd, "--upgrade", target]
+    return None
+
+
 def upgrade_editable(
     run: Runner,
     pip_path: Path,
@@ -182,6 +250,10 @@ def _install_on_channel(channel, run, *, engine_src, has_checkout, legacy_venv_d
         if channel == CHANNEL_VENV_WHEEL:
             target = (f"{engine_src}[mcp]" if has_checkout
                       else _pinned(pin_version, pin_artifact) if pin_version else "brainiac-cli[mcp]")
+            if not pip_path.exists():
+                ext_cmd = _venv_wheel_install_cmd(legacy_venv_dir, python_executable, target, run)
+                if ext_cmd is not None:
+                    return run(ext_cmd, timeout=ENGINE_INSTALL_TIMEOUT_S), legacy_bin
             return upgrade_venv_wheel(run, pip_path, target), legacy_bin
         if not has_checkout:
             return None, brain_bin
@@ -197,7 +269,7 @@ def _version_matches(seen: str, pin: Optional[str]) -> bool:
 
 
 def _check_or_switch_back(kept, ok, brain_bin, run, vault, brainiac_home, old_version, detail,
-                          pin_version=None):
+                          pin_version=None, *, channel: str = CHANNEL_VENV_WHEEL):
     """Verify the new engine with the kept read and the pinned version; the
     copy is dropped only on that proof. Runs verification even when no copy
     was kept (Claude F1: pip --user / editable channels are never unchecked)."""
@@ -225,8 +297,15 @@ def _check_or_switch_back(kept, ok, brain_bin, run, vault, brainiac_home, old_ve
     if check["ok"]:
         if kept.get("full_update"):
             return ok, detail, {"kept": True, "used": False, "check": check}
-        if check.get("version") != kept.get("from_version") and not scheduled.same_job_inputs(kept, brainiac_home, rollback.job_vaults):
-            rollback.mark_job_refresh(brainiac_home, check.get("version") or "")
+        if check.get("version") != kept.get("from_version"):
+            needs_refresh, target_vaults = rollback.schedule_refresh_targets(brainiac_home, kept)
+            if needs_refresh:
+                if os.environ.get("BRAIN_AUTO_UPDATE") == "1":
+                    rollback.record_pending_schedule_refresh(
+                        brainiac_home, kept, to_version=check.get("version") or "",
+                        vaults=target_vaults, channel=channel)
+                    return ok, detail, {"kept": True, "used": False, "retained": True, "check": check}
+                rollback.mark_job_refresh(brainiac_home, check.get("version") or "")
         rollback.discard(brainiac_home)
         return ok, detail, {"kept": True, "used": False, "check": check}
     back = {"kept": True, "used": True, "check": check}
@@ -246,6 +325,9 @@ def _unattended_env_refusal(
     unattended: bool, env_dir: Optional[Path], old_version: str, channel: str,
 ) -> Optional[dict]:
     if unattended and env_dir is None:
+        if channel == CHANNEL_PIP_USER:
+            from . import dependencies
+            return dependencies.pip_user_refusal(old_version, channel)
         return _refusal(
             old_version, channel,
             f"unattended update refused on {channel}: no isolated environment to switch back to",
@@ -261,6 +343,193 @@ def _install_detail(install_out):
     return detail
 
 
+def _stage_refusal(old_version: str, channel: str, code: str, why: str) -> dict:
+    return {
+        **_refusal(old_version, channel, why),
+        "error_code": code,
+        "rollback": {"kept": False, "used": False, "live_untouched": True},
+    }
+
+
+def _run_dependency_release(
+    *,
+    dependency_release: dict,
+    stage_dependency_update: Optional[Callable[..., dict]],
+    env_dir: Optional[Path],
+    brainiac_home: Path,
+    brain_bin: Optional[Path],
+    run: Runner,
+    channel: str,
+    old_version: str,
+    vault: Optional[str],
+    python_executable: str,
+    pin_version: Optional[str],
+    pin_artifact: Optional[dict],
+    trusted_public_key: Optional[str],
+    use_attested_wheel: bool,
+    stage_options: Optional[Any],
+    unattended: bool,
+    recovered: Optional[dict],
+) -> dict:
+    if channel == CHANNEL_PIP_USER:
+        from . import dependencies
+        out = dependencies.pip_user_refusal(old_version, channel)
+        if recovered:
+            out["recovered"] = recovered
+        return out
+    if env_dir is None:
+        out = {
+            **_refusal(old_version, channel, f"no isolated rollback-capable environment on {channel}"),
+            "error_code": "rollback_unavailable",
+        }
+        if recovered:
+            out["recovered"] = recovered
+        return out
+    if stage_dependency_update is None:
+        out = _stage_refusal(old_version, channel, "stage_install_failed", "no replacement venv staging handler configured")
+        if recovered:
+            out["recovered"] = recovered
+        return out
+    staged = stage_dependency_update(
+        env_dir=env_dir,
+        brainiac_home=brainiac_home,
+        brain_bin=brain_bin,
+        run=run,
+        channel=channel,
+        old_version=old_version,
+        vault=vault,
+        python_executable=python_executable,
+        pin_version=pin_version,
+        pin_artifact=pin_artifact,
+        dependency_release=dependency_release,
+        trusted_public_key=trusted_public_key,
+        use_attested_wheel=use_attested_wheel,
+        stage_options=stage_options,
+    )
+    ok = bool(staged.get("ok"))
+    pruned = prune_orphan_cos_pycache(brain_bin) if ok else []
+    finalized = _finalize_channel_result(
+        ok=ok,
+        old_version=old_version,
+        new_version=str(staged.get("new_version") or old_version),
+        detail=str(staged.get("detail") or ""),
+        channel=channel,
+        back=staged.get("rollback"),
+        unattended=unattended,
+        env_dir=env_dir,
+        recovered=recovered,
+        brainiac_home=brainiac_home,
+        brain_bin=brain_bin,
+        run=run,
+        python_executable=python_executable,
+        pruned_orphan_cos=pruned,
+    )
+    for key in ("dependency_update", "error_code", "refusal_code", "action_required", "post_switch_check"):
+        if key in staged:
+            finalized[key] = staged[key]
+    return finalized
+
+
+def _check_staging_inputs(
+    *, channel: str, env_dir: Optional[Path], pin_version: Optional[str], pin_artifact: Optional[dict],
+    old_version: str, stage_dependency_update: Optional[Callable[..., dict]],
+) -> Optional[dict]:
+    from . import dependencies
+    if env_dir is None:
+        return _stage_refusal(old_version, channel, "rollback_unavailable", f"no isolated rollback-capable environment on {channel}")
+    if not pin_version:
+        return _stage_refusal(old_version, channel, "invalid_release_kind", "verified dependency staging requires pin_version")
+    if pin_artifact is None:
+        return _stage_refusal(old_version, channel, "bad_wheel_hash", "verified update requires an attested wheel artifact with a 64-hex sha256 or a signed dependency_release")
+    if not dependencies.is_attested_wheel_artifact(pin_artifact):
+        return _stage_refusal(old_version, channel, "bad_wheel_hash", "pin_artifact is not a recognized attested wheel (.whl from files.pythonhosted.org or local_path with 64-hex sha256)")
+    if stage_dependency_update is None:
+        return _stage_refusal(old_version, channel, "stage_install_failed", "no replacement venv staging handler configured")
+    return None
+
+
+def _resolve_release_for_channel(
+    dependency_release: Optional[dict],
+    *,
+    channel: str,
+    env_dir: Optional[Path],
+    uses_local_checkout: bool,
+    unattended: bool,
+    pin_version: Optional[str],
+    pin_artifact: Optional[dict],
+    trusted_public_key: Optional[str],
+    stage_options: Optional[Any],
+    brainiac_home: Path,
+    old_version: str,
+    stage_dependency_update: Optional[Callable[..., dict]],
+) -> tuple[Optional[dict], bool, Optional[dict]]:
+    """Resolve verified staging release; fail closed whenever verification inputs are requested but invalid/missing."""
+    if dependency_release is not None:
+        return dependency_release, False, None
+    if uses_local_checkout or channel == CHANNEL_EDITABLE:
+        return None, False, None
+    from . import dependencies
+    if channel == CHANNEL_PIP_USER:
+        if unattended:
+            return None, False, dependencies.pip_user_refusal(old_version, channel)
+        return None, False, None
+    if not (unattended or pin_artifact is not None or trusted_public_key is not None or stage_options is not None):
+        return None, False, None
+    failure = _check_staging_inputs(
+        channel=channel, env_dir=env_dir, pin_version=pin_version, pin_artifact=pin_artifact,
+        old_version=old_version, stage_dependency_update=stage_dependency_update,
+    )
+    if failure is not None:
+        return None, False, failure
+    assert pin_version is not None and pin_artifact is not None
+    try:
+        opts = dependencies.validate_stage_options(stage_options)
+        resolved = dependencies.resolve_attested_dependency_release(
+            pin_version, pin_artifact, brainiac_home, offline=opts.offline,
+        )
+    except dependencies.DependencyUpdateError as exc:
+        return None, False, _stage_refusal(old_version, channel, exc.code, str(exc))
+    return resolved, True, None
+
+
+def _finalize_channel_result(
+    *,
+    ok: bool,
+    old_version: str,
+    new_version: str,
+    detail: str,
+    channel: str,
+    back: Optional[dict],
+    unattended: bool,
+    env_dir: Optional[Path],
+    recovered: Optional[dict],
+    brainiac_home: Path,
+    brain_bin: Optional[Path],
+    run: Runner,
+    python_executable: str,
+    pruned_orphan_cos: list[str],
+) -> dict:
+    result = {
+        "ok": ok,
+        "old_version": old_version,
+        "new_version": new_version,
+        "detail": detail,
+        "channel": channel,
+        "rollback": back or {"kept": False, "reason": "no environment of its own on this channel"},
+    }
+    if ok and unattended and env_dir:
+        result["installed_python"] = str(rollback._env_python(env_dir))
+    if recovered:
+        result["recovered"] = recovered
+    if ok and ((not unattended and new_version != old_version) or rollback.job_refresh_pending(brainiac_home)):
+        result["job_refresh"] = rollback.refresh_jobs(
+            brainiac_home, env_dir, brain_bin, run,
+            version=new_version, python_executable=python_executable)
+    if pruned_orphan_cos:
+        result["pruned_orphan_cos"] = pruned_orphan_cos
+    return result
+
+
 def refresh_engine_channel(
     engine_src: Optional[Path],
     brainiac_home: Path,
@@ -272,6 +541,10 @@ def refresh_engine_channel(
     python_executable: str,
     pin_version: Optional[str] = None,
     pin_artifact: Optional[dict] = None,
+    dependency_release: Optional[dict] = None,
+    trusted_public_key: Optional[str] = None,
+    stage_options: Optional[Any] = None,
+    stage_dependency_update: Optional[Callable[..., dict]] = None,
 ) -> dict:
     """Select one install channel, then run its upgrade command (``pin_version``:
     exact PyPI release; an editable checkout installs local source and ignores it)."""
@@ -311,20 +584,54 @@ def refresh_engine_channel(
             "this engine updates by hand"))
     has_checkout = (not unattended and engine_src is not None
                     and (engine_src / "pyproject.toml").exists())
+    # Only editable-checkout and unpinned venv-wheel (with no verification/release inputs) install
+    # from a local checkout; uv tool and pipx never read engine_src, so a checkout cannot bypass staging.
+    uses_local_checkout = has_checkout and (
+        channel == CHANNEL_EDITABLE
+        or (
+            channel == CHANNEL_VENV_WHEEL
+            and pin_version is None
+            and pin_artifact is None
+            and dependency_release is None
+            and trusted_public_key is None
+            and stage_options is None
+        )
+    )
     vault = rollback.probe_vault(brainiac_home)
     try:
         env_dir = rollback.engine_env_dir(channel, brainiac_home, run)
     except rollback.EnvUnknown as exc:
         return _refusal(old_version, channel, f"{exc}; no copy could be kept to switch back to")
+    effective_release, use_attested_wheel, resolve_failure = _resolve_release_for_channel(
+        dependency_release,
+        channel=channel, env_dir=env_dir, uses_local_checkout=uses_local_checkout,
+        unattended=unattended, pin_version=pin_version, pin_artifact=pin_artifact,
+        trusted_public_key=trusted_public_key, stage_options=stage_options,
+        brainiac_home=brainiac_home, old_version=old_version,
+        stage_dependency_update=stage_dependency_update,
+    )
+    if resolve_failure is not None:
+        return {**resolve_failure, "recovered": recovered} if recovered else resolve_failure
+    if effective_release is not None:
+        return _run_dependency_release(
+            dependency_release=effective_release,
+            stage_dependency_update=stage_dependency_update,
+            env_dir=env_dir, brainiac_home=brainiac_home, brain_bin=brain_bin,
+            run=run, channel=channel, old_version=old_version, vault=vault,
+            python_executable=python_executable, pin_version=pin_version,
+            pin_artifact=pin_artifact, trusted_public_key=trusted_public_key,
+            use_attested_wheel=use_attested_wheel, stage_options=stage_options,
+            unattended=unattended, recovered=recovered,
+        )
     kept, refusal = _keep_working_copy(env_dir, brainiac_home, brain_bin, run, vault,
                                        old_version, channel,
-                                       to_version=None if has_checkout else pin_version)
+                                       to_version=None if uses_local_checkout else pin_version)
     refusal = refusal or _unattended_env_refusal(unattended, env_dir, old_version, channel)
     if refusal is not None:
         return refusal
 
     install_out, brain_bin = _install_on_channel(
-        channel, run, engine_src=engine_src, has_checkout=has_checkout,
+        channel, run, engine_src=engine_src, has_checkout=uses_local_checkout,
         legacy_venv_dir=legacy_venv_dir, legacy_bin=legacy_bin, brain_bin=brain_bin,
         venv_bin=venv_bin, python_executable=python_executable,
         pin_version=pin_version, pin_artifact=pin_artifact)
@@ -346,29 +653,15 @@ def refresh_engine_channel(
     pruned_orphan_cos = prune_orphan_cos_pycache(brain_bin) if ok else []
     ok, detail, back = _check_or_switch_back(
         kept, ok, brain_bin, run, vault, brainiac_home, old_version, detail,
-        pin_version=None if has_checkout else pin_version)
+        pin_version=None if uses_local_checkout else pin_version, channel=channel)
     # Always the engine ON DISK: a failed install may have changed it anyway.
     new_version = _read_installed_version(brain_bin, run)
-    result = {
-        "ok": ok,
-        "old_version": old_version,
-        "new_version": new_version,
-        "detail": detail,
-        "channel": channel,
-        "rollback": back or {"kept": False, "reason": (
-            "no environment of its own on this channel")},
-    }
-    if ok and unattended and env_dir:
-        result["installed_python"] = str(rollback._env_python(env_dir))
-    if recovered:
-        result["recovered"] = recovered
-    if ok and ((not unattended and new_version != old_version) or rollback.job_refresh_pending(brainiac_home)):
-        result["job_refresh"] = rollback.refresh_jobs(
-            brainiac_home, env_dir, brain_bin, run,
-            version=new_version, python_executable=python_executable)
-    if pruned_orphan_cos:
-        result["pruned_orphan_cos"] = pruned_orphan_cos
-    return result
+    return _finalize_channel_result(
+        ok=ok, old_version=old_version, new_version=new_version, detail=detail,
+        channel=channel, back=back, unattended=unattended, env_dir=env_dir,
+        recovered=recovered, brainiac_home=brainiac_home, brain_bin=brain_bin,
+        run=run, python_executable=python_executable, pruned_orphan_cos=pruned_orphan_cos,
+    )
 
 
 def _stage_agents_with_reference(engine_src: Path, brain_dir: Path) -> None:

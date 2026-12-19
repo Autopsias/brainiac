@@ -47,7 +47,8 @@ schema owned by `collect_health_metrics` in `src/brain/maintenance/__init__.py`)
 
 | Source | Condition | Severity |
 |---|---|---|
-| `brain doctor` row | `status: stale` or `unmanaged` | DEGRADED |
+| `brain doctor` row | actionable (`stale`, `unknown`, or `manual-required` with `action_needed: true`, per `brain.alerts.care.classify_doctor_row`) | DEGRADED |
+| `brain doctor` row | informational (`unmanaged`, `not-detectable`, `warn`, `manual-required` with `action_needed: false`, optional `brainiac-manager` absent from Cowork, or inactive query capture log with 0 failures) | HEALTHY (informational only) |
 | `brain status` `maintain_heartbeat.status` | `stale` | DEGRADED |
 | `brain status` `maintain_heartbeat.status` | `repeated_failures` | BROKEN |
 | `health_trend` finding | `metric: blocked` | BROKEN |

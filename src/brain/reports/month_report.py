@@ -14,6 +14,11 @@ from pathlib import Path
 from typing import Any
 
 from . import brief as brief_mod
+from ._month_care import (
+    collect_care_summary as collect_care_summary,
+    collect_host_month_summary as _collect_host_month_summary,
+    render_care_sections_html as render_care_sections_html,
+)
 from .healthreport_common import (
     VERDICT_BROKEN,
     VERDICT_DEGRADED,
@@ -298,7 +303,12 @@ def _classify_month(
     interventions: dict[str, Any],
     unresolved_faults: int | None,
     failed_runs: int = 0,
+    care: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
+    si = (care or {}).get("shared_install") or {}
+    fc = (care or {}).get("field_counts") or {}
+    if int(si.get("unverified_installs") or 0) > 0:
+        return "needs_attention", VERDICT_BROKEN
     if observation_status != "complete":
         return "unknown", VERDICT_DEGRADED
     missed_raw = alerts.get("missed_critical_faults")
@@ -308,7 +318,13 @@ def _classify_month(
     unresolved = int(unresolved_faults or 0)
     if missed > 0 or unresolved > 0:
         return "needs_attention", VERDICT_BROKEN
-    if failed_runs > 0:
+    care_issues = (
+        int(si.get("updates_failed") or 0) > 0
+        or int(si.get("rollbacks") or 0) > 0
+        or int(fc.get("duplicate_interruptions") or 0) > 0
+        or int(fc.get("missed_checks") or 0) > 0
+    )
+    if failed_runs > 0 or care_issues:
         return "needs_attention", VERDICT_DEGRADED
     if alerts["raised"] == 0 and interventions["total"] == 0:
         return "good", VERDICT_HEALTHY
@@ -320,6 +336,7 @@ def collect_month_report_data(
     *,
     days: int = 30,
     today: datetime.date | None = None,
+    brainiac_home: Path | None = None,
 ) -> dict[str, Any]:
     """Assemble the local-counts-only window report for ``days`` ending on ``today``."""
     end_date = today or datetime.date.today()
@@ -382,8 +399,29 @@ def collect_month_report_data(
             alerts["missed_critical_faults"] = None
 
     failed_runs = total_runs - successful_runs
+    care = collect_care_summary(
+        vault,
+        history=history,
+        observed_days=observed_days,
+        missing_days=missing_days,
+        observation_status=observation_status,
+        successful_background_runs=successful_runs,
+        failed_background_runs=failed_runs,
+        verified_repairs=verified_repairs,
+        interventions=interventions,
+        alerts=alerts,
+        days=days,
+        start_date=start_date,
+        end_date=end_date,
+        brainiac_home=brainiac_home,
+    )
     month_status, verdict = _classify_month(
-        observation_status, alerts, interventions, unresolved_faults, failed_runs=failed_runs,
+        observation_status,
+        alerts,
+        interventions,
+        unresolved_faults,
+        failed_runs=failed_runs,
+        care=care,
     )
     return {
         "days": days,
@@ -405,9 +443,27 @@ def collect_month_report_data(
         "user_decisions": user_decisions,
         "alerts": {k: v for k, v in alerts.items() if k != "open_faults_at_end"},
         "filters": filters,
+        "autonomous_care": care,
         "month_status": month_status,
         "verdict": verdict,
     }
+
+
+def collect_host_month_summary(
+    vaults: list[Path],
+    *,
+    days: int = 30,
+    today: datetime.date | None = None,
+    brainiac_home: Path | None = None,
+) -> dict[str, Any]:
+    """Aggregate a multi-vault host month report (shared install counted once)."""
+    return _collect_host_month_summary(
+        vaults,
+        collect_vault_report=collect_month_report_data,
+        days=days,
+        today=today,
+        brainiac_home=brainiac_home,
+    )
 
 
 def render_month_report_html(data: dict[str, Any]) -> str:
@@ -481,6 +537,7 @@ def render_month_report_html(data: dict[str, Any]) -> str:
     sections = [
         brief_mod._section("Observation window", obs_html),
         brief_mod._section("Background work & repairs", bg_html),
+        *render_care_sections_html(data),
         brief_mod._section("Technical rescues vs user decisions", attn_html),
         brief_mod._section("Alert outcomes", alerts_html),
         brief_mod._section("Filter visibility", filters_html),

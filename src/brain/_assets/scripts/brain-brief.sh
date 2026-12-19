@@ -60,9 +60,10 @@ fi
 # Rotate logs older than 30 days.
 find "$LOGDIR" -name 'brief-*.log' -mtime +30 -delete 2>/dev/null || true
 
-# Per-vault record of the START time of the last successful scheduled run.
-# `brain alerts` and scripts/register_tasks.py read it; install-brief-windows.ps1
-# writes the same file on Windows.
+# Per-vault record paths. Mounted vault files are informational only;
+# maintenance-skip and throttle checks MUST read ONLY host-owned completion
+# evidence under <app_data_base>/autonomous-care/ (never mounted timestamps
+# that a writable workspace could forge to force exit 75).
 RECORD=""
 BUSY=""
 if [ -n "${BRAIN_VAULT:-}" ]; then
@@ -72,20 +73,309 @@ fi
 START_EPOCH="$(date +%s)"
 START_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
+# Single shared strict host-care Python helper (stdlib-only, isolated `-I`).
+# Both throttle checks and record writes go through the exact same parser and
+# multi-root mount containment rules (no duplicate JSON keys, no NaN/Infinity,
+# no symlinks/FIFOs, bounded reads, NFC realpath + samestat overlap).
+run_host_care_helper() {
+  local mode="$1"
+  shift
+  command -v python3 >/dev/null 2>&1 || return 1
+  python3 -I - "$mode" "$BRAIN_VAULT" "$@" <<'PY'
+import contextlib, hashlib, json, math, os, stat, sys, tempfile, time, unicodedata
+from pathlib import Path
+
+MAX_BYTES = 65536
+FUTURE_SLACK = 300
+mode = sys.argv[1]
+vault_raw = sys.argv[2]
+if not vault_raw or "\x00" in vault_raw:
+    sys.exit(2)
+vault = Path(vault_raw).expanduser().resolve()
+slug = hashlib.sha256(str(vault).encode("utf-8")).hexdigest()[:8]
+
+def no_dup_pairs(pairs):
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("duplicate key in JSON object")
+    return out
+
+def reject_const(tok):
+    raise ValueError(f"non-finite JSON constant: {tok}")
+
+def finite_num(val):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    try:
+        n = float(val)
+    except OverflowError:
+        return None
+    return n if math.isfinite(n) else None
+
+def real_key(p: Path) -> Path:
+    return Path(unicodedata.normalize("NFC", os.path.realpath(os.path.expanduser(str(p)))))
+
+def same_tree(a: Path, b: Path) -> bool:
+    try:
+        bs = b.stat()
+    except OSError:
+        return False
+    for part in (a, *a.parents):
+        with contextlib.suppress(OSError):
+            if os.path.samestat(part.stat(), bs):
+                return True
+    return False
+
+def overlaps(a: Path, b: Path) -> bool:
+    x, y = real_key(a), real_key(b)
+    return x == y or x in y.parents or y in x.parents or same_tree(x, y) or same_tree(y, x)
+
+def overlaps_any(a: Path, roots) -> bool:
+    return any(overlaps(a, r) for r in roots)
+
+def read_strict_json(path: Path):
+    if not str(path) or "\x00" in str(path) or path.is_symlink():
+        return None, "unsafe"
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    try:
+        fd = os.open(str(path), flags)
+    except FileNotFoundError:
+        return None, "missing"
+    except OSError:
+        return None, "unreadable"
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_BYTES:
+            return None, "unsafe"
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            buf = fh.read(MAX_BYTES + 1)
+        if len(buf) > MAX_BYTES:
+            return None, "unsafe"
+        data = json.loads(buf.decode("utf-8"), object_pairs_hook=no_dup_pairs, parse_constant=reject_const)
+        return (data, None) if isinstance(data, dict) else (None, "malformed")
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+        return None, "malformed"
+    finally:
+        os.close(fd)
+
+def valid_abs(raw):
+    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
+        return None
+    p = Path(raw.strip()).expanduser()
+    return p if p.is_absolute() else None
+
+def load_host_context():
+    roots = [vault]
+    for env_root in os.environ.get("BRAIN_WORKSPACE_ROOT", "").split(os.pathsep):
+        if env_root.strip():
+            rp = valid_abs(env_root)
+            if rp is None:
+                return None
+            roots.append(rp)
+    raw_rt = os.environ.get("BRAIN_RUNTIME_DIR", "").strip()
+    if raw_rt:
+        rtp = valid_abs(raw_rt)
+        if rtp is None:
+            return None
+        roots.append(rtp)
+    bhome_raw = os.environ.get("BRAINIAC_HOME", "").strip()
+    bhome = valid_abs(bhome_raw) if bhome_raw else (Path.home() / ".brainiac")
+    if bhome is None or not bhome.is_absolute() or bhome.is_symlink() or overlaps_any(bhome, roots):
+        return None
+    reg_doc, reg_err = read_strict_json(bhome / "workspaces.json")
+    if reg_err not in (None, "missing"):
+        return None
+    if reg_doc is not None:
+        entries = reg_doc.get("entries")
+        if not isinstance(entries, list):
+            return None
+        for ent in entries:
+            if not isinstance(ent, dict):
+                return None
+            found_path = False
+            for key in ("vault_path", "workspace_path"):
+                if key in ent:
+                    ep = valid_abs(ent[key])
+                    if ep is None:
+                        return None
+                    roots.append(ep)
+                    found_path = True
+            if not found_path:
+                return None
+    if overlaps_any(bhome, roots):
+        return None
+    ov = os.environ.get("BRAIN_APP_DATA_DIR", "").strip()
+    if ov:
+        base = valid_abs(ov)
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support" / "profile-a-brain"
+    else:
+        xdg = os.environ.get("XDG_DATA_HOME", "").strip()
+        base = (valid_abs(xdg) if xdg else (Path.home() / ".local" / "share"))
+        base = (base / "profile-a-brain") if base is not None else None
+    if base is None or not base.is_absolute() or base.is_symlink() or overlaps_any(base, roots):
+        return None
+    care = base / "autonomous-care"
+    if care.is_symlink() or overlaps_any(care, roots):
+        return None
+    return bhome, care, roots
+
+def read_off_mount(path: Path, roots):
+    if overlaps_any(path, roots):
+        return None, "unsafe"
+    return read_strict_json(path)
+
+ctx = load_host_context()
+if ctx is None:
+    sys.exit(1 if mode == "throttle" else 2)
+bhome, care, roots = ctx
+
+if mode == "throttle":
+    start_epoch = int(sys.argv[3])
+    comp, cerr = read_off_mount(care / f"completion-{slug}.json", roots)
+    if cerr is not None or comp is None:
+        sys.exit(1)
+    rc = comp.get("exit_code")
+    if comp.get("status") != "completed" or isinstance(rc, bool) or not isinstance(rc, int) or rc != 0:
+        sys.exit(1)
+    last = finite_num(comp.get("started_epoch"))
+    if last is None or last < 0 or last > start_epoch + FUTURE_SLACK:
+        sys.exit(1)
+    fin_raw = comp.get("finished_epoch", last)
+    fin = finite_num(fin_raw)
+    if fin is None or fin < last or fin > start_epoch + FUTURE_SLACK:
+        sys.exit(1)
+    last_int = int(last)
+    floor = 0
+    reg, rerr = read_off_mount(care / f"enrollment-{slug}.json", roots)
+    if rerr not in (None, "missing"):
+        sys.exit(1)
+    if reg is not None and "registered_epoch" in reg:
+        re_ep = finite_num(reg.get("registered_epoch"))
+        if re_ep is None or re_ep < 0:
+            sys.exit(1)
+        floor = max(floor, int(re_ep))
+    hoff, herr = read_off_mount(bhome / "repair-handoff.json", roots)
+    if herr not in (None, "missing"):
+        sys.exit(1)
+    if hoff is not None:
+        hst = hoff.get("state")
+        if hst == "claimed":
+            sys.exit(1)
+        if hst == "applied":
+            ap = finite_num(hoff.get("applied_epoch"))
+            if ap is None or fin < ap:
+                sys.exit(1)
+    age = start_epoch - last_int
+    if last_int >= floor and 0 <= age < 3000:
+        print(age)
+        sys.exit(0)
+    sys.exit(1)
+
+if mode == "write":
+    kind, start_ep, start_iso = sys.argv[3], int(sys.argv[4]), sys.argv[5]
+    fin_ep_arg, fin_iso, exit_code = int(sys.argv[6]), sys.argv[7], int(sys.argv[8])
+    extra, out_path = sys.argv[9], sys.argv[10]
+    real_now = time.time()
+    fin_ep = round(real_now, 3) if abs(real_now - fin_ep_arg) < 5 else fin_ep_arg
+    care.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(care, 0o700)
+    if care.is_symlink() or overlaps_any(care, roots):
+        sys.exit(2)
+
+    def atomic_write(path: Path, payload: dict) -> None:
+        if path.is_symlink() or path.is_dir() or overlaps_any(path, roots):
+            sys.exit(2)
+        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(care))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(payload, sort_keys=True) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
+
+    if kind == "busy":
+        try:
+            skips = json.loads(extra, parse_constant=reject_const) if extra else None
+        except ValueError:
+            skips = None
+        atomic_write(care / f"busy-{slug}.json", {"epoch": fin_ep, "consecutive_skips": skips})
+        sys.exit(0)
+
+    out_doc, _ = read_strict_json(Path(out_path))
+    out_doc = out_doc or {}
+    results = out_doc.get("results") if isinstance(out_doc.get("results"), dict) else {}
+    awake = results.get("awake_clock")
+    comp_path = care / f"completion-{slug}.json"
+    prev, _ = read_off_mount(comp_path, roots)
+    prev = prev or {}
+
+    if kind == "completed":
+        payload = {
+            "started_at": start_iso, "started_epoch": start_ep,
+            "finished_at": fin_iso, "finished_epoch": fin_ep,
+            "status": "completed", "exit_code": 0, "trigger": "scheduled",
+            "awake_clock": awake, "last_completed_epoch": fin_ep,
+            "last_completed_awake_clock": awake,
+        }
+        ver = results.get("engine_version") or out_doc.get("engine_version")
+        if isinstance(ver, str) and ver.strip():
+            payload["engine_version"] = ver.strip()
+        atomic_write(comp_path, payload)
+        sys.exit(0)
+
+    if kind == "failed":
+        prev_ok_ep, prev_ok_awake = None, None
+        if prev:
+            prc = prev.get("exit_code")
+            if prev.get("status") == "completed" and not isinstance(prc, bool) and prc == 0:
+                prev_ok_ep = prev.get("finished_epoch", prev.get("started_epoch"))
+                prev_ok_awake = prev.get("awake_clock")
+            elif "last_completed_epoch" in prev:
+                prev_ok_ep = prev.get("last_completed_epoch")
+                prev_ok_awake = prev.get("last_completed_awake_clock")
+        payload = {
+            "started_at": start_iso, "started_epoch": start_ep,
+            "finished_at": fin_iso, "finished_epoch": fin_ep,
+            "status": "failed", "exit_code": exit_code, "trigger": "scheduled",
+            "detail": extra or "scheduled run failed",
+        }
+        if prev_ok_ep is not None:
+            payload["last_completed_epoch"] = prev_ok_ep
+            if prev_ok_awake is not None:
+                payload["last_completed_awake_clock"] = prev_ok_awake
+        atomic_write(comp_path, payload)
+        sys.exit(0)
+sys.exit(2)
+PY
+}
+
+# Fails closed (does not skip) if python3 is absent, host paths overlap any
+# registered workspace, workspaces.json is malformed/has duplicate keys, or host
+# completion evidence is absent/failed/older than registration or an applied handoff.
+host_should_throttle() {
+  [ -n "${BRAIN_VAULT:-}" ] || return 1
+  run_host_care_helper throttle "$START_EPOCH" 2>/dev/null
+}
+
 # RunAtLoad fires on every login and reload, so a catch-up after a restart or
-# a missed fire happens at once. Return early only when the last successful run
-# STARTED under 50 minutes ago: a 60-minute limit, or one counted from the end
-# of a run, would skip every second hourly fire.
-# A success counts only when it started at or after the current registration
-# (src/brain/alerts/scheduled.py counted_success): an earlier install's success
-# must not skip this job's first run.
-if [ -n "$RECORD" ] && [ -f "$RECORD" ]; then
-  LAST="$(sed -n 's/.*"started_epoch": *\([0-9][0-9]*\).*/\1/p' "$RECORD" | head -n 1)"
-  REG="$(sed -n 's/.*"registered_epoch": *\([0-9][0-9]*\).*/\1/p' "$BRAIN_VAULT/.brain/scheduled-registration.json" 2>/dev/null | head -n 1 || true)"
-  if [ -n "$LAST" ] && [ "$LAST" -ge "${REG:-0}" ] && [ $((START_EPOCH - LAST)) -ge 0 ] && [ $((START_EPOCH - LAST)) -lt 3000 ]; then
-    echo "=== brain-nightly $START_ISO: last success started $((START_EPOCH - LAST))s ago, nothing to do ===" >> "$LOG"
-    exit 75  # skipped, not a success (same code as busy/skipped below)
-  fi
+# a missed fire happens at once. Return early only when the last host-recorded
+# successful run STARTED under 50 minutes ago and at or after the current host
+# registration and any applied repair handoff.
+if THROTTLE_AGE="$(host_should_throttle)"; then
+  echo "=== brain-nightly $START_ISO: last host-verified success started ${THROTTLE_AGE}s ago, nothing to do ===" >> "$LOG"
+  exit 75  # skipped, not a success (same code as busy/skipped below)
 fi
 
 OUT="$(mktemp "${TMPDIR:-/tmp}/brain-maintain.XXXXXX")"
@@ -177,10 +467,22 @@ write_record() {
   cat "$OUT"
 } >> "$LOG" 2>&1
 
+# Write host-owned care receipt atomically under <app_data_base>/autonomous-care/.
+# Reuses run_host_care_helper so containment and strict JSON rules stay identical.
+write_host_care_record() {
+  [ -n "${BRAIN_VAULT:-}" ] || return 0
+  local kind="$1" exit_code="$2" extra="${3:-}"
+  local finish_epoch finish_iso
+  finish_epoch="$(date +%s)"
+  finish_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  run_host_care_helper write "$kind" "$START_EPOCH" "$START_ISO" "$finish_epoch" "$finish_iso" "$exit_code" "$extra" "$OUT"
+}
+
 # A nonzero engine exit is kept. A skipped run (75) or a run whose indexing did
 # not complete (70) also fails the task, and neither records a success.
 if [ "$CODE" -ne 0 ]; then
   echo "=== brain-nightly: engine exit $CODE, no success recorded ===" >> "$LOG"
+  write_host_care_record failed "$CODE" "engine exit $CODE" || true
   exit "$CODE"
 fi
 RESULT="$(run_result)"
@@ -188,11 +490,20 @@ if [ "$RESULT" != completed ]; then
   echo "=== brain-nightly: run $RESULT, no success recorded ===" >> "$LOG"
   # A writer-busy skip proves the job is alive; `brain alerts` waits for the
   # writer-busy alert (6 skips) instead of raising its own overdue alert.
-  [ "$RESULT" = busy ] && [ -n "$RECORD" ] && write_record "$BUSY" \
-    "{\"epoch\": $(date +%s), \"consecutive_skips\": $(json_value consecutive_skips)}"
+  if [ "$RESULT" = busy ] && [ -n "$RECORD" ]; then
+    SKIPS="$(json_value consecutive_skips)"
+    write_record "$BUSY" "{\"epoch\": $(date +%s), \"consecutive_skips\": $SKIPS}"
+    write_host_care_record busy 75 "$SKIPS" || true
+  elif [ "$RESULT" = failed ]; then
+    write_host_care_record failed 70 "indexing did not complete" || true
+  fi
   case "$RESULT" in busy|skipped) exit 75 ;; esac
   exit 70
 fi
 if [ -n "$RECORD" ]; then
   write_record "$RECORD" "{\"started_at\": \"$START_ISO\", \"started_epoch\": $START_EPOCH, \"finished_at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"awake_clock\": $(json_value results.awake_clock | tr -d '\n')}"
+  if ! write_host_care_record completed 0 ""; then
+    echo "=== brain-nightly: could not write host care completion record ===" >> "$LOG"
+    exit 74
+  fi
 fi

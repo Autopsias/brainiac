@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+CURRENT_FINDINGS_FILE = "current.json"
+
 
 def _read_json(path: Path) -> Any:
     try:

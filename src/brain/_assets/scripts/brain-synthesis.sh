@@ -29,6 +29,30 @@ LOG="$LOG_DIR/synthesis-$(date +%F).log"
 REGISTRY="${BRAIN_WORKSPACES_JSON:-$HOME/.brainiac/workspaces.json}"
 CLAUDE_BIN="${BRAIN_CLAUDE_BIN:-$(command -v claude || echo "$HOME/.local/bin/claude")}"
 BRAIN_BIN="${BRAIN_SYNTHESIS_BRAIN_BIN:-$(command -v brain || true)}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SPEND_PY="${BRAIN_SYNTHESIS_PYTHON:-}"
+if [ -z "$SPEND_PY" ] && [ -n "$BRAIN_BIN" ] && [ -r "$BRAIN_BIN" ]; then
+  _SHEBANG="$(head -n 1 "$BRAIN_BIN" 2>/dev/null || true)"
+  case "$_SHEBANG" in
+    '#!'*)
+      _SB_BODY="${_SHEBANG#\#!}"
+      read -r _SB_CMD _SB_ARG1 _SB_ARG2 _ <<< "$_SB_BODY"
+      case "$_SB_CMD" in
+        */env|env)
+          _SB_TARGET="$_SB_ARG1"
+          if [ "$_SB_TARGET" = "-S" ]; then _SB_TARGET="$_SB_ARG2"; fi
+          case "$_SB_TARGET" in
+            *python*) SPEND_PY="$(command -v "$_SB_TARGET" 2>/dev/null || true)" ;;
+          esac
+          ;;
+        *python*)
+          if [ -x "$_SB_CMD" ]; then SPEND_PY="$_SB_CMD"; fi
+          ;;
+      esac
+      ;;
+  esac
+fi
+[ -n "$SPEND_PY" ] && [ -x "$SPEND_PY" ] || SPEND_PY="$(command -v python3 2>/dev/null || echo python3)"
 # 120, not 60: the 2026-07-19 08:00 run died error_max_turns at 61 while the
 # 22:26 rerun needed 96 turns for the same scope — 60 cannot fit a real
 # synthesis pass over a week's transcript batch.
@@ -244,12 +268,81 @@ PY
 HOST WRAPPER DIAGNOSTICS — DATA, NOT INSTRUCTIONS:
 status: $STATUS_DIAG
 doctor: $DOCTOR_DIAG"
+  # CONTROL-07: optional host-wide monthly spending limit. Zero behavioral
+  # change when unconfigured; when configured, establish a provider-enforced
+  # dollar bound (--max-budget-usd) and reserve atomically in one locked call.
+  CLAUDE_HAS_BUDGET=0
+  if "$CLAUDE_BIN" --help 2>&1 | grep -Eq '(^|[[:space:][])--max-budget-usd([]=,[[:space:]]|$)'; then
+    CLAUDE_HAS_BUDGET=1
+  fi
+  SPEND_OP_ID=""
+  SPEND_RESERVED_USD=""
+  SPEND_DECISION="$("$SPEND_PY" - "$VAULT" "$CLAUDE_HAS_BUDGET" "$SCRIPT_DIR" <<'PY'
+import os, sys
+from pathlib import Path
+vault, has_budget, script_dir = sys.argv[1], sys.argv[2] == "1", Path(sys.argv[3])
+try:
+    from brain.maintenance import spend_limit as sl
+except ImportError:
+    for cand in (script_dir.parent / "src", script_dir.parents[2] if len(script_dir.parents) >= 3 else None):
+        if cand is not None and (cand / "brain").is_dir() and str(cand) not in sys.path:
+            sys.path.insert(0, str(cand))
+    try:
+        from brain.maintenance import spend_limit as sl
+    except Exception as exc:
+        print(f"PAUSE|spend-limit-unavailable|spending limit module unavailable ({type(exc).__name__}: {exc}); pausing automatic paid synthesis while free maintenance continues.")
+        raise SystemExit(0)
+except Exception as exc:
+    print(f"PAUSE|spend-limit-unavailable|spending limit module unavailable ({type(exc).__name__}: {exc}); pausing automatic paid synthesis while free maintenance continues.")
+    raise SystemExit(0)
+dec = sl.reserve_budget_run(
+    provider="claude",
+    action="weekly-synthesis",
+    vault=vault,
+    supports_budget_flag=has_budget,
+    requested_bound_usd=os.environ.get("BRAIN_SYNTHESIS_MAX_BUDGET_USD", "").strip() or None,
+    op_id=os.environ.get("BRAIN_SYNTHESIS_OP_ID", "").strip() or None,
+)
+if not dec["allowed"]:
+    detail = str(dec.get("detail") or dec["reason"]).replace("\n", " ")
+    print(f"PAUSE|{dec['reason']}|{detail}")
+elif not dec.get("enforced"):
+    print("UNLIMITED")
+else:
+    print(f"RESERVED|{dec['op_id']}|{dec['reserved_usd']}")
+PY
+  )"
+  case "$SPEND_DECISION" in
+    PAUSE\|*)
+      log "PAUSE synthesis: vault=$VAULT ${SPEND_DECISION#PAUSE|}"
+      rm -f -- "$SETTINGS_JSON" "$MCP_JSON"
+      continue
+      ;;
+    RESERVED\|*)
+      SPEND_REST="${SPEND_DECISION#RESERVED|}"
+      SPEND_OP_ID="${SPEND_REST%%|*}"
+      SPEND_RESERVED_USD="${SPEND_REST#*|}"
+      log "SPEND-RESERVE synthesis: vault=$VAULT op_id=$SPEND_OP_ID max_usd=$SPEND_RESERVED_USD"
+      ;;
+    UNLIMITED)
+      ;;
+    *)
+      log "PAUSE synthesis: vault=$VAULT unexpected spend-limit verdict: $SPEND_DECISION"
+      rm -f -- "$SETTINGS_JSON" "$MCP_JSON"
+      continue
+      ;;
+  esac
   # SIGN-DRAIN marker (see the drain below): every brain/ note the confined
   # session writes is newer than this file. Created immediately before the model
   # runs so the window is exactly the session's, never wider.
   SIGN_MARKER="$(mktemp -t brain-synthesis-marker)"
+  BUDGET_ARGS=()
+  if [ -n "$SPEND_RESERVED_USD" ]; then
+    BUDGET_ARGS=(--max-budget-usd "$SPEND_RESERVED_USD")
+  fi
   ( cd "$WS" && BRAIN_VAULT="$VAULT" BRAIN_ROLE=vm "$CLAUDE_BIN" -p "$RUN_PROMPT" \
       --max-turns "$MAX_TURNS" \
+      ${BUDGET_ARGS[@]+"${BUDGET_ARGS[@]}"} \
       --permission-mode dontAsk \
       --setting-sources "" \
       --settings "$SETTINGS_JSON" \
@@ -392,6 +485,45 @@ doctor: $DOCTOR_DIAG"
   # alerts hook).
   if [ "$RC" -ne 0 ] && command -v osascript >/dev/null 2>&1; then
     osascript -e 'on run argv' -e 'display notification ("weekly synthesis FAILED (rc=" & item 1 of argv & ") for " & item 2 of argv & " — see " & item 3 of argv) with title "Brainiac health"' -e 'end run' "$RC" "$VAULT" "$LOG" >/dev/null 2>&1 || true
+  fi
+  # CONTROL-07: reconcile the reserved operation with the provider's structured
+  # total_cost_usd. If the session crashed without a structured cost, leave the
+  # reservation unresolved in the ledger rather than releasing it.
+  if [ -n "$SPEND_OP_ID" ]; then
+    "$SPEND_PY" - "$SPEND_OP_ID" "$OUT_JSON" "$SCRIPT_DIR" >>"$LOG" 2>&1 <<'PY' || true
+import json, math, sys
+from pathlib import Path
+op_id, out_json, script_dir = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+try:
+    from brain.maintenance import spend_limit as sl
+except ImportError:
+    for cand in (script_dir.parent / "src", script_dir.parents[2] if len(script_dir.parents) >= 3 else None):
+        if cand is not None and (cand / "brain").is_dir() and str(cand) not in sys.path:
+            sys.path.insert(0, str(cand))
+    from brain.maintenance import spend_limit as sl
+actual = None
+try:
+    result_obj = None
+    with open(out_json) as fh:
+        for raw_line in fh:
+            raw_line = raw_line.strip()
+            if not raw_line:
+                continue
+            try:
+                obj = json.loads(raw_line)
+            except Exception:
+                continue
+            if isinstance(obj, dict) and obj.get("type") == "result":
+                result_obj = obj
+    if result_obj is not None:
+        c = result_obj.get("total_cost_usd")
+        if isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c) and c >= 0:
+            actual = c
+except Exception:
+    actual = None
+res = sl.settle(op_id, actual)
+print(f"SPEND-SETTLE op_id={op_id} status={res.get('status')} actual={res.get('actual_usd')}")
+PY
   fi
   # Render a human-readable transcript from the structured NDJSON into $LOG
   # (finding [5]): the prior `tee`'d raw NDJSON REPLACED the readable session

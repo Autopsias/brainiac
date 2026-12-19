@@ -108,9 +108,14 @@ Cowork workspace and verifies with `brain doctor`. In Claude Code,
 `/brainiac-update` runs the same thing.
 
 You rarely need to run it. The hourly maintenance task applies a newer version
-on its own, and keeps it only when `brain doctor` is green and a real query
-embed succeeds. `brain doctor` on its own is a read-only health check with the
-exact fix for anything stale.
+on its own, verifies signed dependency updates in a staged environment before
+switching, and rolls back automatically if verification fails. An independent
+care monitor detects stopped scheduled jobs after two awake hours, hands off
+repairs without overwriting your pauses or schedules, respects your configured
+spending limit, and keeps `brain alerts` calm and deduplicated while
+`brain health-report --days 30` summarizes reliability locally with count-only
+metrics and no private strings. `brain doctor` on its own is a read-only health
+check with the exact fix for anything stale.
 
 ## A second vault
 

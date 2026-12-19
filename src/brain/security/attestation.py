@@ -15,9 +15,11 @@ an attacker who takes over the PyPI account and re-points the publisher can
 still publish, but the publisher changes — and that is exactly the change this
 refuses to install through.
 
-It is NOT a check that the code is good. An attestation tells you where a file
-came from, never whether to trust it (PyPI's own security model says so). If our
-CI is compromised, this passes.
+It is NOT a check that the code is good, and it is NOT release eligibility.
+An attestation tells you *where* a file came from (publisher provenance), never
+whether a release is currently eligible, pilot-gated, unexpired, or withdrawn —
+that decision belongs to ``brain.update.release_policy`` (TUF 1.0 role metadata).
+If our CI is compromised, publisher attestation alone passes.
 
 **Attended runs are not gated, and the split is by CALLER, not by a flag.**
 The risk here is *unattended* execution; an operator who types the update
@@ -144,3 +146,42 @@ def pick_pin_artifact(artifacts: list[dict[str, str]] | None) -> dict[str, str] 
         return None
     wheels = [a for a in artifacts if a["filename"].endswith(".whl")]
     return (wheels or artifacts)[0]
+
+
+def verify_pilot_artifact_origin(
+    policy_verdict: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Verify publisher/origin binding for a private pilot artifact (separate from eligibility).
+
+    A private pilot build is never published to public PyPI, so PEP 740 public
+    index provenance does not exist for it. Instead, origin authenticity is bound
+    to the verified TUF 1.0 targets metadata chain and exact wheel SHA-256 digest.
+    """
+    if not isinstance(policy_verdict, dict) or not policy_verdict.get("tuf_verified"):
+        return {
+            "ok": False,
+            "reason": "private pilot artifact lacks verified TUF publisher metadata",
+            "publisher": None,
+        }
+    art = policy_verdict.get("artifact")
+    if not isinstance(art, dict):
+        return {
+            "ok": False,
+            "reason": "private pilot policy carries no wheel artifact binding",
+            "publisher": None,
+        }
+    fname = str(art.get("filename") or "").strip()
+    digest = str(art.get("sha256") or "").strip()
+    url = str(art.get("url") or "").strip()
+    if not fname.endswith(".whl") or "/" in fname or "\\" in fname or not _SHA256.fullmatch(digest) or not url:
+        return {
+            "ok": False,
+            "reason": "private pilot artifact missing pinnable wheel filename, URL, or sha256",
+            "publisher": None,
+        }
+    return {
+        "ok": True,
+        "reason": f"private pilot artifact {fname} authenticated by signed TUF targets",
+        "publisher": {"kind": "private-pilot-tuf", "origin": art.get("origin")},
+        "artifacts": [{"filename": fname, "url": url, "sha256": digest}],
+    }

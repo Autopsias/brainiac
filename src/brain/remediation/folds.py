@@ -250,14 +250,15 @@ class BranchOutcome:
     #: exception here, keyed by its own ``quarantine-exhausted:*`` registry
     #: key. ``{owner key: [target paths]}``.
     exhausted: dict[str, list[str]] = field(default_factory=dict)
-    #: SPD-01 — this run's OWN measured spend. Every mechanical branch
-    #: (``sign_repair``, ``reguard``, ``extract_retry``) never sets this, so
-    #: its zero is a MEASURED zero (design-freeze (d), rule 2), not an
-    #: absence. Only a model-backed branch (``synthesis_retry``) ever reports
-    #: a nonzero figure, and only for its OWN re-fire — never the whole
-    #: night's synthesis spend, which is already recorded separately as
-    #: ``synthesis_cost_usd`` on the health record. No cap is enforced
-    #: anywhere on this figure (owner ruling: unlimited spend, trend-alerted).
+    #: SPD-01 / CONTROL-07 — this run's OWN measured spend. Every mechanical
+    #: branch (``sign_repair``, ``reguard``, ``extract_retry``) never sets this,
+    #: so its zero is a MEASURED zero (design-freeze (d), rule 2), not an
+    #: absence. Only a model-backed branch (``synthesis_retry``) ever reports a
+    #: nonzero figure, and only for its OWN re-fire — never the whole night's
+    #: synthesis spend (``synthesis_cost_usd``). Uncapped by default (trend-
+    #: alerted, zero behavioral change); an optional owner-set monthly limit in
+    #: ``brain.maintenance.spend_limit`` gates only automatic paid synthesis and
+    #: retries, never free repairs, and is never inferred from past costs.
     cost_usd: float = 0.0
     tokens: int = 0
 

@@ -189,6 +189,34 @@ def maintain_lock_path(vault: str | os.PathLike[str] | None = None) -> Path:
     concurrent run skips with a logged notice instead of racing the first."""
     return brain_runtime_dir(vault) / "maintain.lock"
 
+
+SPEND_LIMIT_DIR_ENV = "BRAIN_SPEND_LIMIT_DIR"
+
+
+def spend_limit_dir(vault: str | os.PathLike[str] | None = None) -> Path:
+    """Host-private shared directory for the optional monthly spending limit
+    config, atomic ledger, and cross-process lock (CONTROL-07).
+
+    Shared across ALL vaults on this host (not per-vault), proven outside
+    every VM-visible mount so an untrusted VM session cannot raise the cap or
+    erase settled/reserved charges. Fails closed with ``HostPathUnsafe`` if
+    the resolved directory is unsafe — never silently switches to a different
+    directory, which would hide an existing policy or ledger. Resolution only —
+    creation is the writer's job."""
+    override = os.environ.get(SPEND_LIMIT_DIR_ENV, "").strip()
+    target = Path(override).expanduser() if override else host_private_base() / "spend-limit"
+    return proven_off_all_mounts(target, vault, what="spend limit store")
+
+
+def spend_limit_state_path(vault: str | os.PathLike[str] | None = None) -> Path:
+    """Host-private shared atomic monthly spending policy and ledger file."""
+    return spend_limit_dir(vault) / "state.json"
+
+
+def spend_limit_lock_path(vault: str | os.PathLike[str] | None = None) -> Path:
+    """Host-private cross-process lock serializing spending state mutations."""
+    return spend_limit_dir(vault) / "ledger.lock"
+
 # Host-private / per-surface path resolution lives in config_hostpaths.py
 # since the 2026-08-16 size ratchet; re-exported so every `brain.config.<name>`
 # caller is unchanged.

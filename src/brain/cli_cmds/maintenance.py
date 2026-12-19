@@ -356,6 +356,16 @@ def _render_maintain(res: dict, maint: Any) -> str:
 
 
 def _run_maintain(args, ctx) -> int:
+    if getattr(args, "spend_limit", None) is not None or getattr(args, "spend_limit_status", False):
+        from .. import config as cfg
+        from ..maintenance import spend_limit as sl
+        try:
+            st = sl.set_limit(args.spend_limit) if args.spend_limit is not None else sl.status()
+        except (sl.SpendLimitError, cfg.HostPathUnsafe) as exc:
+            _emit({"error": "invalid_spend_limit", "detail": str(exc)} if args.json else str(exc), args.json)
+            return 2
+        _emit(st if args.json else None, args.json, None if args.json else sl.render_status_text(st))
+        return 0
     core = ctx.core
     parsed_date = None
     if args.date:

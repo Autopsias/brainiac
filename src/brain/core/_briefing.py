@@ -358,7 +358,13 @@ class CoreBriefingService(CoreBound):
         _write_brief_file(dated, html_text)
         _write_brief_file(latest, html_text)
         return {"path": str(dated), "latest_path": str(latest), "bytes": len(html_text)}
-    def health_report(self, *, today: Any = None, days: int | None = None) -> dict[str, Any]:
+    def health_report(
+        self,
+        *,
+        today: Any = None,
+        days: int | None = None,
+        include_path: bool = True,
+    ) -> dict[str, Any]:
         """Render + write the static HTML health report (``brain
         health-report``) to ``.brain/brief/health-latest.html`` — a single
         colored verdict (HEALTHY/DEGRADED/BROKEN) + an "act now" list +
@@ -369,8 +375,10 @@ class CoreBriefingService(CoreBound):
         ``brain.reports.healthreport`` for the render contract.
 
         When ``days`` is given (e.g. ``--days 30``), renders the local
-        counts-only window report (FIELD-17) instead, preserving default
-        behavior when ``days`` is omitted."""
+        counts-only window report (FIELD-17 / ACCEPT-12) instead, preserving
+        default behavior when ``days`` is omitted. Passing
+        ``include_path=False`` omits the vault filesystem ``path`` from the
+        returned envelope while still rendering the HTML file locally."""
         from ..reports import healthreport as hr
 
         self._host._require_host("render the health report")
@@ -384,17 +392,26 @@ class CoreBriefingService(CoreBound):
             html_text = hr.render_month_report_html(data)
             path = out_dir / f"health-report-{days}d.html"
             _write_brief_file(path, html_text)
-            return {
-                "path": str(path),
+            payload: dict[str, Any] = {
                 "verdict": data["verdict"],
                 "act_now": [],
                 "month_report": data,
+                "report_rendered": True,
             }
+            if include_path:
+                payload["path"] = str(path)
+            return payload
         data = hr.collect_health_report_data(self._host, today=today)
         html_text = hr.render_health_report_html(data)
         path = out_dir / "health-latest.html"
         _write_brief_file(path, html_text)
-        return {"path": str(path), "verdict": data["verdict"], "act_now": data["act_now"]}
+        default_payload: dict[str, Any] = {
+            "verdict": data["verdict"],
+            "act_now": data["act_now"],
+        }
+        if include_path:
+            default_payload["path"] = str(path)
+        return default_payload
     def graph_report(self, *, today: Any = None) -> dict[str, Any]:
         """Render + write the static HTML graph explorer (``brain
         graph-report``) to ``.brain/graph/graph-explorer.html`` — a

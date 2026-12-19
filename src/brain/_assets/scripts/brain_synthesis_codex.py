@@ -35,6 +35,10 @@ try:
 except ImportError:  # an installed engine with the flat layout (0.22.1 and older)
     maintain_state_store = importlib.import_module("brain.maintain_state_store")
 try:
+    from brain.maintenance import spend_limit as spend_limit_mod
+except ImportError:
+    spend_limit_mod = None
+try:
     from brain.maintenance.watchdog import SYNTHESIS_OUTCOMES
 except ImportError:
     try:
@@ -175,7 +179,18 @@ def make_packet(args, core):
                        "provided": len(sources)}, "egress_cap": args.max_tier}
 
 
-def codex_command(args, folder):
+def _codex_supports_budget_flag(codex_bin):
+    """Detect whether ``codex exec --help`` advertises a provider-enforced ``--max-budget-usd`` cap."""
+    try:
+        proc = subprocess.run([str(codex_bin), "exec", "--help"],
+                              capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    text = f"{proc.stdout}\n{proc.stderr}"
+    return bool(re.search(r"(?:^|[\s\[])--max-budget-usd(?:[\s=,\]]|$)", text))
+
+
+def codex_command(args, folder, *, max_budget_usd=None):
     command = [str(args.codex_bin), "exec", "--ignore-user-config", "--ignore-rules",
                "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
                "--cd", str(folder), "--json", "--color", "never",
@@ -188,11 +203,13 @@ def codex_command(args, folder):
         command.extend(["--disable", feature])
     if args.model:
         command.extend(["--model", args.model])
+    if max_budget_usd is not None:
+        command.extend(["--max-budget-usd", str(max_budget_usd)])
     command.append("-")
     return command
 
 
-def run_model(args, packet, run_dir):
+def run_model(args, packet, run_dir, *, max_budget_usd=None):
     # A temporary directory outside any project avoids project instructions/config.
     # No credential is copied. Saved Codex login remains handled by Codex itself.
     with tempfile.TemporaryDirectory(prefix="brainiac-synthesis-") as temp:
@@ -205,7 +222,8 @@ def run_model(args, packet, run_dir):
         # No BRAIN_* key, role, or vault variable is inherited by the model.
         started = time.monotonic()
         with (run_dir / "events.jsonl").open("w") as events, (run_dir / "codex.stderr.log").open("w") as errors:
-            process = subprocess.Popen(codex_command(args, folder), env=env, stdin=subprocess.PIPE,
+            cmd = codex_command(args, folder, max_budget_usd=max_budget_usd)
+            process = subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE,
                                        stdout=events, stderr=errors, text=True, start_new_session=True)
             try:
                 process.communicate(prompt, timeout=args.timeout)
@@ -234,9 +252,15 @@ def run_model(args, packet, run_dir):
             raise ValueError("Codex reported a failed turn; refuse commit")
         if event.get("type") == "turn.completed":
             usage = event.get("usage")
+    in_tok = (usage or {}).get("input_tokens")
+    out_tok = (usage or {}).get("output_tokens")
+    inv_usd = (usage or {}).get("total_cost_usd")
     return response, {"duration_s": round(time.monotonic() - started, 1),
                       "tokens": sum(v for k, v in (usage or {}).items()
                                     if k in {"input_tokens", "output_tokens"} and isinstance(v, int)) or None,
+                      "input_tokens": in_tok if isinstance(in_tok, int) and not isinstance(in_tok, bool) else None,
+                      "output_tokens": out_tok if isinstance(out_tok, int) and not isinstance(out_tok, bool) else None,
+                      "invoice_usd": inv_usd if isinstance(inv_usd, (int, float)) and not isinstance(inv_usd, bool) else None,
                       "est_cost_usd": None}
 
 
@@ -386,6 +410,30 @@ def require_complete_index(args, core):
         raise ValueError("Index has chunks without semantic vectors; refuse synthesis")
 
 
+def _reserve_codex_spend(args):
+    """Enforce optional monthly spending limit before Codex dispatch (fail closed).
+
+    Requires a provider-enforced total dollar cap (``--max-budget-usd``) whenever
+    a spending limit is active so both input and output charges are bounded by the
+    provider. Output-only flags or byte heuristics never authorize dispatch."""
+    if spend_limit_mod is None:
+        return {"allowed": False, "enforced": True, "reason": "spend-limit-unavailable",
+                "detail": "Spending limit module unavailable; pausing automatic paid synthesis while free maintenance continues.",
+                "op_id": None}, {}
+    codex_bin = getattr(args, "codex_bin", None)
+    has_budget = _codex_supports_budget_flag(codex_bin) if codex_bin else False
+    gate = spend_limit_mod.reserve_budget_run(
+        provider="codex",
+        action="weekly-synthesis",
+        vault=args.vault,
+        supports_budget_flag=has_budget,
+        requested_bound_usd=os.environ.get("BRAIN_SYNTHESIS_MAX_BUDGET_USD", "").strip() or None,
+        op_id=os.environ.get("BRAIN_SYNTHESIS_OP_ID", "").strip() or None,
+    )
+    caps = {"max_budget_usd": gate["reserved_usd"]} if gate.get("allowed") and gate.get("enforced") else {}
+    return gate, caps
+
+
 def production_run(args, run_dir, outcome):
     # Take a stable packet, but never hold the writer lock during model work.
     with vault_writer_lock(args.vault, verb="codex-synthesis-packet", timeout=LOCK_WAIT_S):
@@ -401,7 +449,15 @@ def production_run(args, run_dir, outcome):
     if not packet["sources"]:
         outcome.update(rc=0, counts=packet["counts"], summary="No eligible unlinked sources at the configured tier")
         return
-    response, usage = run_model(args, packet, run_dir)
+    gate, model_caps = _reserve_codex_spend(args)
+    if not gate["allowed"]:
+        outcome.update(rc=78, paused=True, spend_limit=gate, counts=packet["counts"])
+        return
+    response, usage = run_model(args, packet, run_dir, **model_caps)
+    if gate.get("enforced") and gate.get("op_id") and spend_limit_mod is not None:
+        res = spend_limit_mod.settle(gate["op_id"], usage.get("invoice_usd"))
+        if res.get("settled") and res.get("actual_usd") is not None:
+            usage["est_cost_usd"] = round(float(res["actual_usd"]), 6)
     notes = validate_response(response, packet, args.note_budget)
     outcome.update(usage, counts=packet["counts"], summary=response["summary"],
                    action_required=response["action_required"])
@@ -463,8 +519,8 @@ def main():
     except Exception as exc:  # noqa: BLE001 — records rc=1 session-failed with the error, then result.json is still written
         outcome.update(rc=1, outcome="session-failed", error=f"{type(exc).__name__}: {exc}")
     atomic_json(run_dir / "result.json", outcome)
-    # A dry-run/smoke test must never earn the production watchdog heartbeat.
-    if not args.smoke_test and not args.dry_run:
+    # A dry-run/smoke test or spend-limit pause must never write an unknown outcome.
+    if not args.smoke_test and not args.dry_run and not outcome.get("paused"):
         outcome.setdefault("outcome", "ok" if outcome["rc"] == 0 else "session-failed")
         update_state(args, outcome)
     # Numbers only: summary/action_required/error carry vault-derived text and

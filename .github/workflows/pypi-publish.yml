@@ -49,8 +49,8 @@ on:
         type: choice
         options: [testpypi, pypi]
       ref:
-        description: "Tag or commit to build (default: this branch)"
-        required: false
+        description: "Stable release tag vX.Y.Z to publish (required for manual dispatch)"
+        required: true
         type: string
 
 permissions:
@@ -68,25 +68,132 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Checkout
+      # Pin the trusted verifier to an immutable commit SHA from out-of-band
+      # Actions variables — never the repository's default branch, because
+      # phase_public_git replaces that branch with the candidate export before
+      # pushing the release tag.
+      - name: Validate trusted verifier pin
+        id: verifier_pin
+        shell: bash
+        env:
+          VERIFIER_REPO: ${{ vars.RELEASE_VERIFIER_REPOSITORY || github.repository }}
+          VERIFIER_SHA: ${{ vars.RELEASE_VERIFIER_SHA }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERIFIER_REPO" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9_.-]+$ ]] || [[ "$VERIFIER_REPO" == */. ]] || [[ "$VERIFIER_REPO" == */.. ]]; then
+            echo "::error::invalid RELEASE_VERIFIER_REPOSITORY: ${VERIFIER_REPO}" >&2
+            exit 1
+          fi
+          if [[ ! "$VERIFIER_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::RELEASE_VERIFIER_SHA must be a pinned 40-hex commit SHA" >&2
+            exit 1
+          fi
+          echo "repo=${VERIFIER_REPO}" >> "$GITHUB_OUTPUT"
+          echo "sha=${VERIFIER_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout trusted verifier
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          repository: ${{ steps.verifier_pin.outputs.repo }}
+          ref: ${{ steps.verifier_pin.outputs.sha }}
+          path: _trusted_verifier
+          fetch-depth: 1
           persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Stage trusted verifier outside workspace
+        shell: bash
+        env:
+          VERIFIER_SHA: ${{ steps.verifier_pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          actual_sha="$(git -C _trusted_verifier rev-parse --verify HEAD)"
+          if [ "$actual_sha" != "$VERIFIER_SHA" ]; then
+            echo "::error::trusted verifier HEAD ${actual_sha} != pinned ${VERIFIER_SHA}" >&2
+            exit 1
+          fi
+          rm -rf _trusted_verifier/.git
+          rm -rf "${RUNNER_TEMP}/trusted-verifier"
+          mv _trusted_verifier "${RUNNER_TEMP}/trusted-verifier"
+
+      # Deliberately NOT `ref: ${{ inputs.ref }}`. Validate the tag strictly
+      # against ^v[0-9]+\.[0-9]+\.[0-9]+$ before checking it out so neither
+      # prerelease/pilot tags nor arbitrary refs can reach the build.
+      - name: Checkout candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Select and validate stable tag
+        id: tag
+        shell: bash
+        env:
+          REF_NAME_RAW: ${{ inputs.ref || github.ref_name }}
+          VERIFIER_REPO: ${{ steps.verifier_pin.outputs.repo }}
+          VERIFIER_SHA: ${{ steps.verifier_pin.outputs.sha }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REF_NAME_RAW" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::refusing non-stable tag (expected ^v[0-9]+\.[0-9]+\.[0-9]+$): ${REF_NAME_RAW}" >&2
+            exit 1
+          fi
+          candidate_sha="$(git rev-parse --verify "refs/tags/${REF_NAME_RAW}^{commit}")"
+          v_repo_low="$(printf '%s' "$VERIFIER_REPO" | tr '[:upper:]' '[:lower:]')"
+          g_repo_low="$(printf '%s' "$GITHUB_REPO" | tr '[:upper:]' '[:lower:]')"
+          if [ "$v_repo_low" = "$g_repo_low" ] && [ "$VERIFIER_SHA" = "$candidate_sha" ]; then
+            echo "::error::refusing candidate commit ${candidate_sha} as its own trusted verifier" >&2
+            exit 1
+          fi
+          git checkout --quiet "refs/tags/${REF_NAME_RAW}"
+          rm -rf dist
+          echo "ref_name=${REF_NAME_RAW}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
 
-      - name: Build
-        # Pinned exactly: tools/check_workflow_supply_chain.py rejects an
-        # unpinned install, and this job's output is what the privileged job
-        # below uploads to a public index.
+      - name: Verify pilot approval before build
+        id: approval
+        shell: bash
+        env:
+          REF_NAME: ${{ steps.tag.outputs.ref_name }}
+          BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY: ${{ vars.PILOT_APPROVAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY: ${{ vars.RELEASE_WITHDRAWAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_DECISION: ${{ vars.RELEASE_WITHDRAWAL_DECISION }}
         run: |
           set -euo pipefail
-          python -m pip install build==1.5.0
-          python -m build
+          verifier="${RUNNER_TEMP}/trusted-verifier"
+          epoch=$(python -I "$verifier"/tools/release_promotion.py verify-workflow \
+            --workflow pypi \
+            --tag "$REF_NAME" \
+            --repo-root . \
+            --approval packaging/release/pilot-approval.json \
+            --public-key-env BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY \
+            --withdrawal-key-env BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY \
+            --withdrawal-decision-env BRAINIAC_RELEASE_WITHDRAWAL_DECISION \
+            --print-source-date-epoch)
+          echo "source_date_epoch=${epoch}" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        # Pinned exactly: tools/check_workflow_supply_chain.py rejects an
+        # unpinned install, and this job's output is verified against the exact
+        # pilot-approved wheel/sdist SHA-256 digests before Upload dist.
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.approval.outputs.source_date_epoch }}
+        run: |
+          set -euo pipefail
+          verifier="${RUNNER_TEMP}/trusted-verifier"
+          python -m pip install build==1.5.0 setuptools==80.9.0
+          python -m build --no-isolation
+          python -I "$verifier"/tools/release_promotion.py canonicalize-dist \
+            --dist-dir dist \
+            --approval packaging/release/pilot-approval.json
 
       - name: Show what was built
         # A publish job that uploads an empty dist/ would otherwise succeed
@@ -98,13 +205,34 @@ jobs:
           test "$(ls dist/*.whl | wc -l)" -eq 1 || { echo "::error::expected exactly one wheel"; exit 1; }
           test "$(ls dist/*.tar.gz | wc -l)" -eq 1 || { echo "::error::expected exactly one sdist"; exit 1; }
 
+      - name: Verify built artifacts match pilot approval
+        shell: bash
+        env:
+          REF_NAME: ${{ steps.tag.outputs.ref_name }}
+          BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY: ${{ vars.PILOT_APPROVAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY: ${{ vars.RELEASE_WITHDRAWAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_DECISION: ${{ vars.RELEASE_WITHDRAWAL_DECISION }}
+        run: |
+          set -euo pipefail
+          verifier="${RUNNER_TEMP}/trusted-verifier"
+          python -I "$verifier"/tools/release_promotion.py verify-workflow \
+            --workflow pypi \
+            --tag "$REF_NAME" \
+            --repo-root . \
+            --approval packaging/release/pilot-approval.json \
+            --public-key-env BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY \
+            --withdrawal-key-env BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY \
+            --withdrawal-decision-env BRAINIAC_RELEASE_WITHDRAWAL_DECISION \
+            --dist-dir dist
+
       - name: Check clean-room dist excludes private files
         # Clean-room boundary gate: the public artifact excludes private runbooks,
         # COS extraction docs/records, tests, and any legacy COS imports.
         # Stdlib only; it installs nothing.
         run: |
           set -euo pipefail
-          python tools/check_cleanroom_dist.py --dist dist/*
+          verifier="${RUNNER_TEMP}/trusted-verifier"
+          python -I "$verifier"/tools/check_cleanroom_dist.py --dist dist/*
 
       - name: Upload dist
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -121,6 +249,84 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Validate trusted verifier pin
+        id: verifier_pin
+        shell: bash
+        env:
+          VERIFIER_REPO: ${{ vars.RELEASE_VERIFIER_REPOSITORY || github.repository }}
+          VERIFIER_SHA: ${{ vars.RELEASE_VERIFIER_SHA }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERIFIER_REPO" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9_.-]+$ ]] || [[ "$VERIFIER_REPO" == */. ]] || [[ "$VERIFIER_REPO" == */.. ]]; then
+            echo "::error::invalid RELEASE_VERIFIER_REPOSITORY: ${VERIFIER_REPO}" >&2
+            exit 1
+          fi
+          if [[ ! "$VERIFIER_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::RELEASE_VERIFIER_SHA must be a pinned 40-hex commit SHA" >&2
+            exit 1
+          fi
+          echo "repo=${VERIFIER_REPO}" >> "$GITHUB_OUTPUT"
+          echo "sha=${VERIFIER_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout trusted verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.verifier_pin.outputs.repo }}
+          ref: ${{ steps.verifier_pin.outputs.sha }}
+          path: _trusted_verifier
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Stage trusted verifier outside workspace
+        shell: bash
+        env:
+          VERIFIER_SHA: ${{ steps.verifier_pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          actual_sha="$(git -C _trusted_verifier rev-parse --verify HEAD)"
+          if [ "$actual_sha" != "$VERIFIER_SHA" ]; then
+            echo "::error::trusted verifier HEAD ${actual_sha} != pinned ${VERIFIER_SHA}" >&2
+            exit 1
+          fi
+          rm -rf _trusted_verifier/.git
+          rm -rf "${RUNNER_TEMP}/trusted-verifier"
+          mv _trusted_verifier "${RUNNER_TEMP}/trusted-verifier"
+
+      - name: Checkout candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Select and validate stable tag
+        id: tag
+        shell: bash
+        env:
+          REF_NAME_RAW: ${{ inputs.ref || github.ref_name }}
+          VERIFIER_REPO: ${{ steps.verifier_pin.outputs.repo }}
+          VERIFIER_SHA: ${{ steps.verifier_pin.outputs.sha }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REF_NAME_RAW" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::refusing non-stable tag (expected ^v[0-9]+\.[0-9]+\.[0-9]+$): ${REF_NAME_RAW}" >&2
+            exit 1
+          fi
+          candidate_sha="$(git rev-parse --verify "refs/tags/${REF_NAME_RAW}^{commit}")"
+          v_repo_low="$(printf '%s' "$VERIFIER_REPO" | tr '[:upper:]' '[:lower:]')"
+          g_repo_low="$(printf '%s' "$GITHUB_REPO" | tr '[:upper:]' '[:lower:]')"
+          if [ "$v_repo_low" = "$g_repo_low" ] && [ "$VERIFIER_SHA" = "$candidate_sha" ]; then
+            echo "::error::refusing candidate commit ${candidate_sha} as its own trusted verifier" >&2
+            exit 1
+          fi
+          git checkout --quiet "refs/tags/${REF_NAME_RAW}"
+          rm -rf dist
+          echo "ref_name=${REF_NAME_RAW}" >> "$GITHUB_OUTPUT"
+
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -131,6 +337,26 @@ jobs:
         with:
           name: dist
           path: dist/
+
+      - name: Re-verify downloaded dist against pilot approval
+        shell: bash
+        env:
+          REF_NAME: ${{ steps.tag.outputs.ref_name }}
+          BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY: ${{ vars.PILOT_APPROVAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY: ${{ vars.RELEASE_WITHDRAWAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_DECISION: ${{ vars.RELEASE_WITHDRAWAL_DECISION }}
+        run: |
+          set -euo pipefail
+          verifier="${RUNNER_TEMP}/trusted-verifier"
+          python -I "$verifier"/tools/release_promotion.py verify-workflow \
+            --workflow pypi \
+            --tag "$REF_NAME" \
+            --repo-root . \
+            --approval packaging/release/pilot-approval.json \
+            --public-key-env BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY \
+            --withdrawal-key-env BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY \
+            --withdrawal-decision-env BRAINIAC_RELEASE_WITHDRAWAL_DECISION \
+            --dist-dir dist
 
       - name: Verify built wheel in clean venv
         # Cleanroom-safe smoke verification of the built wheel in an isolated
@@ -198,16 +424,119 @@ jobs:
     # this file.
     environment: ${{ inputs.target || 'pypi' }}
     permissions:
-      # Mandatory for Trusted Publishing: it is how this job proves its
-      # identity to the index. Held at JOB level, not workflow level, so the
-      # build job above never carries it.
+      # Read-only checkout lets this job run the SHA-pinned verifier right after
+      # environment approval and immediately before upload. `id-token: write` is
+      # mandatory for Trusted Publishing and is held ONLY on this job.
+      contents: read
       id-token: write
     steps:
+      # Re-verify AFTER `verify` smoke tests AND AFTER any `environment` manual
+      # approval wait so a withdrawal issued during the wait stops the upload.
+      # NOTE: this job installs NOTHING — only preinstalled `python3 -I` runs
+      # the SHA-pinned stdlib verifier outside the candidate workspace.
+      - name: Validate trusted verifier pin
+        id: verifier_pin
+        shell: bash
+        env:
+          VERIFIER_REPO: ${{ vars.RELEASE_VERIFIER_REPOSITORY || github.repository }}
+          VERIFIER_SHA: ${{ vars.RELEASE_VERIFIER_SHA }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERIFIER_REPO" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9_.-]+$ ]] || [[ "$VERIFIER_REPO" == */. ]] || [[ "$VERIFIER_REPO" == */.. ]]; then
+            echo "::error::invalid RELEASE_VERIFIER_REPOSITORY: ${VERIFIER_REPO}" >&2
+            exit 1
+          fi
+          if [[ ! "$VERIFIER_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::RELEASE_VERIFIER_SHA must be a pinned 40-hex commit SHA" >&2
+            exit 1
+          fi
+          echo "repo=${VERIFIER_REPO}" >> "$GITHUB_OUTPUT"
+          echo "sha=${VERIFIER_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout trusted verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.verifier_pin.outputs.repo }}
+          ref: ${{ steps.verifier_pin.outputs.sha }}
+          path: _trusted_verifier
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Stage trusted verifier outside workspace
+        shell: bash
+        env:
+          VERIFIER_SHA: ${{ steps.verifier_pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          actual_sha="$(git -C _trusted_verifier rev-parse --verify HEAD)"
+          if [ "$actual_sha" != "$VERIFIER_SHA" ]; then
+            echo "::error::trusted verifier HEAD ${actual_sha} != pinned ${VERIFIER_SHA}" >&2
+            exit 1
+          fi
+          rm -rf _trusted_verifier/.git
+          rm -rf "${RUNNER_TEMP}/trusted-verifier"
+          mv _trusted_verifier "${RUNNER_TEMP}/trusted-verifier"
+
+      - name: Checkout candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Select and validate stable tag
+        id: tag
+        shell: bash
+        env:
+          REF_NAME_RAW: ${{ inputs.ref || github.ref_name }}
+          VERIFIER_REPO: ${{ steps.verifier_pin.outputs.repo }}
+          VERIFIER_SHA: ${{ steps.verifier_pin.outputs.sha }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REF_NAME_RAW" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::refusing non-stable tag (expected ^v[0-9]+\.[0-9]+\.[0-9]+$): ${REF_NAME_RAW}" >&2
+            exit 1
+          fi
+          candidate_sha="$(git rev-parse --verify "refs/tags/${REF_NAME_RAW}^{commit}")"
+          v_repo_low="$(printf '%s' "$VERIFIER_REPO" | tr '[:upper:]' '[:lower:]')"
+          g_repo_low="$(printf '%s' "$GITHUB_REPO" | tr '[:upper:]' '[:lower:]')"
+          if [ "$v_repo_low" = "$g_repo_low" ] && [ "$VERIFIER_SHA" = "$candidate_sha" ]; then
+            echo "::error::refusing candidate commit ${candidate_sha} as its own trusted verifier" >&2
+            exit 1
+          fi
+          git checkout --quiet "refs/tags/${REF_NAME_RAW}"
+          rm -rf dist
+          echo "ref_name=${REF_NAME_RAW}" >> "$GITHUB_OUTPUT"
+
       - name: Download dist
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist/
+
+      - name: Verify pilot approval and current withdrawal before publish
+        shell: bash
+        env:
+          REF_NAME: ${{ steps.tag.outputs.ref_name }}
+          BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY: ${{ vars.PILOT_APPROVAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY: ${{ vars.RELEASE_WITHDRAWAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_DECISION: ${{ vars.RELEASE_WITHDRAWAL_DECISION }}
+        run: |
+          set -euo pipefail
+          verifier="${RUNNER_TEMP}/trusted-verifier"
+          python3 -I "$verifier"/tools/release_promotion.py verify-workflow \
+            --workflow pypi \
+            --tag "$REF_NAME" \
+            --repo-root . \
+            --approval packaging/release/pilot-approval.json \
+            --public-key-env BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY \
+            --withdrawal-key-env BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY \
+            --withdrawal-decision-env BRAINIAC_RELEASE_WITHDRAWAL_DECISION \
+            --dist-dir dist
 
       # NOTE: this job deliberately installs NOTHING. Everything it needs comes
       # from the pinned action below. An unpinned install in a job holding

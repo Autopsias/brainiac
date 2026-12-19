@@ -184,9 +184,12 @@ def _run_brain_json(brain_exe: str, vault: str, *args: str) -> tuple[dict | None
     except (OSError, subprocess.TimeoutExpired) as exc:
         return None, f"{type(exc).__name__}: {exc}"
     try:
-        return json.loads(proc.stdout), None
+        parsed = json.loads(proc.stdout)
     except ValueError:
         return None, (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()[:500]
+    if not isinstance(parsed, dict):
+        return None, f"expected JSON object, got {type(parsed).__name__}"
+    return parsed, None
 
 
 # ---------------------------------------------------------------------------
@@ -298,8 +301,162 @@ def _hot_queue_tail(vault: Path, n: int = HOT_QUEUE_TAIL_ENTRIES) -> list[str]:
     return dates[-n:]
 
 
-def _surface_problems(doctor: Any, doctor_err: str, status: Any,
-                      status_err: str) -> list[tuple[str, str, str]]:
+_CARE_CLASSES = frozenset({
+    "silent", "informational", "retryable",
+    "exhausted", "consent_required", "trust_failure",
+})
+_QUIET_CARE_CLASSES = frozenset({"silent", "informational", "retryable"})
+_ACTIONABLE_CARE_CLASSES = _CARE_CLASSES - _QUIET_CARE_CLASSES
+
+
+def _is_exact_zero(value: Any) -> bool:
+    """True only for exact integer 0 (never bool, float, str, None, or containers)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value == 0
+
+
+def _is_proven_inactive_capture(raw: Any) -> bool:
+    """True only when a stale capture ledger explicitly proves zero failures."""
+    if not isinstance(raw, dict):
+        return False
+    cap = raw.get("capture")
+    if not isinstance(cap, dict) or cap.get("state") != "stale":
+        return False
+    return (
+        _is_exact_zero(cap.get("failures"))
+        and _is_exact_zero(cap.get("consecutive_failures"))
+        and ("configuration_errors" not in cap or _is_exact_zero(cap.get("configuration_errors")))
+    )
+
+
+def _is_capture_stale_row(row: dict[str, Any]) -> bool:
+    surface = row.get("surface")
+    if not isinstance(surface, str) or "Host query capture ledger" not in surface:
+        return False
+    if row.get("status") == "stale":
+        return True
+    raw = row.get("raw")
+    cap = raw.get("capture") if isinstance(raw, dict) else None
+    return isinstance(cap, dict) and cap.get("state") == "stale"
+
+
+def _classify_doctor_row_fallback(row: dict[str, Any]) -> str:
+    raw = row.get("raw") if isinstance(row.get("raw"), dict) else {}
+    explicit = raw.get("care_class")
+    if isinstance(explicit, str) and explicit in _CARE_CLASSES:
+        return explicit
+    status = row.get("status")
+    surface = row.get("surface") if isinstance(row.get("surface"), str) else ""
+    if status == "current":
+        return "silent"
+    if status in ("unmanaged", "not-detectable", "warn"):
+        return "informational"
+    if status == "manual-required":
+        return "informational" if raw.get("action_needed") is False else "consent_required"
+    if "Audit content drift" in surface or "key store" in surface.lower():
+        return "trust_failure"
+    if "Quarantined drops" in surface:
+        return "consent_required"
+    return "exhausted"
+
+
+def _classify_doctor_row(row: Any) -> str:
+    """Match ``brain.alerts.care.classify_doctor_row`` with fail-closed validation.
+
+    Enforces exact-integer zero-failure proof before downgrading a stale capture
+    row and rejects unrecognized classifier outputs, so an older host package
+    with permissive coercion can never hide a malformed capture counter.
+    """
+    if not isinstance(row, dict) or not isinstance(row.get("status"), str):
+        return "exhausted"
+    if _is_capture_stale_row(row):
+        if _is_proven_inactive_capture(row.get("raw")):
+            return "informational"
+        raw = row.get("raw")
+        explicit = raw.get("care_class") if isinstance(raw, dict) else None
+        return explicit if isinstance(explicit, str) and explicit in _ACTIONABLE_CARE_CLASSES else "exhausted"
+    try:
+        from brain.alerts.care import classify_doctor_row as _host_classify  # noqa: PLC0415
+
+        result = _host_classify(row)
+    except Exception:  # noqa: BLE001 — fallback when running without brain.alerts.care
+        return _classify_doctor_row_fallback(row)
+    return result if isinstance(result, str) and result in _CARE_CLASSES else "exhausted"
+
+
+def _informational_rows(doctor: Any) -> list[str]:
+    """Non-actionable notices worth showing without degrading the verdict."""
+    if not isinstance(doctor, dict):
+        return []
+    rows = doctor.get("rows")
+    if not isinstance(rows, list):
+        return []
+    notes: list[str] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        care_class = _classify_doctor_row(row)
+        if care_class != "informational":
+            continue
+        status = row.get("status")
+        raw = row.get("raw") if isinstance(row.get("raw"), dict) else {}
+        if status == "unmanaged" or raw.get("inactive") or (
+            status == "stale" and "Host query capture ledger" in str(row.get("surface") or "")
+        ):
+            notes.append(f"{row.get('surface', '<unknown>')}: {row.get('detail', '')}")
+    return notes
+
+
+def _doctor_row_problems(doctor: Any) -> list[tuple[str, str, str]]:
+    if doctor is None:
+        return []
+    if not isinstance(doctor, dict):
+        return [("broken", "malformed brain doctor payload",
+                 "check `brain doctor --json` manually for the raw output")]
+    if "rows" in doctor and not isinstance(doctor["rows"], list):
+        return [("degraded", "malformed brain doctor rows payload",
+                 "see `brain doctor --json` for detail")]
+    problems: list[tuple[str, str, str]] = []
+    for row in doctor.get("rows") or []:
+        if not isinstance(row, dict):
+            problems.append((
+                "degraded", "malformed doctor row",
+                "see `brain doctor --json` for detail"))
+            continue
+        if _classify_doctor_row(row) not in _QUIET_CARE_CLASSES:
+            problems.append((
+                "degraded", f"{row.get('surface', '<unknown>')}: {row.get('detail', '')}",
+                row.get("remediation") or "see `brain doctor --json` for detail"))
+    return problems
+
+
+def _heartbeat_problems(status: Any) -> list[tuple[str, str, str]]:
+    if status is None:
+        return []
+    if not isinstance(status, dict):
+        return [("broken", "malformed brain status payload",
+                 "check `brain status --json` manually for the raw output")]
+    hb = status.get("maintain_heartbeat")
+    if hb is None:
+        return []
+    if not isinstance(hb, dict):
+        return [("degraded", "malformed maintain heartbeat payload",
+                 "check `brain status --json` for detail")]
+    if hb.get("status") == "repeated_failures":
+        return [(
+            "broken",
+            f"maintain heartbeat: repeated failures in {hb.get('repeated_failure_branches')}",
+            "check `~/.brain/logs` / launchctl for the brain-nightly task, "
+            "then re-run `brain maintain` manually")]
+    if hb.get("status") == "stale":
+        return [(
+            "degraded", f"maintain heartbeat: stale branch(es) {hb.get('stale_branches')}",
+            "confirm the brain-nightly scheduled task is still registered "
+            "(`brain doctor`), then re-run `brain maintain` manually")]
+    return []
+
+
+def _surface_problems(doctor: Any, doctor_err: str | None, status: Any,
+                      status_err: str | None) -> list[tuple[str, str, str]]:
     """Doctor/status error rows + heartbeat findings, as report problems."""
     problems: list[tuple[str, str, str]] = []
     if doctor_err:
@@ -308,25 +465,8 @@ def _surface_problems(doctor: Any, doctor_err: str, status: Any,
     if status_err:
         problems.append(("broken", f"brain status failed: {status_err}",
                          "check `brain status` manually for the raw error"))
-    if doctor:
-        for row in doctor.get("rows", []):
-            if row.get("status") in ("stale", "unmanaged"):
-                problems.append((
-                    "degraded", f"{row['surface']}: {row['detail']}",
-                    row.get("remediation") or "see `brain doctor --json` for detail"))
-    if status:
-        hb = status.get("maintain_heartbeat") or {}
-        if hb.get("status") == "repeated_failures":
-            problems.append((
-                "broken",
-                f"maintain heartbeat: repeated failures in {hb.get('repeated_failure_branches')}",
-                "check `~/.brain/logs` / launchctl for the brain-nightly task, "
-                "then re-run `brain maintain` manually"))
-        elif hb.get("status") == "stale":
-            problems.append((
-                "degraded", f"maintain heartbeat: stale branch(es) {hb.get('stale_branches')}",
-                "confirm the brain-nightly scheduled task is still registered "
-                "(`brain doctor`), then re-run `brain maintain` manually"))
+    problems.extend(_doctor_row_problems(doctor))
+    problems.extend(_heartbeat_problems(status))
     return problems
 
 
@@ -380,10 +520,11 @@ def build_vault_report(brain_exe: str, vault_path: str, m: Any, maintenance_sour
     report["doctor"] = doctor
     report["status"] = status
     report["problems"].extend(_surface_problems(doctor, doctor_err, status, status_err))
+    report["informational"] = _informational_rows(doctor)
 
-    if status:
+    if isinstance(status, dict):
         pending = status.get("pending_drafts")
-        if isinstance(pending, (int, float)) and pending > 0:
+        if isinstance(pending, (int, float)) and not isinstance(pending, bool) and pending > 0:
             report["pending_drafts"] = pending
 
     if m is None:
@@ -404,8 +545,11 @@ def _trend_remediation(metric: str) -> str:
                    "to see the blocked item's detail",
         "selftest_ms": "index/search latency regressed — consider `brain rebuild` "
                        "or check disk/CPU load on the host",
-        "quarantine": "quarantine is growing faster than usual — run the "
-                     "`vault-ingestion` skill or inspect `inbox/_quarantine/` directly",
+        "quarantine": "quarantine is growing faster than usual — inspect "
+                     "`vault/inbox/_quarantine/` and its `.reason.txt` sidecars, "
+                     "keep originals intact (save an unlocked copy for encrypted "
+                     "files or install local OCR for scans), move readable files "
+                     "back to `inbox/`, run `brain sync`, and confirm with `brain doctor`",
         "golden_score": "retrieval quality regressed — run the `autoresearch` skill "
                         "or review recent promotions/curation findings",
     }.get(metric, "see `brain maintain --json` for detail")
@@ -439,11 +583,12 @@ def render_vault(report: dict) -> str:
     lines.append(_row_text("synthesis_$", d["synthesis_cost_usd"]))
     lines.append("")
 
-    status = report.get("status") or {}
-    hb = status.get("maintain_heartbeat") or {}
+    status = report.get("status") if isinstance(report.get("status"), dict) else {}
+    hb = status.get("maintain_heartbeat") if isinstance(status.get("maintain_heartbeat"), dict) else {}
     if hb:
+        branches = hb.get("branches") if isinstance(hb.get("branches"), dict) else {}
         lines.append(f"Maintain heartbeat: {hb.get('status', 'unknown')} "
-                     f"({len(hb.get('branches', {}))} branch(es) tracked)")
+                     f"({len(branches)} branch(es) tracked)")
     cost = report.get("synthesis_cost")
     lines.append(f"Last metered synthesis cost: {_fmt(cost)}"
                  + (" USD" if cost is not None else " (never measured)"))
@@ -460,6 +605,13 @@ def render_vault(report: dict) -> str:
             lines.append(f"    -> {action}")
     else:
         lines.append("Open items: none")
+
+    info = report.get("informational") or []
+    if info:
+        lines.append("")
+        lines.append("Informational (no action needed):")
+        for item in info:
+            lines.append(f"  [INFO] {item}")
 
     hot = report.get("hot_queue") or []
     if hot:

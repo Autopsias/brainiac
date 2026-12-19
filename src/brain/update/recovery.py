@@ -1,11 +1,77 @@
 """Resume post-install checks in the verified engine on the following scheduled run."""
 from __future__ import annotations
 
+import json
 import subprocess
 
 from .. import update
 from .._version import __version__
+from ..atomic_temp import write_text_atomic
 from .components import check, matching_source, pending_user_plugins, refresh_plugins
+
+REPAIR_STATE_FILENAME = "workspace-repair-state.json"
+
+
+def _read_repair_state(home, installed):
+    path = home / REPAIR_STATE_FILENAME
+    base = {
+        "latest": installed,
+        "components": ["workspace"],
+        "attempts": 0,
+        "attempted_on": None,
+        "source": "pypi",
+        "detail": "",
+    }
+    if not path.exists():
+        return base
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - unreadable repair state resets cleanly
+        return base
+    if not isinstance(data, dict) or data.get("latest") != installed:
+        return base
+    return {
+        **base,
+        "attempts": int(data.get("attempts", 0) or 0),
+        "attempted_on": data.get("attempted_on"),
+        "detail": str(data.get("detail") or ""),
+    }
+
+
+def _clear_repair_state(home):
+    try:
+        (home / REPAIR_STATE_FILENAME).unlink()
+    except FileNotFoundError:
+        pass
+
+
+def _record_preserved_repair(home, *, installed, report, today, previous_attempts):
+    if report.get("ok"):
+        _clear_repair_state(home)
+        return {"auto_update": "repaired", "latest": installed, "offline_repair": True}
+    attempts = previous_attempts + 1
+    escalated = attempts >= update.UPDATE_RETRY_ESCALATE_AFTER
+    detail = str(report.get("notes") or "Pending component checks")[:200]
+    path = home / REPAIR_STATE_FILENAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_text_atomic(
+        path,
+        json.dumps({
+            "latest": installed,
+            "components": report.get("components") or ["workspace"],
+            "attempts": attempts,
+            "attempted_on": today.isoformat(),
+            "escalated": escalated,
+            "detail": detail,
+        }),
+    )
+    return {
+        "auto_update": "failed" if escalated else "deferred",
+        "reason": detail,
+        "components": report.get("components") or ["workspace"],
+        "latest": installed,
+        "attempts": attempts,
+    }
 
 
 def retry(home, previous):
@@ -44,10 +110,21 @@ def resume(home, installed, previous, today, record):
     from .workspace_switch import needs_repair
 
     original = previous
-    repair = previous and previous.get("components") and previous.get("latest") == installed
-    if not repair and (not previous or previous.get("status") == "applied") and needs_repair():
-        previous = {"latest": installed, "components": ["workspace"], "attempts": 0, "source": "pypi"}
-        repair = True
+    repair = bool(previous and previous.get("components") and previous.get("latest") == installed)
+    preserve_pending = False
+    if not repair and needs_repair():
+        preserve_pending = bool(
+            previous
+            and previous.get("latest") != installed
+            and previous.get("status") in ("available", "held", "failed", "repairing")
+        )
+        if not previous or previous.get("status") == "applied" or preserve_pending:
+            previous = (
+                _read_repair_state(home, installed)
+                if preserve_pending
+                else {"latest": installed, "components": ["workspace"], "attempts": 0, "source": "pypi"}
+            )
+            repair = True
     if not repair:
         return None
     try:
@@ -63,6 +140,13 @@ def resume(home, installed, previous, today, record):
                 report = retry(home, previous)
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                 report = {"ok": False, "notes": str(exc), "components": previous["components"]}
+            if preserve_pending:
+                return _record_preserved_repair(
+                    home, installed=installed, report=report, today=today,
+                    previous_attempts=int(previous.get("attempts", 0) or 0),
+                )
+            if report.get("ok"):
+                _clear_repair_state(home)
             return record(home, report=report, installed=installed, latest=installed,
                           source=previous.get("source"), today=today,
                           previous_attempts=previous["attempts"])

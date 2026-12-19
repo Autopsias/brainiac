@@ -28,15 +28,19 @@ $ErrorActionPreference = "Stop"
 # This resolves against the shell's location, as the user typed it (the vault need not exist yet).
 $VaultPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($VaultPath).TrimEnd('\')
 
-# Per-vault task name (mirrors brain.config.nightly_label's sha256(resolved-vault)[:8]
-# slug) so two registered vaults don't install to one shared Scheduled Task and
-# clobber each other's job. Pass -TaskName explicitly to override.
+# Per-vault slug (mirrors brain.config.nightly_label's sha256(resolved-vault)[:8]).
+# Computed unconditionally so passing -TaskName explicitly still populates $hash and $slug.
 $LegacyTask = "brain-daily-brief"
-if ([string]::IsNullOrEmpty($TaskName)) {
+$sha = [System.Security.Cryptography.SHA256]::Create()
+try {
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($VaultPath)
-    $hash  = ([System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes) |
-              ForEach-Object { $_.ToString('x2') }) -join ''
-    $TaskName = "brain-daily-brief-" + $hash.Substring(0, 8)
+    $hash  = ($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) -join ''
+} finally {
+    $sha.Dispose()
+}
+$slug = $hash.Substring(0, 8)
+if ([string]::IsNullOrEmpty($TaskName)) {
+    $TaskName = "brain-daily-brief-" + $slug
 }
 
 # The task does not inherit this shell. ONE absolute app-data (key) folder serves the
@@ -70,8 +74,8 @@ if ($LASTEXITCODE -ne 0) {
     exit 3
 }
 
-# One-time migration off the legacy SHARED task name.
-if ($TaskName -ne $LegacyTask) {
+# One-time migration off the legacy SHARED task name (never during repair).
+if (($env:BRAIN_CARE_REPAIR -ne '1') -and ($TaskName -ne $LegacyTask)) {
     $existing = Get-ScheduledTask -TaskName $LegacyTask -ErrorAction SilentlyContinue
     if ($existing) {
         Unregister-ScheduledTask -TaskName $LegacyTask -Confirm:$false
@@ -122,8 +126,47 @@ $identityLine = $identityLines -join "`n"
 $record = Join-Path $VaultPath '.brain\scheduled-last-success.json'
 $busyRecord = Join-Path $VaultPath '.brain\scheduled-last-busy.json'
 $registration = Join-Path $VaultPath '.brain\scheduled-registration.json'
+$hostAppBase = if ($appData) { $appData } else { Join-Path $env:LOCALAPPDATA 'profile-a-brain' }
+$careDir = Join-Path $hostAppBase 'autonomous-care'
+$hostComp = Join-Path $careDir ('completion-' + $slug + '.json')
+$hostReg = Join-Path $careDir ('enrollment-' + $slug + '.json')
+$hostBusy = Join-Path $careDir ('busy-' + $slug + '.json')
+$hostHome = $env:BRAINIAC_HOME
+if (-not $hostHome) {
+    $priorHomeTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($priorHomeTask) {
+        $mh = [regex]::Match((($priorHomeTask.Actions | ForEach-Object { $_.Arguments }) -join "`n"),
+                             "\`$hostHome = '((?:[^']|'')*)'")
+        if ($mh.Success) { $hostHome = $mh.Groups[1].Value.Replace("''", "'") }
+    }
+}
+if ($hostHome) {
+    if ($hostHome -notmatch '^([A-Za-z]:[\\/]|\\\\)') {
+        Write-Host "BRAINIAC_HOME must be an absolute path: no task was installed or changed."
+        exit 3
+    }
+    $hostHome = [System.IO.Path]::GetFullPath($hostHome).TrimEnd('\')
+} else {
+    $hostHome = Join-Path $env:USERPROFILE '.brainiac'
+}
+$hostHandoff = Join-Path $hostHome 'repair-handoff.json'
+foreach ($chkPair in @(
+    @('VaultPath', $VaultPath), @('LogDir', $LogDir), @('TaskName', $TaskName),
+    @('BRAIN_APP_DATA_DIR', $appData), @('BRAINIAC_HOME', $hostHome)
+)) {
+    if ($chkPair[1] -and ($chkPair[1] -match '["\x00-\x1F]')) {
+        Write-Host ($chkPair[0] + " contains a disallowed quote or control character: no task was installed or changed.")
+        exit 2
+    }
+}
 # Quoted before the block: it rides inside -Command "..." and may hold no double quote.
 $VaultPathQuoted = $VaultPath.Replace("'", "''")
+$careDirQuoted = $careDir.Replace("'", "''")
+$hostCompQuoted = $hostComp.Replace("'", "''")
+$hostRegQuoted = $hostReg.Replace("'", "''")
+$hostBusyQuoted = $hostBusy.Replace("'", "''")
+$hostHomeQuoted = $hostHome.Replace("'", "''")
+$hostHandoffQuoted = $hostHandoff.Replace("'", "''")
 # Run the engine through its own python.exe when it has one: a running brain.exe
 # is locked, so an update of the engine inside this task could not replace it.
 # $BrainExe may be a bare name on PATH or a pipx link in the bin folder: find the real file first.
@@ -166,6 +209,409 @@ try {
 if ($sameEngine) { $EngineCall = "& '" + $enginePy.Replace("'", "''") + "' -I -m brain" }
 else { $EngineCall = "& '" + $BrainExe.Replace("'", "''") + "'" }
 $TaskNameQuoted = $TaskName.Replace("'", "''")
+
+# Single shared host-care guard library (reused by this installer, the monitor
+# interpreter selector, and the scheduled task scriptBlock via Function:).
+# Every exported helper body below MUST contain zero double quotes because it
+# is interpolated into powershell.exe -Command "$scriptBlock".
+function ConvertTo-WinCleanPath {
+    param([string]$p)
+    if ([string]::IsNullOrWhiteSpace($p) -or ($p.IndexOf([char]0) -ge 0)) { return $null }
+    $s = $p.Trim().Replace('/', '\')
+    $ic = [System.StringComparison]::OrdinalIgnoreCase
+    if ($s.StartsWith('\\?\UNC\', $ic)) { $s = '\\' + $s.Substring(8) }
+    elseif ($s.StartsWith('\\?\', $ic)) { $s = $s.Substring(4) }
+    if ($s.StartsWith('\\.\', $ic)) { return $null }
+    if ($s -match '[*<>|?]' -or ($s.IndexOf([char]34) -ge 0)) { return $null }
+    if ($s -notmatch '^([A-Za-z]:\\|\\\\[^\\]+\\[^\\]+)') { return $null }
+    if ($s.StartsWith('\\')) {
+        if ($s.IndexOf(':') -ge 0) { return $null }
+    } elseif ($s.IndexOf(':', 2) -ge 0) { return $null }
+    return $s
+}
+
+function Test-WinNoReparse {
+    param([string]$p)
+    $s = ConvertTo-WinCleanPath $p
+    if (-not $s) { return $false }
+    try {
+        $cur = [System.IO.Path]::GetFullPath($s)
+        while ($cur) {
+            try {
+                $attr = [System.IO.File]::GetAttributes($cur)
+                if (($attr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+            } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+                $null = $null
+            }
+            $cur = [System.IO.Path]::GetDirectoryName($cur)
+        }
+        return $true
+    } catch { return $false }
+}
+
+function Test-WinEntryExists {
+    param([string]$p)
+    if ([string]::IsNullOrWhiteSpace($p) -or ($p.IndexOf([char]0) -ge 0)) { return $false }
+    try {
+        [void][System.IO.File]::GetAttributes($p)
+        return $true
+    } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+        return $false
+    } catch { return $true }
+}
+
+function Get-WinSubstMap {
+    $map = @{}
+    if (-not $env:SystemRoot) { return $map }
+    $exe = Join-Path $env:SystemRoot 'System32\subst.exe'
+    if (-not (Test-WinNoReparse $exe)) { return $null }
+    if (-not (Test-Path -LiteralPath $exe)) { return $map }
+    try {
+        $lines = @(& $exe 2>$null)
+        if (($null -ne $LASTEXITCODE) -and ($LASTEXITCODE -ne 0)) { return $null }
+        foreach ($ln in $lines) {
+            if ($ln -match '^([A-Za-z]:)\\: => (.+)$') {
+                $map[$Matches[1].ToLowerInvariant()] = $Matches[2].Trim().TrimEnd('\')
+            }
+        }
+        return $map
+    } catch { return $null }
+}
+
+function Resolve-WinCanonicalPath {
+    param([string]$p, [hashtable]$substMap)
+    if ($null -eq $substMap) { return $null }
+    $s = ConvertTo-WinCleanPath $p
+    if (-not $s) { return $null }
+    $ic = [System.StringComparison]::OrdinalIgnoreCase
+    try {
+        $s = [System.IO.Path]::GetFullPath($s).TrimEnd('\')
+        if ($s.Length -eq 2 -and $s[1] -ceq ':') { $s = $s + '\' }
+        for ($hop = 0; $hop -lt 16; $hop++) {
+            if ($s -match '^([A-Za-z]:)(.*)$') {
+                $drv = $Matches[1].ToLowerInvariant()
+                if ($substMap.ContainsKey($drv)) {
+                    $mapped = ConvertTo-WinCleanPath ($substMap[$drv] + '\')
+                    if (-not $mapped) { return $null }
+                    $s = [System.IO.Path]::GetFullPath($mapped.TrimEnd('\') + $Matches[2]).TrimEnd('\')
+                    if ($s.Length -eq 2 -and $s[1] -ceq ':') { $s = $s + '\' }
+                    continue
+                }
+            }
+            $root = [System.IO.Path]::GetPathRoot($s)
+            if (-not $root) { return $null }
+            $rest = ''
+            if ($s.Length -gt $root.Length) { $rest = $s.Substring($root.Length).Trim('\') }
+            [string[]]$parts = @()
+            if ($rest) { $parts = @($rest.Split([char]92)) }
+            $built = $root.TrimEnd('\')
+            if ($built.Length -eq 2 -and $built[1] -ceq ':') { $built = $built + '\' }
+            $redirected = $false
+            for ($i = 0; $i -lt $parts.Length; $i++) {
+                $seg = $parts[$i]
+                if (-not $seg) { continue }
+                $cand = $built + '\' + $seg
+                if ($built.EndsWith('\')) { $cand = $built + $seg }
+                $exists = $false
+                $attr = $null
+                try {
+                    $attr = [System.IO.File]::GetAttributes($cand)
+                    $exists = $true
+                } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+                    $exists = $false
+                }
+                if ($exists) {
+                    if (($attr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                        $it = Get-Item -LiteralPath $cand -Force -ErrorAction Stop
+                        $tgt = $null
+                        if ($it.PSObject.Methods['ResolveLinkTarget']) {
+                            $rtObj = $it.ResolveLinkTarget($false)
+                            if ($rtObj) { $tgt = $rtObj.FullName }
+                        }
+                        if (-not $tgt -and $it.Target) {
+                            $tarr = @($it.Target)
+                            if ($tarr.Length -gt 0) { $tgt = [string]$tarr[0] }
+                        }
+                        if ([string]::IsNullOrWhiteSpace($tgt)) { return $null }
+                        $tgt = $tgt.Trim().Replace('/', '\')
+                        if ($tgt.IndexOf([char]0) -ge 0) { return $null }
+                        if ($tgt.StartsWith('\??\UNC\', $ic) -or $tgt.StartsWith('\\?\UNC\', $ic)) { $tgt = '\\' + $tgt.Substring(8) }
+                        elseif ($tgt.StartsWith('\??\', $ic) -or $tgt.StartsWith('\\?\', $ic)) { $tgt = $tgt.Substring(4) }
+                        if ($tgt.StartsWith('Volume{', $ic) -or $tgt.StartsWith('GLOBALROOT', $ic) -or $tgt.StartsWith('\Device\', $ic) -or $tgt.StartsWith('\\.\', $ic)) { return $null }
+                        if ($tgt -match '^[A-Za-z]:(?!\\)') { return $null }
+                        if ($tgt.StartsWith('\') -and (-not $tgt.StartsWith('\\'))) {
+                            $tgt = $root.TrimEnd('\') + $tgt
+                        } elseif ($tgt -notmatch '^([A-Za-z]:\\|\\\\[^\\]+\\[^\\]+)') {
+                            $tgt = Join-Path $built $tgt
+                        }
+                        $tail = ''
+                        if ($i + 1 -lt $parts.Length) {
+                            [string[]]$tailParts = @($parts[($i + 1)..($parts.Length - 1)])
+                            $tail = $tailParts -join '\'
+                        }
+                        $next = $tgt
+                        if ($tail) { $next = Join-Path $tgt $tail }
+                        $cleanNext = ConvertTo-WinCleanPath $next
+                        if (-not $cleanNext) { return $null }
+                        $s = [System.IO.Path]::GetFullPath($cleanNext).TrimEnd('\')
+                        if ($s.Length -eq 2 -and $s[1] -ceq ':') { $s = $s + '\' }
+                        $redirected = $true
+                        break
+                    }
+                    try {
+                        $di = [System.IO.DirectoryInfo]::new($built)
+                        $hits = @($di.GetFileSystemInfos($seg))
+                        if ($hits.Length -eq 1) { $cand = $hits[0].FullName }
+                        elseif ($seg.Contains('~')) { return $null }
+                    } catch { if ($seg.Contains('~')) { return $null } }
+                } elseif ($seg.Contains('~')) { return $null }
+                $built = $cand
+            }
+            if (-not $redirected) {
+                return $built.TrimEnd('\').Normalize([System.Text.NormalizationForm]::FormC).ToLowerInvariant()
+            }
+        }
+        return $null
+    } catch { return $null }
+}
+
+function Test-WinTreeOverlap {
+    param([string]$a, [string]$b)
+    return ($a -ceq $b) -or $a.StartsWith($b + '\') -or $b.StartsWith($a + '\')
+}
+
+function Test-WinOverlapsAny {
+    param([string]$cand, [string[]]$roots, [hashtable]$substMap)
+    if ($null -eq $substMap) { return $true }
+    $cx = Resolve-WinCanonicalPath $cand $substMap
+    $cClean = ConvertTo-WinCleanPath $cand
+    if (-not $cx -or -not $cClean) { return $true }
+    try { $cxRaw = [System.IO.Path]::GetFullPath($cClean).TrimEnd('\').Normalize([System.Text.NormalizationForm]::FormC).ToLowerInvariant() } catch { return $true }
+    foreach ($r in @($roots)) {
+        if ([string]::IsNullOrWhiteSpace($r)) { continue }
+        $rx = Resolve-WinCanonicalPath $r $substMap
+        $rClean = ConvertTo-WinCleanPath $r
+        if (-not $rx -or -not $rClean) { return $true }
+        try { $rxRaw = [System.IO.Path]::GetFullPath($rClean).TrimEnd('\').Normalize([System.Text.NormalizationForm]::FormC).ToLowerInvariant() } catch { return $true }
+        if ((Test-WinTreeOverlap $cx $rx) -or (Test-WinTreeOverlap $cxRaw $rxRaw) -or (Test-WinTreeOverlap $cx $rxRaw) -or (Test-WinTreeOverlap $cxRaw $rx)) { return $true }
+    }
+    return $false
+}
+
+function Read-WinStrictJson {
+    param([string]$path, [bool]$requireObject)
+    if (-not (Test-WinNoReparse $path)) { return $null }
+    try {
+        $info = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        if ($info.PSIsContainer -or (($info.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) -or $info.Length -gt 65536 -or $info.Length -le 0) { return $null }
+        $fs = [System.IO.File]::Open($info.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try {
+            $buf = New-Object byte[] 65537
+            $tot = 0
+            while ($tot -lt 65537) {
+                $n = $fs.Read($buf, $tot, 65537 - $tot)
+                if ($n -le 0) { break }
+                $tot += $n
+            }
+        } finally { $fs.Dispose() }
+        if ($tot -gt 65536 -or $tot -le 0) { return $null }
+        $utf8 = [System.Text.UTF8Encoding]::new($false, $true)
+        $raw = $utf8.GetString($buf, 0, $tot)
+        if ($raw.Length -gt 0 -and [int][char]$raw[0] -eq 0xFEFF) { $raw = $raw.Substring(1) }
+        $len = $raw.Length
+        $dq = [char]34
+        $bs = [char]92
+        $numRx = [regex]::new('\G-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?')
+        $hexRx = [regex]::new('^[0-9a-fA-F]{4}$')
+        $st = @{ p = 0 }
+        $skipWs = {
+            while ($st.p -lt $len) {
+                $code = [int][char]$raw[$st.p]
+                if ($code -eq 32 -or $code -eq 9 -or $code -eq 10 -or $code -eq 13) { $st.p++ } else { break }
+            }
+        }
+        $readStr = {
+            if ($st.p -ge $len -or [char]$raw[$st.p] -cne $dq) { throw 'str' }
+            $st.p++
+            $sb = [System.Text.StringBuilder]::new()
+            while ($st.p -lt $len) {
+                $c = [char]$raw[$st.p]
+                $st.p++
+                if ($c -ceq $dq) { return $sb.ToString() }
+                if ([int]$c -lt 32) { throw 'ctrl' }
+                if ($c -ceq $bs) {
+                    if ($st.p -ge $len) { throw 'esc' }
+                    $e = [char]$raw[$st.p]
+                    $st.p++
+                    if ($e -ceq $dq -or $e -ceq $bs -or $e -ceq '/') { [void]$sb.Append($e) }
+                    elseif ($e -ceq 'b') { [void]$sb.Append([char]8) }
+                    elseif ($e -ceq 'f') { [void]$sb.Append([char]12) }
+                    elseif ($e -ceq 'n') { [void]$sb.Append([char]10) }
+                    elseif ($e -ceq 'r') { [void]$sb.Append([char]13) }
+                    elseif ($e -ceq 't') { [void]$sb.Append([char]9) }
+                    elseif ($e -ceq 'u') {
+                        if ($st.p + 4 -gt $len) { throw 'uesc' }
+                        $hx = $raw.Substring($st.p, 4)
+                        if (-not $hexRx.IsMatch($hx)) { throw 'uhex' }
+                        [void]$sb.Append([char][System.Convert]::ToInt32($hx, 16))
+                        $st.p += 4
+                    } else { throw 'bad_esc' }
+                } else { [void]$sb.Append($c) }
+            }
+            throw 'unterm'
+        }
+        $readVal = $null
+        $readVal = {
+            param([int]$depth)
+            if ($depth -gt 32) { throw 'depth' }
+            & $skipWs
+            if ($st.p -ge $len) { throw 'eof' }
+            $c = [char]$raw[$st.p]
+            if ($c -ceq $dq) { [void](& $readStr); return }
+            if ($c -ceq '{') {
+                $st.p++
+                $seen = [hashtable]::new([System.StringComparer]::OrdinalIgnoreCase)
+                & $skipWs
+                if ($st.p -lt $len -and [char]$raw[$st.p] -ceq '}') { $st.p++; return }
+                while ($true) {
+                    & $skipWs
+                    $k = [string](& $readStr)
+                    if ($seen.ContainsKey($k)) { throw 'dup_key' }
+                    $seen[$k] = $true
+                    & $skipWs
+                    if ($st.p -ge $len -or [char]$raw[$st.p] -cne ':') { throw 'colon' }
+                    $st.p++
+                    & $readVal ($depth + 1)
+                    & $skipWs
+                    if ($st.p -lt $len -and [char]$raw[$st.p] -ceq ',') { $st.p++; continue }
+                    if ($st.p -lt $len -and [char]$raw[$st.p] -ceq '}') { $st.p++; return }
+                    throw 'obj_end'
+                }
+            }
+            if ($c -ceq '[') {
+                $st.p++
+                & $skipWs
+                if ($st.p -lt $len -and [char]$raw[$st.p] -ceq ']') { $st.p++; return }
+                while ($true) {
+                    & $readVal ($depth + 1)
+                    & $skipWs
+                    if ($st.p -lt $len -and [char]$raw[$st.p] -ceq ',') { $st.p++; continue }
+                    if ($st.p -lt $len -and [char]$raw[$st.p] -ceq ']') { $st.p++; return }
+                    throw 'arr_end'
+                }
+            }
+            if ($c -ceq 't' -and $st.p + 4 -le $len -and [string]::CompareOrdinal($raw, $st.p, 'true', 0, 4) -eq 0) { $st.p += 4; return }
+            if ($c -ceq 'f' -and $st.p + 5 -le $len -and [string]::CompareOrdinal($raw, $st.p, 'false', 0, 5) -eq 0) { $st.p += 5; return }
+            if ($c -ceq 'n' -and $st.p + 4 -le $len -and [string]::CompareOrdinal($raw, $st.p, 'null', 0, 4) -eq 0) { $st.p += 4; return }
+            $m = $numRx.Match($raw, $st.p)
+            if ($m.Success -and $m.Index -eq $st.p) {
+                $dv = [double]::Parse($m.Value, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture)
+                if ([double]::IsNaN($dv) -or [double]::IsInfinity($dv)) { throw 'nonfinite' }
+                $st.p += $m.Length
+                return
+            }
+            throw 'token'
+        }
+        & $skipWs
+        if ($requireObject -and ($st.p -ge $len -or [char]$raw[$st.p] -cne '{')) { return $null }
+        & $readVal 0
+        & $skipWs
+        if ($st.p -ne $len) { return $null }
+        return ($raw | ConvertFrom-Json -ErrorAction Stop)
+    } catch { return $null }
+}
+
+function Get-WinForbiddenRoots {
+    param([string]$vault, [string]$hostHome, [hashtable]$substMap)
+    if ($null -eq $substMap -or (-not (ConvertTo-WinCleanPath $vault))) { return @{ ok = $false; roots = [string[]]@() } }
+    $roots = [System.Collections.ArrayList]::new()
+    [void]$roots.Add($vault)
+    if ($env:BRAIN_WORKSPACE_ROOT) {
+        foreach ($wr in @($env:BRAIN_WORKSPACE_ROOT.Split([char]59))) {
+            $wt = $wr.Trim()
+            if ($wt) {
+                if (-not (ConvertTo-WinCleanPath $wt)) { return @{ ok = $false; roots = [string[]]@() } }
+                [void]$roots.Add($wt)
+            }
+        }
+    }
+    if ($env:BRAIN_RUNTIME_DIR) {
+        $rt = $env:BRAIN_RUNTIME_DIR.Trim()
+        if ($rt) {
+            if (-not (ConvertTo-WinCleanPath $rt)) { return @{ ok = $false; roots = [string[]]@() } }
+            [void]$roots.Add($rt)
+        }
+    }
+    [string[]]$curRoots = [string[]]$roots.ToArray([string])
+    if (-not (Test-WinNoReparse $hostHome) -or (Test-WinOverlapsAny $hostHome $curRoots $substMap)) { return @{ ok = $false; roots = [string[]]@() } }
+    $wsFile = Join-Path $hostHome 'workspaces.json'
+    if (Test-WinEntryExists $wsFile) {
+        $wsDoc = Read-WinStrictJson $wsFile $true
+        if ($null -eq $wsDoc) { return @{ ok = $false; roots = [string[]]@() } }
+        $ep = $wsDoc.PSObject.Properties['entries']
+        if ($null -eq $ep -or $null -eq $ep.Value -or ($ep.Value -is [string]) -or (-not ($ep.Value -is [System.Collections.IList]))) { return @{ ok = $false; roots = [string[]]@() } }
+        foreach ($ent in @($ep.Value)) {
+            if (-not ($ent -is [System.Management.Automation.PSCustomObject])) { return @{ ok = $false; roots = [string[]]@() } }
+            $added = $false
+            foreach ($ek in @('vault_path', 'workspace_path')) {
+                $kp = $ent.PSObject.Properties[$ek]
+                if ($null -ne $kp) {
+                    $kv = $kp.Value
+                    if (-not ($kv -is [string]) -or [string]::IsNullOrWhiteSpace($kv) -or (-not (ConvertTo-WinCleanPath $kv))) { return @{ ok = $false; roots = [string[]]@() } }
+                    [void]$roots.Add($kv.Trim())
+                    $added = $true
+                }
+            }
+            if (-not $added) { return @{ ok = $false; roots = [string[]]@() } }
+        }
+        [string[]]$curRoots = [string[]]$roots.ToArray([string])
+        if (Test-WinOverlapsAny $hostHome $curRoots $substMap) { return @{ ok = $false; roots = [string[]]@() } }
+    }
+    return @{ ok = $true; roots = [string[]]$roots.ToArray([string]) }
+}
+
+function Get-WinFiniteNum {
+    param($v)
+    if ($null -eq $v -or ($v -is [bool]) -or ($v -is [string])) { return $null }
+    if (-not (($v -is [int]) -or ($v -is [long]) -or ($v -is [double]) -or ($v -is [decimal]))) { return $null }
+    try {
+        $d = [double]$v
+        if ([double]::IsNaN($d) -or [double]::IsInfinity($d)) { return $null }
+        return $d
+    } catch { return $null }
+}
+
+function Write-WinHostJson {
+    param([string]$target, [string]$jsonText)
+    if (-not (Test-WinNoReparse $target)) { throw 'unsafe host target' }
+    $parent = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($target))
+    if (-not $parent -or (-not (Test-WinNoReparse $parent))) { throw 'unsafe host parent' }
+    New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    $name = [System.IO.Path]::GetFileName($target)
+    $tmp = Join-Path $parent ('.' + $name + '.' + [System.IO.Path]::GetRandomFileName() + '.tmp')
+    try {
+        [System.IO.File]::WriteAllText($tmp, $jsonText, [System.Text.UTF8Encoding]::new($false))
+        Move-Item -Force -LiteralPath $tmp -Destination $target -ErrorAction Stop
+    } catch {
+        Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $tmp
+        throw
+    }
+}
+
+$winHelperNames = @(
+    'ConvertTo-WinCleanPath', 'Test-WinNoReparse', 'Test-WinEntryExists', 'Get-WinSubstMap',
+    'Resolve-WinCanonicalPath', 'Test-WinTreeOverlap', 'Test-WinOverlapsAny',
+    'Read-WinStrictJson', 'Get-WinForbiddenRoots', 'Get-WinFiniteNum', 'Write-WinHostJson'
+)
+$winHelperDefs = ($winHelperNames | ForEach-Object {
+    $rawDef = ((Get-Item -LiteralPath "Function:$_").Definition -replace '(?m)^[ \t]+', '').Trim()
+    "function $_ {`n$rawDef`n}"
+}) -join "`n"
+if ($winHelperDefs.Contains('"')) {
+    Write-Host "internal error: host-care helper contains a disallowed double quote"
+    exit 2
+}
+
 $scriptBlock = @"
 `$env:BRAIN_VAULT = '$VaultPathQuoted'
 $appDataLine
@@ -175,19 +621,91 @@ $identityLine
 `$rec = '$record'
 `$busy = '$busyRecord'
 `$regRec = '$registration'
+`$careDir = '$careDirQuoted'
+`$hostComp = '$hostCompQuoted'
+`$hostReg = '$hostRegQuoted'
+`$hostBusy = '$hostBusyQuoted'
+`$hostHome = '$hostHomeQuoted'
+`$hostHandoff = '$hostHandoffQuoted'
 # Rotate logs older than 30 days
 Get-ChildItem '$LogDir\brief-*.log' | Where-Object { `$_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force
 `$start = [DateTimeOffset]::UtcNow
-# A success counts only when it started at or after the current registration.
-if (Test-Path -LiteralPath `$rec) {
+`$startEp = `$start.ToUnixTimeSeconds()
+# Throttle reads ONLY host-owned completion and enrollment records off ALL mounted workspaces,
+# using the shared strict RFC-8259 duplicate-key JSON parser and canonical reparse-point resolver.
+$winHelperDefs
+`$careSafe = `$false
+`$handoffSafe = `$false
+`$substMap = Get-WinSubstMap
+`$rootRes = Get-WinForbiddenRoots '$VaultPathQuoted' `$hostHome `$substMap
+if (`$null -ne `$rootRes -and `$rootRes.ok) {
+  [string[]]`$forbiddenRoots = `$rootRes.roots
+  `$careSafe = (Test-WinNoReparse `$careDir) -and (Test-WinNoReparse `$hostComp) -and (Test-WinNoReparse `$hostReg) -and (Test-WinNoReparse `$hostBusy) -and (-not (Test-WinOverlapsAny `$careDir `$forbiddenRoots `$substMap))
+  `$handoffSafe = (Test-WinNoReparse `$hostHandoff) -and (-not (Test-WinOverlapsAny `$hostHandoff `$forbiddenRoots `$substMap))
+}
+if (`$careSafe -and (Test-WinEntryExists `$hostComp)) {
+  `$age = -1
   try {
-    `$last = [int64](Get-Content -Raw -LiteralPath `$rec | ConvertFrom-Json).started_epoch
-    `$reg = 0
-    if (Test-Path -LiteralPath `$regRec) { `$reg = [int64](Get-Content -Raw -LiteralPath `$regRec | ConvertFrom-Json).registered_epoch }
-    `$age = -1
-    if (`$last -ge `$reg) { `$age = `$start.ToUnixTimeSeconds() - `$last }
+    `$cdoc = Read-WinStrictJson `$hostComp `$true
+    if (`$null -ne `$cdoc) {
+      `$cst = ''
+      if (`$cdoc.status -is [string]) { `$cst = `$cdoc.status }
+      `$crc = `$cdoc.exit_code
+      `$isOk = (`$cst -ceq 'completed') -and (`$null -ne `$crc) -and (-not (`$crc -is [bool])) -and (-not (`$crc -is [string])) -and ([int]`$crc -eq 0)
+      `$lastNum = Get-WinFiniteNum `$cdoc.started_epoch
+      if (`$null -eq `$lastNum -or `$lastNum -lt 0 -or `$lastNum -gt (`$startEp + 300)) { `$isOk = `$false }
+      `$finPrev = `$lastNum
+      if (`$null -ne `$cdoc.PSObject.Properties['finished_epoch']) { `$finPrev = Get-WinFiniteNum `$cdoc.finished_epoch }
+      if (`$null -eq `$finPrev -or `$null -eq `$lastNum -or `$finPrev -lt `$lastNum -or `$finPrev -gt (`$startEp + 300)) { `$isOk = `$false }
+      `$last = -1
+      if (`$isOk) { `$last = [int64][math]::Floor(`$lastNum) }
+      `$reg = 0
+      if (Test-WinEntryExists `$hostReg) {
+        `$rdoc = Read-WinStrictJson `$hostReg `$true
+        if (`$null -eq `$rdoc) { `$isOk = `$false }
+        elseif (`$null -ne `$rdoc.PSObject.Properties['registered_epoch']) {
+          `$reNum = Get-WinFiniteNum `$rdoc.registered_epoch
+          if (`$null -eq `$reNum -or `$reNum -lt 0) { `$isOk = `$false }
+          else { `$reg = [int64][math]::Floor(`$reNum) }
+        }
+      }
+      `$bypassHandoff = `$false
+      if (Test-WinEntryExists `$hostHandoff) {
+        if (-not `$handoffSafe) { `$bypassHandoff = `$true }
+        else {
+          `$hdoc = Read-WinStrictJson `$hostHandoff `$true
+          if (`$null -eq `$hdoc) { `$bypassHandoff = `$true }
+          elseif ([string]`$hdoc.state -ceq 'claimed') { `$bypassHandoff = `$true }
+          elseif ([string]`$hdoc.state -ceq 'applied') {
+            `$apNum = Get-WinFiniteNum `$hdoc.applied_epoch
+            if (`$null -eq `$apNum -or `$null -eq `$finPrev -or `$finPrev -lt `$apNum) { `$bypassHandoff = `$true }
+          }
+        }
+      }
+      if (`$isOk -and (-not `$bypassHandoff)) { if (`$last -ge `$reg) { `$age = `$startEp - `$last } }
+    }
   } catch { `$age = -1 }
-  if (`$age -ge 0 -and `$age -lt 3000) { '=== brain-nightly: last success started ' + `$age + 's ago, nothing to do ===' | Out-File -Append -FilePath `$log; exit 75 }
+  if (`$age -ge 0 -and `$age -lt 3000) { '=== brain-nightly: last host-verified success started ' + `$age + 's ago, nothing to do ===' | Out-File -Append -FilePath `$log; exit 75 }
+}
+function Write-WinFailureReceipt([int]`$exitCode) {
+  if (-not `$careSafe) { return }
+  try {
+    `$prevOk = `$null
+    if (Test-WinEntryExists `$hostComp) {
+      `$pdoc = Read-WinStrictJson `$hostComp `$true
+      if (`$null -ne `$pdoc) {
+        `$prc = `$pdoc.exit_code
+        if (([string]`$pdoc.status -ceq 'completed') -and (`$null -ne `$prc) -and (-not (`$prc -is [bool])) -and (-not (`$prc -is [string])) -and ([int]`$prc -eq 0)) {
+          `$prevOk = `$pdoc.started_epoch
+          if (`$null -ne `$pdoc.finished_epoch) { `$prevOk = `$pdoc.finished_epoch }
+        } elseif (`$null -ne `$pdoc.last_completed_epoch) { `$prevOk = `$pdoc.last_completed_epoch }
+      }
+    }
+    `$nowFail = [DateTimeOffset]::UtcNow
+    `$fpay = [ordered]@{ started_at = `$start.ToString('yyyy-MM-ddTHH:mm:ssZ'); started_epoch = `$startEp; finished_at = `$nowFail.ToString('yyyy-MM-ddTHH:mm:ssZ'); finished_epoch = `$nowFail.ToUnixTimeSeconds(); status = 'failed'; exit_code = `$exitCode; trigger = 'scheduled' }
+    if (`$null -ne `$prevOk) { `$fpay.last_completed_epoch = `$prevOk }
+    Write-WinHostJson `$hostComp (`$fpay | ConvertTo-Json -Compress)
+  } catch {}
 }
 '=== brain-daily-brief / brain-nightly ' + `$start.ToString('yyyy-MM-ddTHH:mm:ssZ') + ' ===' | Out-File -Append -FilePath `$log
 # Opt in to the unattended engine update here only, as brain-brief.sh does (ADR-0005 Ruling 6):
@@ -198,7 +716,11 @@ if (Test-Path -LiteralPath `$rec) {
 # No exit code means the engine never started (missing, broken or blocked).
 if (`$null -eq `$code) { `$code = 127 }
 `$out | Out-File -Append -FilePath `$log
-if (`$code -ne 0) { '=== brain-nightly: engine exit ' + `$code + ', no success recorded ===' | Out-File -Append -FilePath `$log; exit `$code }
+if (`$code -ne 0) {
+  '=== brain-nightly: engine exit ' + `$code + ', no success recorded ===' | Out-File -Append -FilePath `$log
+  Write-WinFailureReceipt ([int]`$code)
+  exit `$code
+}
 `$result = 'failed'
 try {
   `$r = (`$out -join [char]10) | ConvertFrom-Json
@@ -214,14 +736,21 @@ if (`$result -ne 'completed') {
       [ordered]@{ epoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); consecutive_skips = `$r.consecutive_skips } | ConvertTo-Json -Compress | Set-Content -LiteralPath (`$busy + '.tmp') -Encoding Ascii -ErrorAction Stop
       Move-Item -Force -LiteralPath (`$busy + '.tmp') -Destination `$busy -ErrorAction Stop
     } catch { '=== brain-nightly: could not write ' + `$busy + ' ===' | Out-File -Append -FilePath `$log; exit 74 }
+    if (`$careSafe) { try { Write-WinHostJson `$hostBusy ([ordered]@{ epoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); consecutive_skips = `$r.consecutive_skips } | ConvertTo-Json -Compress) } catch {} }
+  } elseif (`$result -eq 'failed') {
+    Write-WinFailureReceipt 70
   }
   if (`$result -eq 'busy' -or `$result -eq 'skipped') { exit 75 }
   exit 70
 }
 # Atomic, and loud: a record that cannot be written fails the task (74).
 try {
-  [ordered]@{ started_at = `$start.ToString('yyyy-MM-ddTHH:mm:ssZ'); started_epoch = `$start.ToUnixTimeSeconds(); finished_at = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') } | ConvertTo-Json -Compress | Set-Content -LiteralPath (`$rec + '.tmp') -Encoding Ascii -ErrorAction Stop
+  `$fin = [DateTimeOffset]::UtcNow
+  [ordered]@{ started_at = `$start.ToString('yyyy-MM-ddTHH:mm:ssZ'); started_epoch = `$startEp; finished_at = `$fin.ToString('yyyy-MM-ddTHH:mm:ssZ') } | ConvertTo-Json -Compress | Set-Content -LiteralPath (`$rec + '.tmp') -Encoding Ascii -ErrorAction Stop
   Move-Item -Force -LiteralPath (`$rec + '.tmp') -Destination `$rec -ErrorAction Stop
+  if (-not `$careSafe) { throw 'unsafe care dir' }
+  `$okPay = [ordered]@{ started_at = `$start.ToString('yyyy-MM-ddTHH:mm:ssZ'); started_epoch = `$startEp; finished_at = `$fin.ToString('yyyy-MM-ddTHH:mm:ssZ'); finished_epoch = `$fin.ToUnixTimeSeconds(); status = 'completed'; exit_code = 0; trigger = 'scheduled'; last_completed_epoch = `$fin.ToUnixTimeSeconds() }
+  Write-WinHostJson `$hostComp (`$okPay | ConvertTo-Json -Compress)
 } catch { '=== brain-nightly: could not write ' + `$rec + ' ===' | Out-File -Append -FilePath `$log; exit 74 }
 exit 0
 "@
@@ -243,25 +772,223 @@ $settings = New-ScheduledTaskSettingsSet `
               -DontStopIfGoingOnBatteries `
               -ExecutionTimeLimit (New-TimeSpan -Hours 2)
 
-# A task that is already there keeps its first registration time, so running
-# setup again never pushes the never-ran alert back.
-$existed = $null -ne (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
-
-Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
-    -Settings $settings -RunLevel Limited -Force | Out-Null
-
-# When this vault's task was registered: `brain alerts` reports a task with no
-# successful run two hours after it (src/brain/alerts/scheduled.py).
-if (-not ($existed -and (Test-Path -LiteralPath $registration))) {
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $registration) | Out-Null
-    $now = [DateTimeOffset]::UtcNow
-    [ordered]@{ registered_at = $now.ToString('yyyy-MM-ddTHH:mm:ssZ'); registered_epoch = $now.ToUnixTimeSeconds(); label = $TaskName } |
-        ConvertTo-Json -Compress | Set-Content -LiteralPath $registration -Encoding Ascii -ErrorAction Stop
+function Test-ScheduledTaskPaused($TaskObj) {
+    if ($null -eq $TaskObj) { return $true }
+    if ([string]$TaskObj.State -eq 'Disabled') { return $true }
+    if (-not $TaskObj.Settings -or ($TaskObj.Settings.Enabled -ne $true)) { return $true }
+    $trigs = @($TaskObj.Triggers)
+    if ($trigs.Count -eq 0) { return $true }
+    $enTrigs = @($trigs | Where-Object { $_.Enabled -eq $true })
+    $disTrigs = @($trigs | Where-Object { $_.Enabled -eq $false })
+    if (($enTrigs.Count -eq 0) -or ($disTrigs.Count -gt 0)) { return $true }
+    return $false
 }
 
-# The hourly trigger starts at the next whole hour; run once now so the first
-# run (and any first-run failure) shows within minutes, not up to an hour later.
-Start-ScheduledTask -TaskName $TaskName
+$hostSubstMap = Get-WinSubstMap
+$hostRootRes = Get-WinForbiddenRoots $VaultPath $hostHome $hostSubstMap
+
+# A task that is already there keeps its first registration time, so running
+# setup again never pushes the never-ran alert back.
+$existingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+$existed = $null -ne $existingTask
+$priorXml = $null
+if ($existed) {
+    try { $priorXml = Export-ScheduledTask -TaskName $TaskName } catch { $priorXml = $null }
+}
+if ($env:BRAIN_CARE_REPAIR -eq '1') {
+    if (-not $existed) {
+        Write-Host "repair: task $TaskName is absent - refusing to reconstruct"
+        exit 77
+    }
+    if (Test-ScheduledTaskPaused $existingTask) {
+        Write-Host "repair: task $TaskName or its triggers are paused/off - keeping it off"
+        exit 77
+    }
+    if ([string]::IsNullOrWhiteSpace($priorXml)) {
+        Write-Host "repair: could not export prior XML for $TaskName - refusing to replace without backup"
+        exit 1
+    }
+}
+
+# Toggling BRAIN_CARE_MONITOR=on/off MUST NEVER re-enable or start a paused primary task.
+$skipPrimary = ($env:BRAIN_CARE_REPAIR -ne '1') -and `
+    (($env:BRAIN_CARE_MONITOR -eq 'on') -or ($env:BRAIN_CARE_MONITOR -eq 'off')) -and `
+    $existed -and (Test-ScheduledTaskPaused $existingTask)
+
+if (-not $skipPrimary) {
+    $now = [DateTimeOffset]::UtcNow
+    $hadReg = $false; $priorRegBytes = $null; $wroteReg = $false
+    $hadHostReg = $false; $priorHostRegBytes = $null; $wroteHostReg = $false
+    $hostCareSafe = ($null -ne $hostRootRes -and $hostRootRes.ok) -and (Test-WinNoReparse $careDir) -and (Test-WinNoReparse $hostReg) -and (-not (Test-WinOverlapsAny $careDir $hostRootRes.roots $hostSubstMap))
+    if ((Test-Path -LiteralPath $registration) -and (Test-WinNoReparse $registration)) {
+        try { $priorRegBytes = [System.IO.File]::ReadAllBytes($registration); $hadReg = $true } catch {}
+    }
+    if ($hostCareSafe -and (Test-Path -LiteralPath $hostReg)) {
+        try { $priorHostRegBytes = [System.IO.File]::ReadAllBytes($hostReg); $hadHostReg = $true } catch {}
+    }
+    try {
+        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
+            -Settings $settings -RunLevel Limited -Force | Out-Null
+
+        # The hourly trigger starts at the next whole hour; run once now so the first
+        # run (and any first-run failure) shows within minutes, not up to an hour later.
+        # Record registration and host enrollment ONLY after activation succeeds.
+        Start-ScheduledTask -TaskName $TaskName
+
+        # When this vault's task was registered: `brain alerts` reports a task with no
+        # successful run two hours after it (src/brain/alerts/scheduled.py).
+        if (-not ($existed -and (Test-Path -LiteralPath $registration))) {
+            $regPayload = [ordered]@{ registered_at = $now.ToString('yyyy-MM-ddTHH:mm:ssZ'); registered_epoch = $now.ToUnixTimeSeconds(); label = $TaskName; status = 'enrolled' } | ConvertTo-Json -Compress
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $registration) | Out-Null
+            if (Test-WinNoReparse $registration) {
+                $regTmp = $registration + '.' + [System.IO.Path]::GetRandomFileName() + '.tmp'
+                try {
+                    [System.IO.File]::WriteAllText($regTmp, $regPayload, [System.Text.UTF8Encoding]::new($false))
+                    Move-Item -Force -LiteralPath $regTmp -Destination $registration -ErrorAction Stop
+                    $wroteReg = $true
+                } catch {
+                    Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $regTmp
+                    throw
+                }
+            }
+            if ($hostCareSafe) {
+                Write-WinHostJson $hostReg $regPayload
+                $wroteHostReg = $true
+            }
+        }
+    } catch {
+        if ($wroteHostReg -and $hostCareSafe -and (Test-WinNoReparse $hostReg)) {
+            try {
+                if ($hadHostReg -and $null -ne $priorHostRegBytes) {
+                    $hTmp = $hostReg + '.restore.' + [System.IO.Path]::GetRandomFileName() + '.tmp'
+                    try { [System.IO.File]::WriteAllBytes($hTmp, $priorHostRegBytes); Move-Item -Force -LiteralPath $hTmp -Destination $hostReg -ErrorAction Stop }
+                    catch { Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $hTmp }
+                } elseif (-not $hadHostReg) {
+                    Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $hostReg
+                }
+            } catch {}
+        }
+        if ($wroteReg -and (Test-WinNoReparse $registration)) {
+            try {
+                if ($hadReg -and $null -ne $priorRegBytes) {
+                    $rTmp = $registration + '.restore.' + [System.IO.Path]::GetRandomFileName() + '.tmp'
+                    try { [System.IO.File]::WriteAllBytes($rTmp, $priorRegBytes); Move-Item -Force -LiteralPath $rTmp -Destination $registration -ErrorAction Stop }
+                    catch { Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $rTmp }
+                } elseif (-not $hadReg) {
+                    Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $registration
+                }
+            } catch {}
+        }
+        if ($existed -and $priorXml) {
+            try { Register-ScheduledTask -TaskName $TaskName -Xml $priorXml -Force | Out-Null } catch {}
+        } elseif (-not $existed) {
+            try { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue } catch {}
+        }
+        throw
+    }
+} else {
+    Write-Host "primary: task $TaskName is paused/disabled - leaving untouched while updating monitor consent"
+}
+
+if ($env:BRAIN_CARE_REPAIR -eq '1') {
+    Write-Host "Repaired: $TaskName"
+    exit 0
+}
+
+# Opt-in independent care monitor (brain-care-monitor, host budget = 3).
+# Fresh BRAIN_CARE_MONITOR=on installs or enables it; an implicit reinstall with
+# a retained marker only refreshes an already-present, non-paused task.
+$brainiacHome = $hostHome
+$careEnroll = Join-Path $brainiacHome 'care-monitor-enrolled'
+if ($env:BRAIN_CARE_MONITOR -eq 'on') {
+    if ($null -eq $hostRootRes -or (-not $hostRootRes.ok) -or (-not (Test-WinNoReparse $careEnroll))) {
+        Write-Host "error: unsafe BRAINIAC_HOME or invalid workspaces.json - refusing care monitor enrollment"
+        exit 2
+    }
+    New-Item -ItemType Directory -Force -Path $brainiacHome | Out-Null
+    Set-Content -LiteralPath $careEnroll -Value '' -Encoding Ascii
+} elseif ($env:BRAIN_CARE_MONITOR -eq 'off') {
+    if (Test-WinNoReparse $brainiacHome) {
+        Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $careEnroll
+    }
+    $existingCare = Get-ScheduledTask -TaskName 'brain-care-monitor' -ErrorAction SilentlyContinue
+    if ($existingCare) {
+        Unregister-ScheduledTask -TaskName 'brain-care-monitor' -Confirm:$false
+    }
+}
+$careScript = Join-Path $PSScriptRoot 'brainiac-care-check.py'
+if ((Test-Path -LiteralPath $careEnroll -PathType Leaf) -and (Test-WinNoReparse $careEnroll) -and ($env:BRAIN_CARE_MONITOR -ne 'off') -and (Test-Path -LiteralPath $careScript -PathType Leaf)) {
+    $careExisting = Get-ScheduledTask -TaskName 'brain-care-monitor' -ErrorAction SilentlyContinue
+    $careShouldApply = ($env:BRAIN_CARE_MONITOR -eq 'on') -or (($null -ne $careExisting) -and (-not (Test-ScheduledTaskPaused $careExisting)))
+    if ($careShouldApply -and ($null -ne $hostRootRes) -and $hostRootRes.ok) {
+        $pyRootList = [System.Collections.ArrayList]::new()
+        foreach ($rr in @($hostRootRes.roots)) { [void]$pyRootList.Add($rr) }
+        foreach ($extraRoot in @($brainiacHome, (Join-Path $env:USERPROFILE '.brainiac'), $env:VIRTUAL_ENV)) {
+            if ($extraRoot -and (ConvertTo-WinCleanPath $extraRoot)) { [void]$pyRootList.Add($extraRoot) }
+        }
+        foreach ($engCand in @($engineFile, $enginePy)) {
+            if ($engCand) {
+                $ed = Split-Path -Parent $engCand
+                if ($ed -and (ConvertTo-WinCleanPath $ed)) {
+                    [void]$pyRootList.Add($ed)
+                    $epDir = Split-Path -Parent $ed
+                    if ($epDir -and (ConvertTo-WinCleanPath $epDir)) { [void]$pyRootList.Add($epDir) }
+                }
+            }
+        }
+        [string[]]$forbiddenPyRoots = [string[]]$pyRootList.ToArray([string])
+        $sysPyPath = $null
+        foreach ($candCmd in @(Get-Command python -All -ErrorAction SilentlyContinue)) {
+            $src = $candCmd.Source
+            if (-not $src -or ($src -match '["\x00-\x1F]') -or (-not (Test-WinNoReparse $src))) { continue }
+            if ($src -match '(?i)\\Microsoft\\WindowsApps\\') { continue }
+            $candDir = Split-Path -Parent $src
+            $candParent = Split-Path -Parent $candDir
+            if ((Test-Path -LiteralPath (Join-Path $candDir 'pyvenv.cfg')) -or ($candParent -and (Test-Path -LiteralPath (Join-Path $candParent 'pyvenv.cfg')))) { continue }
+            if (Test-WinOverlapsAny $src $forbiddenPyRoots $hostSubstMap) { continue }
+            $sysPyPath = $src
+            break
+        }
+        if ($sysPyPath -and ($careScript -notmatch '["\x00-\x1F]')) {
+            # Windows Scheduled Tasks do not carry an EnvironmentVariables map; launch via
+            # powershell.exe so BRAINIAC_HOME, BRAIN_APP_DATA_DIR, BRAIN_LOG_DIR, and
+            # BRAIN_NO_AUTO_UPDATE propagate and single quotes are parsed by PowerShell
+            # (never passed as literal apostrophes to python.exe).
+            $careEnvLines = @(
+                ('$env:BRAINIAC_HOME = ''' + $brainiacHome.Replace("'", "''") + "'"),
+                ('$env:BRAIN_LOG_DIR = ''' + $LogDir.Replace("'", "''") + "'")
+            )
+            if ($appData) { $careEnvLines += ('$env:BRAIN_APP_DATA_DIR = ''' + $appData.Replace("'", "''") + "'") }
+            if ($noAuto) { $careEnvLines += ('$env:BRAIN_NO_AUTO_UPDATE = ''' + $noAuto.Replace("'", "''") + "'") }
+            if ($engineFile -and ($engineFile -notmatch '["\x00-\x1F]')) {
+                $careEnvLines += ('$env:BRAIN_BIN = ''' + $engineFile.Replace("'", "''") + "'")
+            }
+            $sysPyQuoted = $sysPyPath.Replace("'", "''")
+            $careScriptQuoted = $careScript.Replace("'", "''")
+            $careBlock = ($careEnvLines -join "`n") + "`n& '$sysPyQuoted' -I '$careScriptQuoted' --trigger scheduled --consume-handoff --json`nexit `$LASTEXITCODE"
+            $careAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NonInteractive -WindowStyle Hidden -Command `"$careBlock`""
+            $careTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 15)
+            $priorCareXml = $null
+            if ($careExisting) {
+                try { $priorCareXml = Export-ScheduledTask -TaskName 'brain-care-monitor' } catch { $priorCareXml = $null }
+                if ([string]::IsNullOrWhiteSpace($priorCareXml)) {
+                    Write-Host "care: could not export prior XML for brain-care-monitor - refusing to replace without backup"
+                    exit 1
+                }
+            }
+            try {
+                Register-ScheduledTask -TaskName 'brain-care-monitor' -Action $careAction -Trigger $careTrigger -Settings $settings -RunLevel Limited -Force | Out-Null
+            } catch {
+                if ($priorCareXml) {
+                    try { Register-ScheduledTask -TaskName 'brain-care-monitor' -Xml $priorCareXml -Force | Out-Null } catch {}
+                } elseif (-not $careExisting) {
+                    try { Unregister-ScheduledTask -TaskName 'brain-care-monitor' -Confirm:$false -ErrorAction SilentlyContinue } catch {}
+                }
+                throw
+            }
+        }
+    }
+}
 
 Write-Host "Installed: $TaskName (hourly umbrella)"
 Write-Host "  Logs:      $LogDir\brief-$TaskName-YYYY-MM-DD.log"

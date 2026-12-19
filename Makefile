@@ -10,7 +10,7 @@ PY ?=
 RUFF ?=
 GOVRUN_WAIT ?= 0
 
-.PHONY: lock audit sbom check gate
+.PHONY: lock audit sbom check gate dep-manifest dep-verify
 
 check:  ## Proof: ruff, vault validator, fast tests (call tools/run_check.py directly to see exit 75)
 	python3 tools/run_check.py $(if $(PY),--python "$(PY)") $(if $(RUFF),--ruff "$(RUFF)") --wait "$(GOVRUN_WAIT)"
@@ -26,3 +26,9 @@ audit:  ## Fail on any known CVE in the pinned deps (needs pip-audit)
 
 sbom:  ## Emit a CycloneDX SBOM from the lock (needs cyclonedx-bom)
 	cyclonedx-py requirements requirements.lock -o sbom.cyclonedx.json
+
+dep-manifest:  ## Build the multi-target, hash-complete release dependency manifest
+	$(or $(PY),python3) tools/check_dependency_updates.py --pyproject pyproject.toml --build-manifest dist/dependency-manifest.json --public-key-out dist/dependency-manifest.pub
+
+dep-verify:  ## Verify requirements.lock and (when present) dist/dependency-manifest.json
+	$(or $(PY),python3) tools/check_dependency_updates.py --pyproject pyproject.toml --verify-lock requirements.lock $(if $(or $(wildcard dist/dependency-manifest.json),$(wildcard dist/dependency-manifest.pub)),--verify-manifest dist/dependency-manifest.json --trusted-public-key-file dist/dependency-manifest.pub)

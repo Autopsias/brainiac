@@ -518,8 +518,8 @@ class BrainCore:
     def digest_html(self, *, days: int=7, max_tier: str=classification.VM_DEFAULT_MAX_TIER, today: Any=None) -> dict[str, Any]:
         return self._core_briefing_svc.digest_html(days=days, max_tier=max_tier, today=today)
 
-    def health_report(self, *, today: Any=None, days: int | None = None) -> dict[str, Any]:
-        return self._core_briefing_svc.health_report(today=today, days=days)
+    def health_report(self, *, today: Any=None, days: int | None = None, include_path: bool = True) -> dict[str, Any]:
+        return self._core_briefing_svc.health_report(today=today, days=days, include_path=include_path)
 
     def graph_report(self, *, today: Any=None) -> dict[str, Any]:
         return self._core_briefing_svc.graph_report(today=today)

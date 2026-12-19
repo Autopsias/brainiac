@@ -334,27 +334,29 @@ never-touch assertions — an update must leave `.brain/memory/`,
 
 ---
 
-## 7.6. Publish to PyPI (human-run) — MUST precede Step 8 (PYP-03)
+## 7.6. PyPI publication and TestPyPI verification (gated — no direct upload)
 
-> **Prefer §7.10's guarded pipeline** (`tools/publish_public.py`) — it runs
-> this section's steps with the same human act preserved at the upload
-> gates. The commands below are the reference/fallback.
+> **No direct manual production PyPI upload.** Production PyPI publication runs
+> **only** through §7.10's guarded pipeline (`tools/publish_public.py`) and
+> `.github/workflows/pypi-publish.yml` (over OIDC Trusted Publishing with a
+> PEP 740 attestation) after the §10 pilot-isolation, digest-binding, and
+> signed-withdrawal gates pass. Never run a local `twine upload` to production
+> PyPI as a fallback; doing so bypasses §10 and strips PEP 740 provenance. The
+> notes below cover local build, TestPyPI two-step verification hygiene, and
+> gated workflow recovery.
 
-**Ordering contract (binding, not a suggestion):** publishing to PyPI (and,
-later, npm) **PRECEDES** the clean-room export in Step 8. §7's fresh-user
-consumption path and every "PyPI-first" doc this repo now ships
-(`docs/install/README.md` Path A/C/D, README.md, the lifecycle skills)
-describe `uv tool install brainiac-cli[mcp]` / `pip install brainiac-cli` as
-the primary install command. If the public repo commit in Step 8 lands
-**before** the matching version is actually on PyPI, every one of those docs
-is a 404 for anyone who reads them that day. Never run Step 8 for a version
-whose PyPI publish (this section) hasn't completed and been verified.
+**Ordering contract (binding, not a suggestion):** §7.10 pushes the signed
+stable tag in Step 8 (after §10 pilot approval), which triggers
+`pypi-publish.yml` and `npm-publish.yml`, then waits for PyPI and npm before
+announcing or running `release-asset`. Do not run a direct `twine upload`
+before or instead of the gated workflow.
 
 `tools/release.py` is **build automation only** (`bump`/`set` + the
 packager) — it has no upload/publish subcommand and must never gain one.
 Publishing itself is always a deliberate human act, the same class of
-irreversible step as Step 8's `git push` to the public remote: a human
-runs the commands below from their own authenticated `twine`/PyPI session.
+irreversible step as Step 8's `git push` to the public remote: the operator
+confirms each gate in §7.10 (using their own `twine` session for TestPyPI only;
+production PyPI uses OIDC Trusted Publishing inside `pypi-publish.yml`).
 No token, API key, or `.pypirc` credential is ever read, written, or
 referenced by any script in this repo.
 
@@ -369,15 +371,14 @@ Produces `dist/brainiac_cli-<X.Y.Z>-py3-none-any.whl` and the matching
 `.tar.gz`. Confirm the version in the filename matches `pyproject.toml`'s
 SSOT (§2) exactly.
 
-**2. TestPyPI dry-run FIRST — never skip straight to production PyPI:**
+**2. TestPyPI dry-run FIRST (isolated from production PyPI):**
 
-```
-python3 -m twine upload --repository testpypi dist/brainiac_cli-<X.Y.Z>*
-```
-
-(Requires a TestPyPI account + API token in the human's own session —
-`twine` prompts for it or reads `~/.pypirc` on the operator's machine,
-never this repo's.)
+In a release run, `tools/publish_public.py` executes the `testpypi` phase only
+after §10 pilot-approval and withdrawal verification succeed, and prompts for
+operator confirmation (`twine` uses the operator's own TestPyPI session — never
+credentials stored in this repo). Only throwaway pre-release RC rehearsals
+(§7.7, e.g. `X.Y.Z.rc1`) go to TestPyPI outside a promoted release; never upload
+a pilot or unapproved stable build to production PyPI.
 
 **3. Verify the TestPyPI artifact installs and runs, from a clean throwaway
 environment** (a scratch dir/venv — never this repo's own `.venv` — see the
@@ -408,11 +409,21 @@ TestPyPI served back. `tools/publish_public_uploads.py::_clean_venv_check` does
 exactly this and REFUSES — before it creates a venv or touches the network — to
 resolve dependencies against any non-PyPI index.
 
-**4. Only once step 3 passes, publish to production PyPI:**
+**4. Production PyPI (gated CI workflow only — no local `twine upload`):**
+
+Production PyPI publication happens when §7.10 pushes the signed stable tag
+`v<X.Y.Z>` (triggering `.github/workflows/pypi-publish.yml`). If that workflow
+fails (for example, an OIDC exchange or runner error), fix the workflow or
+Trusted Publisher configuration and re-fire it — never bypass it with a local
+`twine upload`:
 
 ```
-python3 -m twine upload dist/brainiac_cli-<X.Y.Z>*
+gh workflow run pypi-publish.yml --repo Autopsias/brainiac -f target=pypi -f ref=v<X.Y.Z>
 ```
+
+Manual `workflow_dispatch` enforces the same strict stable tag check,
+SHA-pinned verifier, signed `packaging/release/pilot-approval.json`, exact wheel
+and sdist SHA-256 digests, and fresh `vars.RELEASE_WITHDRAWAL_DECISION` (§10.2).
 
 **5. Verify the real publish**, and run the self-check row that gates this
 whole section:
@@ -428,8 +439,9 @@ caught a public repo shipped ahead of its PyPI publish; running it here,
 before Step 8, is what makes the ordering contract above enforceable rather
 than just documented.
 
-**Only after this section's step 5 passes** does Step 8 (public git export +
-push) become safe to run for this version.
+**Only after step 3 passes** (TestPyPI smoke check) is Step 8 safe to run;
+**step 5** verifies the CI publish that the Step 8 tag push triggers (before
+treating the release as complete).
 
 ---
 
@@ -545,12 +557,12 @@ Transcript of this run is release evidence, same class as the soak report in
 
 ## 7.9. npm — published BY THE TAG PUSH, not by a human (revised 2026-08-20)
 
-> **Nobody runs `npm publish` for a normal release.** Pushing the tag in
-> Step 8 fires `npm-publish.yml` on the public repo, which publishes
-> `brainiac-install` over OIDC trusted publishing in ~25s, with no credential
-> and with a SLSA provenance attestation attached. §7.10's pipeline packs and
-> smoke-tests the tarball before that push and then WAITS for the registry.
-> The commands below are the manual fallback for a broken workflow only.
+> **Nobody runs `npm publish` by hand.** Pushing the signed stable tag in
+> §7.10 fires `npm-publish.yml` on the public repo, which publishes
+> `brainiac-install` over OIDC trusted publishing with a SLSA provenance
+> attestation after enforcing the §10 pilot-approval and withdrawal gates.
+> There is **no** direct manual `npm publish` fallback for a broken workflow:
+> fix the workflow and re-fire it via `gh workflow run` so §10 stays enforced.
 
 **Why this changed.** The pipeline used to publish npm by hand in its own
 phase, which ran BEFORE the tag push — so it always won the race and the
@@ -582,9 +594,15 @@ gh run list --repo Autopsias/brainiac --workflow npm-publish.yml --limit 3
 gh workflow run npm-publish.yml --repo Autopsias/brainiac -f tag=v<X.Y.Z>
 ```
 
-Only if the workflow itself is broken does a human publish, from their own
-authenticated npm session (`npm login`, never this repo's credentials) —
-steps 1-4 below.
+**If the workflow itself is broken**, stop and fix `npm-publish.yml` (or its
+Trusted Publisher / Actions variable configuration), update the pinned verifier
+if needed, and re-fire `gh workflow run npm-publish.yml` once verified. Do
+**not** run a direct local `npm publish` from a laptop: it bypasses the §10
+pilot-isolation, digest-binding, and signed-withdrawal gates and drops SLSA
+provenance.
+
+Local pre-push inspection commands (verification only — never publish from
+these):
 
 **1. Sync the package version with the release** — AUTOMATIC since v0.19.10.
 `tools/package_clients.py` writes the SSOT version into
@@ -592,39 +610,24 @@ steps 1-4 below.
 `--validate-only` hard-fails on skew, exactly like the three `plugin.json`
 manifests (ADR-0004 Ruling 5).
 
-This used to be a hand-edit, and the hand-edit is precisely what went wrong:
-cutting v0.19.10 through `tools/release.py` left the npm manifest at 0.19.9
-while every lockstep check still reported OK, because the validator did not
-know the fourth published artifact existed. Nothing to do here now beyond
-confirming the packager ran:
-
 ```
 python3 tools/package_clients.py --validate-only   # includes the npm manifest
 ```
 
-**2. Pack + smoke-test the tarball** (repeats this session's smoke test —
-never skip it, a broken tarball is a broken `npx` command for every user):
+**2. Pack + smoke-test the tarball locally** (verification only — does not
+publish):
 
 ```
 cd packaging/npm/brainiac-install
-npm pack --pack-destination /tmp/brainiac-npm-check
+npm test
+npm pack --ignore-scripts --pack-destination /tmp/brainiac-npm-check
 cd /tmp/brainiac-npm-check
 npm install -g --prefix ./install-prefix --install-strategy=hoisted ./brainiac-install-<X.Y.Z>.tgz
 ./install-prefix/bin/brainiac-install --dry-run   # confirm command plan, exit 0
 ```
 
-**3. Publish:**
-
-```
-cd packaging/npm/brainiac-install
-npm publish --access public
-```
-
-(`--access public` is required the first time a scoped-or-not new package is
-published to a fresh npm account; harmless to repeat on subsequent
-releases.)
-
-**4. Verify the real publish** from a clean environment:
+**3. Verify the CI publish** from a clean environment after `npm-publish.yml`
+succeeds:
 
 ```
 npx --yes brainiac-install@<X.Y.Z> --dry-run
@@ -633,35 +636,41 @@ npx --yes brainiac-install@<X.Y.Z> --dry-run
 Confirm it resolves the just-published version and prints the same command
 plan as step 2's local smoke test.
 
-**Only after this section's step 4 passes**, alongside §7.6's PyPI
-verification, does Step 8 (public git export + push) become safe to run for
-this version.
+**Only after step 2 passes** (local tarball smoke test) is Step 8 safe to run;
+**step 3** confirms the CI publish that the Step 8 tag push triggers.
 
 ---
 
-## 8. Public artifact landing + HUMAN publish (never scripted)
+## 8. Public artifact landing (gated — human-confirmed via §7.10)
 
 The export tree becomes a **new squashed commit** layered on the public
 branch of `Autopsias/brainiac` (never a force-replace, never a push of local
-history), tagged `v<X.Y.Z>`. This step is **always a human, deliberate act**:
+history), tagged `v<X.Y.Z>`. Under §7.10, `tools/publish_public.py` executes
+this sequence with explicit human confirmation:
 
-1. A human clones the public repo fresh (or adds a temporary remote — never
-   re-enables this repo's disabled `disabled-public-DO-NOT-PUSH` remote).
-2. Copies the export tree's contents in, commits as a single squashed commit,
-   tags it `v<X.Y.Z>`.
-3. Eyeballs the redacted contamination-scan report from §5 one more time.
-4. Pushes — from that separate clone/remote, never from this repo.
+1. Clones the public repo fresh (never re-enables this repo's disabled
+   `disabled-public-DO-NOT-PUSH` remote).
+2. Copies the export tree's contents in, prunes `.gitignore`-matched paths,
+   stages the verified `packaging/release/pilot-approval.json` (§10.2), creates
+   a signed squashed commit, and creates a signed tag `v<X.Y.Z>`.
+3. Re-runs the contamination scan (§5) on the exact final tree.
+4. Stops at the interactive gate, re-verifies §10 pilot approval and fresh
+   withdrawal state before the branch push and again before the tag push, and
+   pushes from that separate clone — never from this repo.
 
-The one sanctioned scripted path for step 4 is §7.10's
-`tools/publish_public.py` (owner decision 2026-07-30): it pushes from a
-fresh clone in a temp dir, only after an interactive gate where the
-operator types the version — the deliberate human act this section has
-always required, relocated into the pipeline. What remains absolute:
-no tooling ever pushes toward, or re-enables, this repo's
-`disabled-public-DO-NOT-PUSH` remote — attempting it is a bug against
-ADR-0001 (`tests/test_publish_public.py` asserts this against the
-pipeline's source), and no unattended/headless process ever performs
-the push (the gate requires an interactive keystroke by construction).
+The **only** sanctioned path to run Step 8 is §7.10's `tools/publish_public.py`
+(owner decision 2026-07-30, tightened by §10). It pushes from a fresh clone in
+a temp dir after staging `packaging/release/pilot-approval.json`, checking
+exact export and artifact digests against §10, re-checking fresh withdrawal state
+before both the branch push and the tag push, and stopping at the interactive
+gate where the operator types the version. Never push an unapproved stable tag
+directly from a hand-assembled clone; if a tag lacks valid §10 approval or is
+withdrawn, `pypi-publish.yml` and `npm-publish.yml` also fail closed. What
+remains absolute: no tooling ever pushes toward, or re-enables, this repo's
+`disabled-public-DO-NOT-PUSH` remote — attempting it is a bug against ADR-0001
+(`tests/test_publish_public.py` asserts this against the pipeline's source),
+and no unattended/headless process ever performs the push (the gate requires an
+interactive keystroke by construction).
 
 ---
 
@@ -693,6 +702,157 @@ If a published release turns out to be defective or itself contaminated:
    local tag stays exactly as it was cut; it is release **provenance**
    ("what local commit produced the bad public artifact"), not a live pointer
    to what's currently public.
+
+---
+
+## 10. Pilot isolation, promotion gate, and signed withdrawal (RELEASE-10)
+
+Older installations (such as `0.25.4`) query `https://pypi.org/pypi/brainiac-cli/json`
+directly and never read a newly introduced policy file. Keep every pilot build off
+the public stable PyPI and npm registries and off `Autopsias/brainiac` stable tags
+until a complete pilot passes and receives explicit release approval.
+
+### 10.1 Eligible pilot requirements (`release-pilot-receipt/1`)
+
+`tools/release_promotion.py` validates pilot outcome receipts from consenting pilot
+machines before any candidate is eligible for explicit approval:
+
+- **Version and exact artifact binding:** Every receipt names the strict stable
+  candidate version (`X.Y.Z`) and exact SHA-256 digests for `export_sha256`,
+  `wheel_sha256`, `sdist_sha256`, `workspace_release_sha256`,
+  `workspace_archive_sha256`, and `npm_package_sha256`.
+- **Required coverage:** One `clean_install`, one `previous_version_upgrade` (from
+  an older stable version), and one `recovery` (requiring explicit
+  `restore_verified: true`) on every supported platform (`macos`, `linux`,
+  `windows`) — 9 required slots minimum, plus every participant in the consented
+  `participant_token -> Ed25519 public key` roster.
+- **Blocking failures:** Any missing participant from the consented roster,
+  missing platform/scenario, failed install/upgrade, failed known read,
+  unexpected interruption (`> 0`), omitted or false `restore_verified`, skipped
+  check, error, or changed artifact keeps promotion closed.
+- **Privacy boundary:** Receipts carry an explicit consent block and an ephemeral
+  per-round participant token. No client transmits user content, vault/home paths,
+  or a persistent device identity.
+- **Disposable rehearsals:** Receipts or approvals marked `rehearsal: true` are
+  valid only in explicit rehearsal mode and are unconditionally rejected by
+  `tools/publish_public.py` and CI publication workflows. Rehearsal receipts from an
+  earlier build can never authorize a later release candidate.
+- **No self-authorized upload:** Passing pilot evaluation (`evaluate_pilot_receipts`)
+  produces a promotion candidate and always returns `authorizes_upload: false`.
+
+### 10.2 Authenticated pilot approval and workflow gates (`release-pilot-approval/1`)
+
+Explicit human release approval signs `packaging/release/pilot-approval.json` with
+the offline Ed25519 **pilot-approval** key (`authority_role: "pilot-approval"`).
+Configure the **public** keys, pinned verifier commit, and current signed withdrawal
+state in GitHub Actions variables:
+
+- `vars.PILOT_APPROVAL_PUBLIC_KEY` (required): trusted Ed25519 approval public key.
+- `vars.RELEASE_WITHDRAWAL_PUBLIC_KEY` (required): distinct Ed25519 withdrawal public key.
+- `vars.RELEASE_WITHDRAWAL_DECISION` (required): current signed
+  `release-withdrawal-state/1` or `release-eligibility-decision/1` JSON.
+- `vars.RELEASE_VERIFIER_SHA` (required): immutable 40-hex commit SHA holding the
+  vetted `tools/release_promotion.py` verifier.
+- `vars.RELEASE_VERIFIER_REPOSITORY` (optional): `owner/repo` hosting the pinned
+  verifier (defaults to `github.repository`).
+
+Never rely on the public repository's default branch as a verifier or withdrawal
+trust anchor: `phase_public_git` replaces that branch with the squashed candidate
+export before pushing the release tag (ADR-0001). There is no default-branch or
+verifier-bundled fallback for withdrawal state. When pinning the verifier inside
+`github.repository`, update `vars.RELEASE_VERIFIER_SHA` to a vetted commit distinct
+from the candidate release tag (the workflows refuse a candidate commit verifying
+itself).
+
+Pass `--pilot-approval`, `--pilot-approval-pubkey`, `--withdrawal-pubkey`, and
+`--withdrawal-decision` (prefer a live file path outside the candidate export
+and repository, rather than a frozen env JSON string, so mid-run re-checks
+observe newly issued withdrawals) to `tools/publish_public.py`.
+
+`tools/publish_public.py` canonicalizes the wheel and sdist to the approved
+`source_date_epoch` **before** `verify_wheel` signs `release-dependency-binding.json`
+(and requires the separate `release-dependency-binding.pub` trust anchor — never
+self-verifying from the key embedded in the binding). It hashes the exact
+`.gitignore`-filtered tree that Git stages and pushes, and re-verifies pilot
+approval and fresh withdrawal state read-only before every irreversible gate
+and **before each separate public upload** (`testpypi`, `public-git` before
+**both** the branch push and the tag push, `release-asset` before the
+`brainiac.mcpb` create/upload and again before the separate
+`brainiac-workspace.zip` upload, and resumed `post-verify` runs).
+
+Both `.github/workflows/pypi-publish.yml` and `.github/workflows/npm-publish.yml`
+enforce on **both** tag pushes AND manual `workflow_dispatch` runs:
+
+1. **SHA-pinned verifier outside the candidate tree:** Every verifying job validates
+   `vars.RELEASE_VERIFIER_SHA` (`^[0-9a-f]{40}$`) and `vars.RELEASE_VERIFIER_REPOSITORY`,
+   checks out that exact commit (`submodules: false`, `lfs: false`), confirms
+   `HEAD` matches the pin, removes `.git`, moves it to
+   `${RUNNER_TEMP}/trusted-verifier`, refuses a candidate commit verifying itself
+   in the same repository, and invokes
+   `python3 -I "$verifier"/tools/release_promotion.py`.
+2. **Strict stable tag format:** `^v[0-9]+\.[0-9]+\.[0-9]+$` (validated without
+   newline matching) resolved to an existing git tag (`refs/tags/<tag>`).
+   Prerelease tags, pilot tags, and branch refs fail closed before build or publish.
+3. **Authenticated pilot-approval and out-of-band withdrawal check:**
+   `verify-workflow` verifies the Ed25519 approval signature against
+   `vars.PILOT_APPROVAL_PUBLIC_KEY`, requires the current signed withdrawal decision
+   or `release-withdrawal-state/1` strictly from `vars.RELEASE_WITHDRAWAL_DECISION`
+   (refusing files inside the candidate tree or pinned verifier checkout), rejects
+   rehearsal approvals and withdrawn candidates, checks the git-publishable
+   `export_sha256`, `workspace_release_sha256`, `workspace_archive_sha256`, and
+   `npm_package_sha256`, and canonicalizes and verifies the exact `wheel_sha256`,
+   `sdist_sha256`, and `npm_tarball_sha256` bytes (rejecting any stray files in
+   `dist/`) before upload or publish. Unverified rebuilt bytes cannot publish.
+4. **Job-level privilege separation and fresh check at publish:** In
+   `pypi-publish.yml`, only `publish` holds `id-token: write`, and it re-verifies
+   pilot approval, exact `dist/` bytes, and `vars.RELEASE_WITHDRAWAL_DECISION`
+   **after** `verify` smoke tests and **after** any `environment` approval wait,
+   immediately before `pypa/gh-action-pypi-publish` (using only preinstalled
+   `python3 -I` with zero package installs). In `npm-publish.yml`, `build`
+   (`contents: read`) packs with `--ignore-scripts`, canonicalizes, verifies
+   `--npm-tarball`, and uploads `npm-dist` from `${RUNNER_TEMP}`; `verify`
+   (`contents: read`, `needs: build`) runs candidate `npm test` after verifying
+   pilot approval; `publish` (`contents: read`, `id-token: write`,
+   `needs: [build, verify]`) runs zero candidate tests, `npm pack`, or `require`
+   calls, downloads `npm-dist` outside the workspace, re-verifies exact tarball
+   bytes and fresh `vars.RELEASE_WITHDRAWAL_DECISION`, and runs
+   `npm publish --access public --ignore-scripts` from an empty temp directory;
+   `github-release` (`contents: write`) uses `python3 -I` with no `id-token`.
+   Because GitHub Actions injects `vars.*` at job start (and after environment
+   approval), withdrawing an in-flight release must update
+   `vars.RELEASE_WITHDRAWAL_DECISION`, cancel active workflow runs, and reject
+   pending environment approvals. Protect `v*` tags and `pypi`/`testpypi`
+   environments with signed-tag rulesets and required reviewers so a tag pusher
+   cannot replace the workflow YAML itself on `push: tags`.
+5. **Post-publish verification:** `tools/publish_public_verify.py` confirms that the
+   artifact served by PyPI matches the exact pilot-approved wheel bytes, including
+   on resumed runs (`--from release-asset` or `--from post-verify`).
+
+### 10.3 Signed withdrawal and authority separation (`release-eligibility-decision/1` and `release-withdrawal-state/1`)
+
+`tools/release_withdrawal.py` models release withdrawal as a signed eligibility
+decision (`release-eligibility-decision/1`) or current withdrawal state
+(`release-withdrawal-state/1`, containing zero or more verified withdrawal
+decisions) with narrow scope (`scope: "eligibility_only"`,
+`remote_execution: false`, exact `version` and `affected_digests`, and monotonic
+`seq`). Execution fields (commands, hooks, scripts, download URLs) are rejected
+fail-closed.
+
+- **Separate authorities:** The **release-withdrawal** Ed25519 key
+  (`vars.RELEASE_WITHDRAWAL_PUBLIC_KEY`) must be distinct from the
+  **pilot-approval** key (`vars.PILOT_APPROVAL_PUBLIC_KEY`). The withdrawal
+  authority can only stop a release (`decision: "withdraw"`) and cannot approve
+  another; the approval authority cannot issue a withdrawal.
+- **Online modern client:** Verifies signature and monotonic `seq`, blocks install
+  of the withdrawn version or digest, preserves user data, and surfaces one local
+  operator notice if already installed (no remote execution or automatic downgrade).
+- **Offline client:** Enforces any locally cached verified withdrawal decision and
+  high-water `seq`; otherwise keeps the working local install running and defers
+  new update eligibility (`defer_until_online_recheck`) until online reconnection.
+- **Legacy installation (for example `0.25.4`):** Never relied upon to read a new
+  policy file. Pilot builds stay off the public stable registry before promotion.
+  After a bad public release, stopping legacy clients requires registry-side yank
+  on PyPI, npm deprecation, and a superseding fixed patch after a clean pilot.
 
 ---
 
@@ -740,6 +900,8 @@ version cut, dry-run, one owner decision card, then the pipeline with
 per-act `--confirm` consent recorded in evidence.
 
 ```
+# Also pass §10.2 flags (--pilot-approval, --pilot-approval-pubkey, --withdrawal-pubkey, --withdrawal-decision)
+# or set the matching $BRAINIAC_* environment variables (prefer a live file path for --withdrawal-decision).
 .venv/bin/python tools/publish_public.py v<X.Y.Z> --denylist ~/brainiac-release-groundtruth.txt
 .venv/bin/python tools/publish_public.py v<X.Y.Z> --denylist <path> --dry-run     # verify only
 semgrep --config p/python --config p/secrets --config p/github-actions --timeout 30 --error --skip-unknown-extensions src tools scripts .github packaging   # the public semgrep check; the pipeline does not run it
@@ -806,9 +968,12 @@ Unchanged invariants: no script reads, writes, or probes any credential
 from a fresh clone in a temp dir; this repo's `disabled-public-DO-NOT-PUSH`
 remote is never pushed or reconfigured (ADR-0001 intact — and
 `tests/test_publish_public.py` asserts both invariants against the source);
-`tools/release.py` still never gains an upload subcommand. The manual steps
-in §7.6/§7.9/§8 remain the documented fallback and the reference for what
-the pipeline does.
+`tools/release.py` still never gains an upload subcommand. Direct manual
+uploads to production PyPI or npm (§7.6/§7.9) are **not** permitted as
+fallbacks because they bypass the §10 pilot-isolation, digest-binding, and
+signed-withdrawal gates (and strip OIDC provenance). Recovery runs only through
+`tools/publish_public.py --from <phase>` or `gh workflow run` against the gated
+workflows after fixing the underlying failure.
 
 ---
 
@@ -876,7 +1041,7 @@ git tag -a vX.Y.Z ...                       # LOCAL tag, never pushed
 export_cleanroom.py --output <scratch>      # dry-run export
 contamination scan (denylist) over export (hard gate) + _evidence/ (informational, never ships)
 install-from-export smoke test              # marketplace add + install + search
-[HUMAN] publish export as squashed commit on public repo, from a separate clone
+[HUMAN] run §7.10 tools/publish_public.py with §10 pilot approval and withdrawal state
 ```
 
 **One-command wrapper (GV-02):** `tools/publish_release.py` runs the

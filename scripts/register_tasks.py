@@ -53,6 +53,9 @@ DEFAULT_MANIFEST = REPO_ROOT / "routines" / "manifest.json"
 LEGACY_MAC_LABEL = "com.profile-a-brain.daily-brief"  # pre-per-vault SHARED label; install-brief-mac.sh migrates away from it
 WIN_TASK_NAME = "brain-daily-brief"
 SYNTHESIS_MAC_LABEL = "com.brainiac.synthesis"  # ONE per host (not per vault) — brain-synthesis.sh iterates every registered vault
+CARE_MAC_LABEL = "com.brainiac.care"  # ONE per host, opt-in only — independent stdlib care monitor & handoff runner
+CARE_LINUX_UNIT = "brainiac-care"
+CARE_WIN_TASK_NAME = "brain-care-monitor"
 
 
 def _vault_slug8(vault: str | None) -> str | None:
@@ -93,13 +96,14 @@ def load_manifest(path: Path) -> dict:
     with path.open() as f:
         d = json.load(f)
     locked = d.get("locked_counts", {})
-    # THE LOCK, amended 2026-07-11 (owner decision): host budget is 2 --
-    # brain-nightly (maintenance umbrella) + brain-synthesis (weekly
-    # model-backed kb-curator session). VM stays 0.
-    if locked.get("host_os_scheduled") != 2 or locked.get("vm_os_scheduled") != 0:
+    # THE LOCK, amended 2026-07-11 and 2026-07-20 (owner ruling): host budget is 3 --
+    # brain-nightly (maintenance umbrella) + brain-synthesis-weekly (weekly
+    # model-backed kb-curator session) + opt-in brain-care (independent stdlib
+    # care monitor & repair-handoff runner). VM stays 0.
+    if locked.get("host_os_scheduled") != 3 or locked.get("vm_os_scheduled") != 0:
         raise SystemExit(
             "manifest locked_counts do not match THE LOCK "
-            f"(host=2, vm=0) -- got {locked}. Refusing to register against an "
+            f"(host=3, vm=0) -- got {locked}. Refusing to register against an "
             "unratified budget. Amend routines/manifest.json locked_counts first."
         )
     return d
@@ -230,6 +234,59 @@ def _synthesis_declined() -> bool:
     return Path(home, "synthesis-declined").is_file()
 
 
+def _care_monitor_enrolled() -> bool:
+    import os
+    home = os.environ.get("BRAINIAC_HOME") or str(Path.home() / ".brainiac")
+    marker = Path(home, "care-monitor-enrolled")
+    return marker.is_file() and not marker.is_symlink()
+
+
+def care_monitor_host_report(manifest: dict, system: str) -> dict:
+    """Probe/report the THIRD locked host task (opt-in brain-care monitor &
+    repair-handoff runner, host_os_scheduled=3 under owner ruling 2026-07-20).
+    Requires explicit enrollment (BRAIN_CARE_MONITOR=on); existing installs
+    without consent stay opt-in-not-enrolled."""
+    care = find_task(manifest, "brain-care")
+    enrolled = _care_monitor_enrolled()
+    rep: dict = {
+        "task_id": care["id"],
+        "command": care["command"],
+        "opt_in": True,
+        "enrolled": enrolled,
+    }
+    if system == "Darwin":
+        rep["label"] = CARE_MAC_LABEL
+        already, detail = host_probe_mac(CARE_MAC_LABEL)
+        rep["already_registered"] = already
+        rep["probe_detail"] = detail
+        rep["install_script"] = str(REPO_ROOT / "scripts" / "install-brief-mac.sh")
+        rep["runtime_script"] = str(REPO_ROOT / "scripts" / "brainiac-care-check.py")
+    elif system == "Linux":
+        rep["label"] = CARE_LINUX_UNIT
+        already, detail = host_probe_linux(CARE_LINUX_UNIT)
+        rep["already_registered"] = already
+        rep["probe_detail"] = detail
+        rep["install_script"] = str(REPO_ROOT / "scripts" / "install-brief-linux.sh")
+        rep["runtime_script"] = str(REPO_ROOT / "scripts" / "brainiac-care-check.py")
+    elif system == "Windows":
+        rep["label"] = CARE_WIN_TASK_NAME
+        already, detail = host_probe_windows(CARE_WIN_TASK_NAME)
+        rep["already_registered"] = already
+        rep["probe_detail"] = detail
+        rep["install_script"] = str(REPO_ROOT / "scripts" / "install-brief-windows.ps1")
+        rep["runtime_script"] = str(REPO_ROOT / "scripts" / "brainiac-care-check.py")
+    else:
+        rep["already_registered"] = None
+        rep["probe_detail"] = f"unsupported host OS {system!r} for care monitor"
+    if not enrolled and not rep.get("already_registered"):
+        rep["state"] = "opt-in-not-enrolled"
+    elif rep.get("already_registered"):
+        rep["state"] = "registered"
+    else:
+        rep["state"] = "not-registered"
+    return rep
+
+
 def synthesis_host_report(manifest: dict, system: str) -> dict:
     """Probe/report the SECOND locked host task (brain-synthesis-weekly,
     launchd label com.brainiac.synthesis). install-brief-mac.sh installs BOTH
@@ -309,10 +366,10 @@ def register_host_leg(manifest: dict, *, apply: bool) -> dict:
         "command": nightly["command"],
         "detected_os": system,
         "apply": apply,
-        # BOTH locked host tasks (host_os_scheduled=2): the nightly fields
-        # below keep their original flat shape; the weekly synthesis task is
-        # reported alongside so a dry-run accounts for the whole budget.
+        # ALL locked host tasks (host_os_scheduled=3): nightly stays flat,
+        # weekly synthesis and opt-in care monitor are reported alongside.
         "synthesis": synthesis_host_report(manifest, system),
+        "care_monitor": care_monitor_host_report(manifest, system),
     }
 
     if system == "Darwin":

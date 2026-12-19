@@ -28,6 +28,11 @@ def _add_update(sub) -> None:
         action="store_true",
         help="skip the claude-plugin-CLI preflight probe (debugging only)",
     )
+    sp.add_argument(
+        "--consume-handoff",
+        action="store_true",
+        help="host only (CARE-05): consume a pending or applied host-owned repair handoff after the running scheduled job exits",
+    )
     sp.add_argument("--json", action="store_true")
 
 

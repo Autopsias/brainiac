@@ -4,8 +4,8 @@
   "session": "s13",
   "purpose": "Host/VM-aware scheduled-task manifest for the brain product. One entry per live maintenance task, naming its cadence, command, connectors, and RUNTIME (host-write vs vm-read+draft). Consumed by scripts/register_tasks.py (the s07 registrar) and by routines/task-registrar's per-client registration steps.",
   "locked_counts": {
-    "note": "THE LOCK (C-s02, ratified; AMENDED 2026-07-11 by owner decision): host os_scheduled budget is 2 — (1) brain-nightly (the maintenance umbrella) and (2) brain-synthesis (weekly headless kb-curator session; synthesis needs a model the engine deliberately does not hold). Any entry beyond these, or any os_scheduled=true entry on the VM, is a budget breach — amend locked_counts here first.",
-    "host_os_scheduled": 2,
+    "note": "THE LOCK (C-s02, ratified; AMENDED 2026-07-11 and 2026-07-20 by owner ruling): host os_scheduled budget is 3 — (1) brain-nightly (the maintenance umbrella), (2) brain-synthesis (weekly headless kb-curator session; synthesis needs a model the engine deliberately does not hold), and (3) brain-care (opt-in independent care monitor and repair-handoff runner, justified under owner ruling 2026-07-20 by its distinct stdlib-only runtime outside the engine venv so it still runs when the engine is broken or mid-upgrade). Any entry beyond these, or any os_scheduled=true entry on the VM, is a budget breach — amend locked_counts here first.",
+    "host_os_scheduled": 3,
     "vm_os_scheduled": 0
   },
   "tasks": [
@@ -233,6 +233,46 @@
       "notes": "Owner decision 2026-07-11: metadata automation (nightly folds) closed every organization gap except SYNTHESIS, which needs a model. Headless Claude Code session, bounded by --max-turns, scoped allowedTools, per-vault kb-curator skill required (skips loudly otherwise). Burns model credits weekly — cadence is the owner's dial."
     },
     {
+      "id": "brain-care",
+      "display_name": "brain-care (opt-in independent host care monitor and repair-handoff runner)",
+      "disposition": "OPT-IN-MONITOR",
+      "runtime": "host-stdlib",
+      "os_scheduled": true,
+      "opt_in": true,
+      "persistence_cost": 1,
+      "cadence": "every 15 minutes (StartInterval 900 / OnUnitActiveSec=15m / PT15M), RunAtLoad/login catch-up; requires explicit opt-in enrollment (BRAIN_CARE_MONITOR=on) so existing installations without consent keep their current 2-task behavior",
+      "command": "python3 -I scripts/brainiac-care-check.py --trigger scheduled --consume-handoff --json",
+      "command_notes": "Distinct stdlib-only runtime outside the engine venv (owner ruling 2026-07-20): detects enrolled jobs stopped over 2 awake hours without importing brain, and safely consumes pending host-owned repair handoffs after brain-nightly exits and releases its locks.",
+      "connectors": [
+        "macOS launchd (LaunchAgent com.brainiac.care, opt-in)",
+        "Linux systemd user timer (brainiac-care.timer, opt-in)",
+        "Windows Task Scheduler (task brain-care-monitor, opt-in)"
+      ],
+      "registration": {
+        "mac": {
+          "mechanism": "launchd LaunchAgent",
+          "label": "com.brainiac.care",
+          "install_script": "scripts/install-brief-mac.sh",
+          "plist": "scripts/brain-care-mac.plist",
+          "runtime_script": "scripts/brainiac-care-check.py"
+        },
+        "linux": {
+          "mechanism": "systemd user timer",
+          "unit": "brainiac-care",
+          "install_script": "scripts/install-brief-linux.sh",
+          "runtime_script": "scripts/brainiac-care-check.py"
+        },
+        "windows": {
+          "mechanism": "Task Scheduler",
+          "task_name": "brain-care-monitor",
+          "install_script": "scripts/install-brief-windows.ps1",
+          "runtime_script": "scripts/brainiac-care-check.py"
+        }
+      },
+      "vm_eligible": false,
+      "notes": "Host-only and opt-in only. Never installed or enabled unless the owner explicitly enrolls (BRAIN_CARE_MONITOR=on). Paused, disabled, and uninstalled jobs stay off."
+    },
+    {
       "id": "offhost-watchdog",
       "display_name": "off-host watchdog of last resort (WD-01)",
       "disposition": "APP-SCHEDULED-NOTE (never os_scheduled)",
@@ -248,10 +288,10 @@
     }
   ],
   "totals": {
-    "tasks_listed": 15,
-    "host_os_scheduled_entries": 2,
+    "tasks_listed": 16,
+    "host_os_scheduled_entries": 3,
     "vm_os_scheduled_entries": 0,
     "vm_eligible_on_invoke_tasks": 2,
-    "check": "15 manifest rows = 1 umbrella (brain-nightly) + 10 disposition-tagged tasks it folds/hosts/on-invokes + 2 roster-reconciliation pass-throughs (handoff-freshness, write-audit) + 1 weekly synthesis session (brain-synthesis-weekly, os_scheduled=true) + 1 app-scheduled-note (offhost-watchdog, s07/WD-01) that deliberately sits OUTSIDE locked_counts (it is not an OS scheduler entry). recommendations-aging moved from a roster pass-through to a real brain-nightly FOLD in AUT-02/MEM-03 (s08). persistence accounting matches this manifest's locked_counts exactly: 2 host (brain-nightly + brain-synthesis-weekly), 0 VM (offhost-watchdog adds 0 to both, by design). autoresearch-cascade dropped from vm_eligible_on_invoke_tasks (3 -> 2) in AUT-04/s11: it needs the profile-a-brain dev checkout (src/, eval/), not something a Cowork VM session (vault/.brain/ runtime only) can run -- see that row's command_notes."
+    "check": "16 manifest rows = 1 umbrella (brain-nightly) + 10 disposition-tagged tasks it folds/hosts/on-invokes + 2 roster-reconciliation pass-throughs (handoff-freshness, write-audit) + 1 weekly synthesis session (brain-synthesis-weekly, os_scheduled=true) + 1 opt-in independent host care monitor (brain-care, os_scheduled=true, opt_in=true, distinct stdlib-only runtime outside the engine venv under owner ruling 2026-07-20) + 1 app-scheduled-note (offhost-watchdog, s07/WD-01) that deliberately sits OUTSIDE locked_counts (it is not an OS scheduler entry). persistence accounting matches this manifest's locked_counts exactly: 3 host (brain-nightly + brain-synthesis-weekly + opt-in brain-care), 0 VM (offhost-watchdog adds 0 to both, by design)."
   }
 }

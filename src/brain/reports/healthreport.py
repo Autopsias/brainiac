@@ -266,6 +266,34 @@ def _trend_table_html(trend: list[dict[str, Any]]) -> str:
     return f'<table class="tbl">{head}{rows}</table>'
 
 
+def _update_check_html(update_check: dict[str, Any] | None) -> str | None:
+    if not isinstance(update_check, dict):
+        return None
+    status = update_check.get("status", "unobserved")
+    last_confirmed = update_check.get("last_confirmed_at") or "none"
+    reason = update_check.get("reason_code") or "unobserved"
+    cclass = update_check.get("care_class") or "informational"
+    cls = ' class="warn"' if update_check.get("trust_failure") or update_check.get("awake_stale") else ""
+    return (
+        f'<p{cls}>Status: <strong>{brief_mod._esc(status)}</strong> '
+        f'&middot; classification: {brief_mod._esc(cclass)} '
+        f'&middot; reason: {brief_mod._esc(reason)}</p>'
+        f'<p class="meta">Last confirmed update check: '
+        f'{brief_mod._esc(last_confirmed)}</p>'
+    )
+
+
+def _informational_html(items: list[dict[str, Any]] | None) -> str | None:
+    if not items:
+        return None
+    rows = "".join(
+        f"<li><strong>{brief_mod._esc(it.get('surface', ''))}</strong>: "
+        f"{brief_mod._esc(it.get('detail', ''))}</li>"
+        for it in items if isinstance(it, dict)
+    )
+    return f'<ul class="list">{rows}</ul>' if rows else None
+
+
 def render_health_report_html(data: dict[str, Any]) -> str:
     """Pure renderer — no I/O. See module docstring for the verdict-embedding
     contract (title tag + the leading ``<!-- verdict: X -->`` comment)."""
@@ -292,6 +320,12 @@ def render_health_report_html(data: dict[str, Any]) -> str:
 
     sections.append(brief_mod._section(
         "Maintain branches", _branches_table_html(data.get("state") or {}, data.get("escalation") or {})))
+    update_check_html = _update_check_html(data.get("update_check"))
+    if update_check_html is not None:
+        sections.append(brief_mod._section("Update check", update_check_html))
+    info_html = _informational_html(data.get("informational"))
+    if info_html is not None:
+        sections.append(brief_mod._section("Informational (on demand)", info_html))
     sections.append(brief_mod._section("Index & snapshot", _index_snapshot_html(data.get("status") or {})))
     graph_hygiene_html = _graph_hygiene_html(
         data.get("state") or {}, data.get("trend") or [], Path(data.get("vault") or "."))

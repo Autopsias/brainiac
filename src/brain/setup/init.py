@@ -329,6 +329,10 @@ def run_full_init(
     manifest: str | os.PathLike[str] | None = None,
     save_cowork_prompt: str | os.PathLike[str] | None = None,
     seed_vault: bool = True,
+    backup_dest: str | os.PathLike[str] | None = None,
+    keys_copied: bool = False,
+    accept_same_device: bool = False,
+    decline_backup: bool = False,
 ) -> dict[str, Any]:
     """Full `brain init` orchestration. Filesystem + subprocess only.
 
@@ -375,6 +379,10 @@ def run_full_init(
         manifest=manifest,
         save_cowork_prompt=save_cowork_prompt,
         seed_vault=seed_vault,
+        backup_dest=backup_dest,
+        keys_copied=keys_copied,
+        accept_same_device=accept_same_device,
+        decline_backup=decline_backup,
         callbacks=callbacks,
     )
 

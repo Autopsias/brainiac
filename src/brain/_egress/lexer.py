@@ -215,6 +215,12 @@ def _rewrite_hint(command: str, i: int) -> str:
     ch, inner = command[i], ""
     if ch == "$" and command[i + 1 : i + 2] == "'":
         return " Rewrite: use printf '\\t' (or a plain literal) instead of $'...'."
+    if command[i : i + 3] == "$((":
+        return (
+            " Rewrite: `$((...))` is arithmetic, and this guard refuses it like a"
+            " substitution. Write `((n++))` or `let n=n+1` instead, or loop over a"
+            " brace range such as `for i in {1..60}`. Do not retry with `$((`."
+        )
     if ch == "$" and command[i + 1 : i + 2] == "(":
         depth, j = 1, i + 2
         while j < len(command) and depth:

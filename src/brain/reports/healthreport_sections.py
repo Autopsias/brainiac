@@ -10,6 +10,8 @@ from . import brief as brief_mod
 from .. import doctor as brain_doctor
 from .. import invariants as inv
 from .. import maintenance as maint
+from ..alerts import care as care_mod
+from ..maintenance import care_log as clog
 from .healthreport_common import (
     VERDICT_BROKEN,
     VERDICT_DEGRADED,
@@ -37,7 +39,7 @@ def _read_trend_rows(vault: Path, *, limit: int = TREND_ROWS) -> list[dict[str, 
     return list(reversed(rows))[:limit]
 
 
-def _health_report_doctor() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _health_report_doctor() -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     doctor_report: dict[str, Any]
     try:
         doctor_report = brain_doctor.run_doctor()
@@ -45,8 +47,19 @@ def _health_report_doctor() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         doctor_report = {"ok": False, "rows": [], "stale_count": None,
                          "error": f"{type(exc).__name__}: {exc}"}
     doctor_rows = doctor_report.get("rows") or []
-    doctor_gating = [row for row in doctor_rows if row.get("status") in ("stale", "unknown")]
-    return doctor_report, doctor_gating
+    doctor_gating = [
+        row for row in doctor_rows
+        if row.get("status") in ("stale", "unknown")
+        and care_mod.is_actionable_class(care_mod.classify_doctor_row(row))
+    ]
+    doctor_informational = [
+        {"surface": row.get("surface"), "status": row.get("status"),
+         "detail": care_mod.sanitize_notice_text(row.get("detail") or ""),
+         "care_class": care_mod.classify_doctor_row(row)}
+        for row in doctor_rows
+        if care_mod.classify_doctor_row(row) == care_mod.CLASS_INFORMATIONAL
+    ]
+    return doctor_report, doctor_gating, doctor_informational
 
 
 def _health_report_branch_actions(escalation: dict[str, Any]) -> list[str]:
@@ -163,7 +176,9 @@ def collect_health_report_data(
         logging.getLogger(__name__).warning("health report: maintain state unreadable; using empty state: %s", exc)
         state = {}
     escalation = maint.maintain_escalation(state, report_date)
-    doctor_report, doctor_gating = _health_report_doctor()
+    doctor_report, doctor_gating, doctor_informational = _health_report_doctor()
+    bhome = clog.resolve_brainiac_home()
+    update_check = care_mod.update_check_summary(bhome)
     try:
         status = core.status()
     except Exception as exc:  # noqa: BLE001
@@ -172,6 +187,9 @@ def collect_health_report_data(
     act_now = _health_report_actions(
         state, escalation, doctor_gating, status, trend_rows, report_date,
     )
+    if update_check.get("trust_failure") or update_check.get("awake_stale"):
+        for item in care_mod.update_lookup_alerts(brainiac_home=bhome, persist_incidents=False):
+            act_now.append(item["text"])
     if escalation.get("escalate"):
         verdict = VERDICT_BROKEN
     elif act_now:
@@ -182,6 +200,8 @@ def collect_health_report_data(
         "date": report_date.isoformat(),
         "verdict": verdict,
         "act_now": act_now,
+        "informational": doctor_informational,
+        "update_check": update_check,
         "escalation": escalation,
         "doctor": {"ok": doctor_report.get("ok"), "stale_count": doctor_report.get("stale_count"),
                     "error": doctor_report.get("error")},

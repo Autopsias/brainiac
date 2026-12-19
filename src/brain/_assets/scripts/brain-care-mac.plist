@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- brain-care — opt-in independent host care monitor & repair-handoff runner (CARE-03/CARE-05)
+     Install: BRAIN_CARE_MONITOR=on BRAIN_VAULT=/path/to/vault bash scripts/install-brief-mac.sh
+     Uninstall: launchctl bootout gui/$(id -u)/com.brainiac.care
+                rm ~/Library/LaunchAgents/com.brainiac.care.plist
+     Runs with system /usr/bin/python3 -I (stdlib-only, outside the engine venv)
+     so it detects stopped jobs and consumes repair handoffs even if the engine
+     venv is mid-upgrade or broken.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.brainiac.care</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>-I</string>
+        <string>SCRIPTS_DIR/brainiac-care-check.py</string>
+        <string>--trigger</string>
+        <string>scheduled</string>
+        <string>--consume-handoff</string>
+        <string>--json</string>
+    </array>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>BRAIN_LOG_DIR</key>
+        <string>HOME_DIR/.brain/logs</string>
+        <!-- APP_DATA_ENTRY -->
+    </dict>
+
+    <key>StartInterval</key>
+    <integer>900</integer>
+
+    <key>StandardOutPath</key>
+    <string>HOME_DIR/.brain/logs/launchd-care-stdout.log</string>
+    <key>StandardErrorPath</key>
+    <string>HOME_DIR/.brain/logs/launchd-care-stderr.log</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+</dict>
+</plist>

@@ -357,7 +357,10 @@ def check_quarantine(vault: Path) -> dict:
     except OSError as exc:
         return _row(surface, UNKNOWN, f"could not read {qdir}: {exc}")
     total = sum(live.values())
-    raw = {"live": total, "by_reason": live, "triaged": resolved}
+    raw = {
+        "live": total, "by_reason": live, "triaged": resolved,
+        "care_class": "consent_required" if total else ("informational" if resolved else "silent"),
+    }
     if not total:
         detail = "nothing quarantined"
         if resolved:
@@ -368,9 +371,9 @@ def check_quarantine(vault: Path) -> dict:
     return _row(surface, STALE,
                 f"{total} dropped file(s) never reached the vault — {parts}",
                 remediation=("; ".join(hints) + "; " if hints else "")
-                            + f"inspect {qdir} and its .reason.txt sidecars, fix the "
-                              "cause, then move each file back to `inbox/` and run "
-                              "`brain sync`",
+                            + "inspect `vault/inbox/_quarantine/` and its .reason.txt sidecars, "
+                              "fix the cause while keeping originals intact, then move each file "
+                              "back to `inbox/` and run `brain sync`; confirm with `brain doctor`",
                 raw=raw)
 
 
@@ -396,26 +399,30 @@ def check_query_capture(vault: Path) -> dict:
                     raw={"capture": info})
     if state in {"error", "stale"} or consecutive:
         reason = info.get("reason") or info.get("last_failure_code") or state
-        # TWO faults, ONE instruction until 2026-08-17: `stale` means only "no
-        # host query in N days" (an idle vault says it of itself), while
-        # `error`/failures mean capture BROKE. Sending an idle vault's owner
-        # after containment/permissions is a hunt for a fault that is not there.
+        # Inactivity with zero failures is informational, NEVER a failed capture.
         if state == "stale" and not failures and not consecutive:
             fix = (f"no host query captured for this vault in "
                    f"{info.get('stale_after_days')} day(s) — this is inactivity, "
                    "NOT a broken ledger. Run a host retrieval query against it, "
                    "or raise $BRAIN_QUERY_CAPTURE_STALE_DAYS if it is meant to "
                    "sit idle.")
-        else:
-            fix = ("fix host query-log containment/owner-only permissions, then run "
-                   "three host retrieval queries; the VM never owns this ledger")
+            return _row(
+                surface, UNMANAGED,
+                f"inactive (0 failures); files={ledger.get('files', 0)}; "
+                f"bytes={ledger.get('bytes', 0)}; records={ledger.get('records', 0)}; "
+                f"age_seconds={ledger.get('age_seconds')}; failures=0; reason={reason}",
+                remediation=fix,
+                raw={"capture": info, "care_class": "informational", "inactive": True},
+            )
+        fix = ("fix host query-log containment/owner-only permissions, then run "
+               "three host retrieval queries; the VM never owns this ledger")
         return _row(
             surface, STALE,
             f"state={state}; files={ledger.get('files', 0)}; bytes={ledger.get('bytes', 0)}; "
             f"records={ledger.get('records', 0)}; "
             f"age_seconds={ledger.get('age_seconds')}; failures={failures}; reason={reason}",
             remediation=fix,
-            raw={"capture": info},
+            raw={"capture": info, "care_class": "exhausted"},
         )
     if state == "idle":
         return _row(surface, NOT_DETECTABLE,

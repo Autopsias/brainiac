@@ -360,49 +360,150 @@ def _run_verify_anchor(args, ctx) -> int:
     return 0 if res["status"] in ("ok", "no-anchor") else 1
 
 
+def _emit_backup_schedule_result(args, res: dict, _sched) -> None:
+    if args.json:
+        _emit(res, True)
+        return
+    if args.status:
+        _emit(_backup_status_text(res), False)
+    elif args.unschedule:
+        _emit("scheduled backups are off" if res["unscheduled"] else "no backup was scheduled", False)
+    elif getattr(args, "decline", False):
+        _emit("encrypted backups declined for this vault (you will not be prompted again; "
+              "enable any time with `brain backup --schedule --dest <folder> --keys-copied`)", False)
+    elif getattr(args, "verify_restore", False):
+        _emit(_restore_drill_text(res), False)
+    else:
+        fb = res.get("first_backup") or {}
+        fb_line = (
+            f"First encrypted backup verified (archive verification): "
+            f"{fb.get('archive') or (fb.get('last_verified') or {}).get('archive')}. "
+            "Run `brain backup --verify-restore` to complete a disposable restore drill."
+            if fb.get("status") in ("ok", "already-current")
+            else f"First backup status: {fb.get('status')} "
+                 f"({fb.get('detail') or fb.get('history_status') or 'check `brain backup --status`'})."
+        )
+        _emit(_sched.explanation() + f"\nScheduled: a daily encrypted backup to {res['dest']}.\n" + fb_line, False)
+
+
 def _run_backup_schedule(args, ctx) -> int:
-    """--schedule / --status / --unschedule: the consented daily backup (CARE-09)."""
+    """--schedule / --status / --unschedule / --decline / --verify-restore."""
+    from pathlib import Path as _Path
+
     from ..folds import backup as _sched
+    from ..folds import backup_enrollment as _enroll
 
     core = ctx.core
     core.require_host("manage scheduled backups")
     vault = core.vault
+    exit_code = 0
     try:
         if args.status:
-            res = _sched.status(vault, verify=bool(getattr(args, "verify", False)))
+            res = _sched.status(
+                vault,
+                verify=bool(getattr(args, "verify", False)),
+                audit_log=core.audit.log_path if core.audit is not None else None,
+            )
         elif args.unschedule:
             res = {"unscheduled": _sched.unschedule(vault)}
+        elif getattr(args, "decline", False):
+            res = _enroll.decline(vault)
+        elif getattr(args, "verify_restore", False):
+            res = _enroll.verify_restore_drill(
+                core, vault,
+                dest=_Path(args.dest) if args.dest else None,
+                restore_dest=_Path(args.restore_dest) if getattr(args, "restore_dest", None) else None,
+            )
+            exit_code = 0 if res.get("ok") else 1
         else:
             if not args.dest:
                 raise _sched.ConsentRequired("--schedule needs --dest <folder>")
-            res = _sched.consent(vault, args.dest, keys_copied=args.keys_copied,
-                                 accept_same_device=args.accept_same_device)
+            sched_data = _sched.consent(vault, args.dest, keys_copied=args.keys_copied,
+                                        accept_same_device=args.accept_same_device)
+            first = _enroll.run_first_backup(core, vault, sched_data)
+            exit_code = 0 if first.get("status") in ("ok", "already-current") else 1
+            res = {**sched_data, "first_backup": first,
+                   "archive_verification": first.get("archive_verification"),
+                   "last_verified": first.get("last_verified")}
     except Exception as exc:  # noqa: BLE001 — prints the refusal and returns 2/3
         _emit({"error": type(exc).__name__, "detail": str(exc)} if args.json
               else f"backup refused: {exc}", args.json)
         return 2 if isinstance(exc, _sched.ConsentRequired) else 3
-    if args.json:
-        _emit(res, True)
-    elif args.status:
-        _emit(_backup_status_text(res), False)
-    elif args.unschedule:
-        _emit("scheduled backups are off" if res["unscheduled"] else "no backup was scheduled",
-              False)
-    else:
-        _emit(_sched.explanation() + f"\nScheduled: a daily encrypted backup to {res['dest']}. "
-              "The hourly maintenance job makes the first one at its next run; check with "
-              "`brain backup --status` tomorrow.", False)
-    return 0
+    _emit_backup_schedule_result(args, res, _sched)
+    return exit_code
+
+
+def _restore_drill_text(res: dict) -> str:
+    av = res["archive_verification"]
+    cr = res["completed_restore"]
+    skipped = av.get("corrupt_skipped") or []
+    fb = (
+        (
+            f" (fell back past corrupt archive(s): {', '.join(skipped)})"
+            if skipped else " (fell back to earlier recovery point)"
+        )
+        if av.get("fell_back") else ""
+    )
+    sample_state = "verified" if cr.get("sample_verified") else "NOT verified"
+    audit_ok = bool(cr.get("audit_verified") and cr.get("audit_continues_checkpoint", True))
+    audit_state = "signed history verified" if audit_ok else "history NOT verified"
+    return "\n".join([
+        f"archive verification (no files extracted): {'PASSED' if av.get('verified') else 'FAILED'} — {av['archive']}{fb}",
+        f"completed restore (disposable destination, source vault unchanged={cr.get('source_vault_unchanged')}): "
+        f"{'PASSED' if cr.get('verified') else 'FAILED'} — {cr['files_restored']} file(s), "
+        f"sample {cr['sample_relpath']} {sample_state}, {cr['audit_chain_records']} record(s) ({audit_state})",
+    ])
 
 
 def _mb(n: int) -> str:
     return f"{n / (1 << 20):.1f} MB"
 
 
+def _backup_point_lines(res: dict) -> list[str]:
+    lines: list[str] = []
+    point = res["last_verified"]
+    if point:
+        lines.append(f"last verified recovery point (archive verification): {point['created_iso']} — {point['notes']} "
+                     f"notes, {point['files']} files, {point['audit_chain_records']} history "
+                     f"records ({point['archive']})"
+                     + (" — not re-checked now" if point.get("unchecked") else ""))
+        if point.get("engine_version"):
+            lines.append(f"restoring it needs Brainiac {point['engine_version']} or later: an "
+                         "older engine (for example after an update rollback) cannot open it "
+                         "and does not run scheduled backups")
+    else:
+        lines.append("last verified recovery point (archive verification): none yet")
+    drill = res.get("last_restore_drill")
+    if drill:
+        drill_ok = bool(drill.get(
+            "verified",
+            drill.get("sample_verified") and drill.get("audit_verified")
+            and drill.get("audit_continues_checkpoint", True)
+            and drill.get("source_vault_unchanged", True),
+        ))
+        sample_state = "verified" if drill.get("sample_verified") else "NOT verified"
+        lines.append(
+            f"last completed restore drill (disposable destination): "
+            f"{'PASSED' if drill_ok else 'FAILED'} at {drill['verified_at']} — "
+            f"{drill['files_restored']} files, sample {drill['sample_relpath']} {sample_state} "
+            f"({drill['archive']})"
+        )
+    else:
+        lines.append("last completed restore drill: none yet (archive verification does not extract "
+                     "files; run `brain backup --verify-restore` for a disposable restore drill)")
+    return lines
+
+
 def _backup_status_text(res: dict) -> str:
     if not res["scheduled"]:
-        return "scheduled backups: off (turn on with `brain backup --schedule --dest <folder>`)"
-    sched, point, health = res["schedule"], res["last_verified"], res.get("health") or {}
+        if res.get("ownership_error"):
+            return f"scheduled backups: off ({res['ownership_error']})"
+        enroll = (res.get("enrollment") or {}).get("state")
+        if enroll == "declined":
+            return ("scheduled backups: off (declined by owner; enable any time with "
+                    "`brain backup --schedule --dest <folder> --keys-copied`)")
+        return "scheduled backups: off (turn on with `brain backup --schedule --dest <folder> --keys-copied`, or decline with `brain backup --decline`)"
+    sched, health = res["schedule"], res.get("health") or {}
     days = health.get("days_without_success")
     if health.get("stale"):
         lines = [f"scheduled backups: consented to {sched['dest']}, but NOT running: no "
@@ -415,20 +516,16 @@ def _backup_status_text(res: dict) -> str:
         lines = [f"scheduled backups: running, daily to {sched['dest']}; last successful "
                  f"backup {health['last_success']} ({days} days ago)"]
     if not res["destination_present"]:
-        lines.append("destination: MISSING (plug the backup disk in)")
-    if point:
-        lines.append(f"last verified recovery point: {point['created_iso']} — {point['notes']} "
-                     f"notes, {point['files']} files, {point['audit_chain_records']} history "
-                     f"records ({point['archive']})"
-                     + (" — not re-checked now" if point.get("unchecked") else ""))
-        if point.get("engine_version"):
-            lines.append(f"restoring it needs Brainiac {point['engine_version']} or later: an "
-                         "older engine (for example after an update rollback) cannot open it "
-                         "and does not run scheduled backups")
-    else:
-        lines.append("last verified recovery point: none yet")
+        reason = res.get("destination_reason") or "missing"
+        detail = res.get("destination_detail") or "plug the backup disk in"
+        lines.append(f"destination: MISSING ({reason}: {detail})")
+    lines.extend(_backup_point_lines(res))
     if res.get("check_error"):
         lines.append(res["check_error"])
+    cap = res.get("capacity")
+    if cap and cap.get("low_capacity"):
+        lines.append(f"low capacity warning: only {_mb(cap['free_bytes'])} free on the backup disk "
+                     f"(below {_mb(cap['threshold_bytes'])} needed); Brainiac never deletes earlier copies")
     copies = res.get("copies")
     if copies:
         lines.append(f"copies on the disk: {copies['count']}, using {_mb(copies['bytes'])}. "
@@ -443,7 +540,8 @@ def _backup_status_text(res: dict) -> str:
 
 
 def _run_backup(args, ctx) -> int:
-    if args.schedule or args.status or args.unschedule:
+    if (args.schedule or args.status or args.unschedule
+            or getattr(args, "decline", False) or getattr(args, "verify_restore", False)):
         return _run_backup_schedule(args, ctx)
     core = ctx.core
     if not args.dest:

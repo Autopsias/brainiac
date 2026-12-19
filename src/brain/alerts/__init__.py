@@ -32,7 +32,9 @@ from pathlib import Path
 from typing import Any
 
 from .. import config as _config
+from . import care as care
 from ._common import (
+    CURRENT_FINDINGS_FILE as CURRENT_FINDINGS_FILE,
     _alert as _alert,
     _date as _date,
     _read_json as _read_json,
@@ -54,15 +56,7 @@ from .scheduled import job_installed as scheduled_job_installed, scheduled_run_a
 
 # `brain maintain` overwrites `notify-sent/current.json` at the end of every
 # run with the findings TRUE AT THAT MOMENT. That file is this digest's feed.
-#
-# It reads the feed and not the sibling `*.marker` files, and the difference is
-# the whole point: a marker records that a finding was ANNOUNCED on a given
-# day, never that it still holds. Reading markers over a 48h window meant a
-# condition fixed at noon kept alerting until the day after tomorrow — in one
-# measured session (2026-08-20) three of the four reported lines were corpus
-# invariants already back at zero. An alert that is usually wrong is an alert
-# nobody reads, which is the exact failure this whole module exists to prevent.
-CURRENT_FINDINGS_FILE = "current.json"
+# (CURRENT_FINDINGS_FILE is defined in ._common and re-exported above.)
 
 # The feed is only as current as the run that wrote it. Past this, `maintain`
 # itself has stopped and the frozen findings inside are not the news — the
@@ -89,42 +83,153 @@ _FINDING_KEY_RE = re.compile(r"[a-z0-9:_-]{1,64}")
 # Host-home sources — unreachable from the VM leg
 # ---------------------------------------------------------------------------
 
-def update_alerts(home: Path, today: datetime.date) -> list[dict[str, str]]:
-    """The auto-update marker the hourly maintain writes (``~/.brainiac``)."""
-    state = _read_json(home / ".brainiac" / "update-state.json")
-    if not isinstance(state, dict):
-        return []
-    at = _date(state.get("at"))
-    if at is not None and (today - at).days > UPDATE_STATE_MAX_AGE_DAYS:
-        return []
-    latest = state.get("latest") or "?"
-    status = state.get("status")
-    running = _running_version()
-    if status == "applied":
-        # FIX-04 (registry: `update:applied` is LOG, "good news is not an
-        # alert"). Until 2026-08-21 this branch banner'd it here for up to
-        # `UPDATE_STATE_MAX_AGE_DAYS` (7 days) every session — the dead banner
-        # this fold's own hot.md line (written where the update is recorded,
-        # `folds.reporting.auto_update_fold`) now replaces. Never re-add a
-        # banner for it here; that is the exact regression this fix closes.
-        return []
-    if status == "failed":
-        detail = state.get("detail") or "unknown step"
-        if state.get("escalated"):
-            attempts = state.get("attempts") or "several"
-            return [_alert("update:failed",
-                           f"Brainiac auto-update to {latest} FAILED {attempts} "
-                           f"time(s) and has stopped retrying (last: {detail}) "
-                           "— run 'brain update' by hand")]
-        return [_alert("update:failed",
-                       f"Brainiac auto-update to {latest} FAILED at {detail} "
-                       "— run 'brain update'")]
-    if status == "available":
-        if running is not None and latest == running:
-            return []  # already installed since the marker was written
-        return [_alert("update:available",
-                       f"Brainiac update {latest} available — run 'brain update'")]
-    return []
+class AlertReport(dict):
+    """Alert report dict carrying non-serialized delivery context.
+
+    ``_brainiac_home`` and ``_now`` live as instance attributes so JSON
+    serialization (``brain alerts --json``, MCP ``alerts``) never exposes host
+    paths while ``one_line(report)`` can acknowledge delivered notices.
+    """
+
+    def __init__(
+        self,
+        *args: Any,
+        brainiac_home: Path | None = None,
+        now: datetime.datetime | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self._brainiac_home = brainiac_home
+        self._now = now
+
+
+def _resolve_alert_now(today: datetime.date, now: float | None) -> datetime.datetime:
+    if now is not None:
+        return datetime.datetime.fromtimestamp(float(now), tz=datetime.timezone.utc)
+    if today == datetime.date.today():
+        return datetime.datetime.now(datetime.timezone.utc)
+    return datetime.datetime(today.year, today.month, today.day, 12, 0, tzinfo=datetime.timezone.utc)
+
+
+def _update_failure_is_retryable(state: dict[str, Any]) -> bool:
+    """True when a failed update still has automatic retries remaining."""
+    if state.get("escalated") is True:
+        return False
+    if "escalated" not in state and "attempts" not in state:
+        return False
+    try:
+        attempts = int(state.get("attempts") or 0)
+    except (TypeError, ValueError):
+        return False
+    return attempts < care.UPDATE_RETRY_ESCALATE_AFTER
+
+
+def _update_failed_item(
+    bhome: Path, state: dict[str, Any], latest: str, now_dt: datetime.datetime,
+) -> dict[str, Any]:
+    detail = care.safe_reason_label(state.get("detail") or "unknown")
+    inc = care.reconcile_incident(
+        bhome, surface="update-install", fault_class="failed",
+        active=True, care_class=care.CLASS_EXHAUSTED, reason_code="repair_failed",
+        now=now_dt, source_incident_id=f"version:{latest}",
+    )
+    if state.get("escalated"):
+        raw_attempts = state.get("attempts")
+        attempts = (
+            raw_attempts
+            if isinstance(raw_attempts, int) and not isinstance(raw_attempts, bool) and raw_attempts > 0
+            else "several"
+        )
+        explanation = (
+            f"Brainiac auto-update to {latest} FAILED {attempts} time(s) "
+            f"and has stopped retrying (last: {detail})"
+        )
+    else:
+        explanation = f"Brainiac auto-update to {latest} FAILED at {detail}"
+    next_step = "Run 'brain update' by hand"
+    confirm = "Confirm recovery with 'brain alerts'"
+    return {
+        "key": "update:failed",
+        "text": care.format_actionable_notice(explanation, next_step, confirm),
+        "scope": "",
+        "care_class": care.CLASS_EXHAUSTED,
+        "reason_code": "repair_failed",
+        "incident_key": inc["incident_key"],
+        "incident_id": inc["incident_id"],
+        "is_new_episode": bool(inc.get("is_new_episode", True)),
+        "already_notified": bool(inc.get("already_notified", False)),
+        "explanation": explanation,
+        "next_step": next_step,
+        "confirm": confirm,
+    }
+
+
+def _update_available_item(
+    bhome: Path, latest: str, now_dt: datetime.datetime,
+) -> dict[str, Any]:
+    inc = care.reconcile_incident(
+        bhome, surface="update-install", fault_class="available",
+        active=True, care_class=care.CLASS_CONSENT_REQUIRED, reason_code="update_available",
+        now=now_dt, source_incident_id=f"version:{latest}",
+    )
+    explanation = f"Brainiac update {latest} is available"
+    next_step = "Run 'brain update'"
+    confirm = "Confirm recovery with 'brain alerts'"
+    return {
+        "key": "update:available",
+        "text": care.format_actionable_notice(explanation, next_step, confirm),
+        "scope": "",
+        "care_class": care.CLASS_CONSENT_REQUIRED,
+        "reason_code": "update_available",
+        "incident_key": inc["incident_key"],
+        "incident_id": inc["incident_id"],
+        "is_new_episode": bool(inc.get("is_new_episode", True)),
+        "already_notified": bool(inc.get("already_notified", False)),
+        "explanation": explanation,
+        "next_step": next_step,
+        "confirm": confirm,
+    }
+
+
+def update_alerts(
+    home: Path | None,
+    today: datetime.date,
+    *,
+    brainiac_home: Path | None = None,
+    now: float | None = None,
+    clocks: Any | None = None,
+) -> list[dict[str, Any]]:
+    """The auto-update marker and lookup state (``$BRAINIAC_HOME`` or ``~/.brainiac``)."""
+    out: list[dict[str, Any]] = []
+    bhome = care.resolve_brainiac_home(home=home, brainiac_home=brainiac_home)
+    now_dt = _resolve_alert_now(today, now)
+    state = _read_json(bhome / "update-state.json")
+    failed_active = False
+    available_active = False
+    if isinstance(state, dict):
+        at = _date(state.get("at"))
+        fresh = at is None or (today - at).days <= UPDATE_STATE_MAX_AGE_DAYS
+        latest = care.safe_version_label(state.get("latest"))
+        status = state.get("status")
+        running = _running_version()
+        if fresh and status == "failed" and not _update_failure_is_retryable(state):
+            failed_active = True
+            out.append(_update_failed_item(bhome, state, latest, now_dt))
+        elif fresh and status == "available" and (running is None or latest != running):
+            available_active = True
+            out.append(_update_available_item(bhome, latest, now_dt))
+    if not failed_active:
+        care.reconcile_incident(
+            bhome, surface="update-install", fault_class="failed",
+            active=False, now=now_dt,
+        )
+    if not available_active:
+        care.reconcile_incident(
+            bhome, surface="update-install", fault_class="available",
+            active=False, now=now_dt,
+        )
+    out.extend(care.update_lookup_alerts(home, brainiac_home=bhome, now=now, clocks=clocks))
+    return out
 
 
 def synthesis_alerts(home: Path, today: datetime.date) -> list[dict[str, str]]:
@@ -464,14 +569,19 @@ def collect(
     vault: str | os.PathLike[str] | None = None,
     home: Path | None = None,
     today: datetime.date | None = None,
+    brainiac_home: Path | None = None,
+    now: float | None = None,
+    clocks: Any | None = None,
 ) -> dict[str, Any]:
     """Every alert this role can see, plus what it could not look at.
 
     ``host`` sweeps the workspace registry; ``vm`` reads only its own vault and
     reports the host-home sources as unreachable."""
+    bhome = care.resolve_brainiac_home(home=home, brainiac_home=brainiac_home)
     home = home or Path.home()
     today = today or datetime.date.today()
-    alerts: list[dict[str, str]] = []
+    now_dt = _resolve_alert_now(today, now)
+    alerts: list[dict[str, Any]] = []
     unreachable: list[str] = []
 
     if role == "vm":
@@ -485,14 +595,11 @@ def collect(
         ]
         vaults = [Path(vault)] if vault else []
         if not vaults:
-            # The VM leg has exactly one vault and no registry to fall back on.
-            # If it could not be resolved there is NOTHING behind a "no alerts"
-            # answer, so say that instead of returning a clean bill of health.
             unreachable.append(
                 "this vault — no --vault/$BRAIN_VAULT and no vault at ./vault, "
                 "so nothing was inspected")
     else:
-        alerts += update_alerts(home, today)
+        alerts += update_alerts(home, today, brainiac_home=bhome, now=now, clocks=clocks)
         alerts += staging_alerts(home)
         alerts += synthesis_alerts(home, today) + retrieval_watch_alerts(home, today)
         alerts += wiring_alerts() + keystore_alerts()
@@ -508,13 +615,40 @@ def collect(
     for path in vaults:
         alerts += vault_alerts(path, today, role=role)
 
-    return {
-        "role": role,
-        "vaults": [str(p) for p in vaults],
-        "alerts": alerts,
-        "unreachable": unreachable,
-        "ok": not alerts,
-    }
+    raw_scopes = [str(item.get("scope") or "") for item in alerts]
+    normalized: list[dict[str, Any]] = [
+        {
+            **item,
+            "care_class": care.classify_alert(item),
+            "scope": care.sanitize_notice_text(raw_scope),
+            "text": care.sanitize_notice_text(item["text"]),
+        }
+        for item, raw_scope in zip(alerts, raw_scopes)
+    ]
+    if role == "host":
+        inspected_scopes: set[str] | None = None if vault is None else {
+            "",
+            *(care.scope_tag_hash(p.parent.name or str(p)) for p in vaults),
+            *(care.scope_tag_hash(str(p)) for p in vaults),
+        }
+        normalized = care.reconcile_generic_alert_incidents(
+            bhome, normalized, raw_scopes=raw_scopes,
+            inspected_scope_tags=inspected_scopes, now=now_dt,
+        )
+    actionable = [a for a in normalized if care.is_actionable_class(a["care_class"])]
+
+    return AlertReport(
+        {
+            "role": role,
+            "vaults": [str(p) for p in vaults],
+            "alerts": normalized,
+            "actionable_count": len(actionable),
+            "unreachable": unreachable,
+            "ok": not actionable,
+        },
+        brainiac_home=bhome if role == "host" else None,
+        now=now_dt,
+    )
 
 
 # Re-exported so `alerts.render_human` / `alerts.one_line` keep working;

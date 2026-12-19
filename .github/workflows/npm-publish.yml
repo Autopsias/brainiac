@@ -23,7 +23,8 @@ name: npm-publish
 #
 # So this job is load-bearing. If it breaks, npm is simply late: PyPI and the
 # public repo are unaffected, `phase_post_verify` fails the release naming
-# the re-fire command, and the manual fallback is docs/release-runbook.md §7.9.
+# the re-fire command, and recovery is fixing the workflow and re-firing it via
+# workflow_dispatch (docs/release-runbook.md §7.9; never direct `npm publish`).
 
 on:
   push:
@@ -36,30 +37,263 @@ on:
 
 permissions:
   contents: read
-  id-token: write   # mandatory: this is what mints the OIDC token
 
 jobs:
-  publish:
-    runs-on: ubuntu-latest   # trusted publishing requires a GitHub-hosted runner
+  # SEPARATE UNPRIVILEGED JOBS on purpose (mirroring pypi-publish.yml).
+  # `build` packs and canonicalizes the tarball with `--ignore-scripts` and
+  # `contents: read` only; `verify` runs candidate-controlled `npm test` in an
+  # isolated `contents: read` runner; `publish` holds `id-token: write` and
+  # executes zero candidate tests, pack scripts, or package.json lifecycle hooks.
+  build:
+    name: Pack and verify npm tarball
+    runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
+      # Pin the trusted verifier to an immutable commit SHA from out-of-band
+      # Actions variables — never the repository's default branch, because
+      # phase_public_git replaces that branch with the candidate export before
+      # pushing the release tag.
+      - name: Validate trusted verifier pin
+        id: verifier_pin
+        shell: bash
+        env:
+          VERIFIER_REPO: ${{ vars.RELEASE_VERIFIER_REPOSITORY || github.repository }}
+          VERIFIER_SHA: ${{ vars.RELEASE_VERIFIER_SHA }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERIFIER_REPO" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9_.-]+$ ]] || [[ "$VERIFIER_REPO" == */. ]] || [[ "$VERIFIER_REPO" == */.. ]]; then
+            echo "::error::invalid RELEASE_VERIFIER_REPOSITORY: ${VERIFIER_REPO}" >&2
+            exit 1
+          fi
+          if [[ ! "$VERIFIER_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::RELEASE_VERIFIER_SHA must be a pinned 40-hex commit SHA" >&2
+            exit 1
+          fi
+          echo "repo=${VERIFIER_REPO}" >> "$GITHUB_OUTPUT"
+          echo "sha=${VERIFIER_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout trusted verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.verifier_pin.outputs.repo }}
+          ref: ${{ steps.verifier_pin.outputs.sha }}
+          path: _trusted_verifier
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Stage trusted verifier outside workspace
+        shell: bash
+        env:
+          VERIFIER_SHA: ${{ steps.verifier_pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          actual_sha="$(git -C _trusted_verifier rev-parse --verify HEAD)"
+          if [ "$actual_sha" != "$VERIFIER_SHA" ]; then
+            echo "::error::trusted verifier HEAD ${actual_sha} != pinned ${VERIFIER_SHA}" >&2
+            exit 1
+          fi
+          rm -rf _trusted_verifier/.git
+          rm -rf "${RUNNER_TEMP}/trusted-verifier"
+          mv _trusted_verifier "${RUNNER_TEMP}/trusted-verifier"
+
       # Deliberately NOT `ref: ${{ inputs.tag }}`. A workflow_dispatch input in
       # a checkout `ref:` is a ref-injection surface; it is validated below and
       # only then checked out, so nothing unvalidated reaches the action.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+          submodules: false
+          lfs: false
 
       - name: Select and validate the tag
         id: tag
         shell: bash
         env:
           REF_NAME_RAW: ${{ inputs.tag || github.ref_name }}
+          VERIFIER_REPO: ${{ steps.verifier_pin.outputs.repo }}
+          VERIFIER_SHA: ${{ steps.verifier_pin.outputs.sha }}
+          GITHUB_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if ! printf '%s' "$REF_NAME_RAW" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+          if [[ ! "$REF_NAME_RAW" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "refusing a tag that is not vX.Y.Z: ${REF_NAME_RAW}" >&2
+            exit 1
+          fi
+          candidate_sha="$(git rev-parse --verify "refs/tags/${REF_NAME_RAW}^{commit}")"
+          v_repo_low="$(printf '%s' "$VERIFIER_REPO" | tr '[:upper:]' '[:lower:]')"
+          g_repo_low="$(printf '%s' "$GITHUB_REPO" | tr '[:upper:]' '[:lower:]')"
+          if [ "$v_repo_low" = "$g_repo_low" ] && [ "$VERIFIER_SHA" = "$candidate_sha" ]; then
+            echo "::error::refusing candidate commit ${candidate_sha} as its own trusted verifier" >&2
+            exit 1
+          fi
+          git checkout --quiet "refs/tags/${REF_NAME_RAW}"
+          rm -rf "${RUNNER_TEMP}/npm-dist"
+          echo "ref_name=${REF_NAME_RAW}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Verify pilot approval before pack
+        shell: bash
+        env:
+          REF_NAME: ${{ steps.tag.outputs.ref_name }}
+          BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY: ${{ vars.PILOT_APPROVAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY: ${{ vars.RELEASE_WITHDRAWAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_DECISION: ${{ vars.RELEASE_WITHDRAWAL_DECISION }}
+        run: |
+          set -euo pipefail
+          verifier="${RUNNER_TEMP}/trusted-verifier"
+          python3 -I "$verifier"/tools/release_promotion.py verify-workflow \
+            --workflow npm \
+            --tag "$REF_NAME" \
+            --repo-root . \
+            --approval packaging/release/pilot-approval.json \
+            --public-key-env BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY \
+            --withdrawal-key-env BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY \
+            --withdrawal-decision-env BRAINIAC_RELEASE_WITHDRAWAL_DECISION
+
+      - name: Pack, canonicalize, and verify npm tarball
+        shell: bash
+        env:
+          REF_NAME: ${{ steps.tag.outputs.ref_name }}
+          BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY: ${{ vars.PILOT_APPROVAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY: ${{ vars.RELEASE_WITHDRAWAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_DECISION: ${{ vars.RELEASE_WITHDRAWAL_DECISION }}
+        run: |
+          set -euo pipefail
+          verifier="${RUNNER_TEMP}/trusted-verifier"
+          tag_version="${REF_NAME#v}"
+          pkg_dir="packaging/npm/brainiac-install"
+          read -r pkg_name pkg_version < <(python3 -I - "${pkg_dir}/package.json" <<'PY'
+          import json, sys
+          data = json.loads(open(sys.argv[1], encoding="utf-8").read())
+          print(data["name"], data["version"])
+          PY
+          )
+          if [ "$pkg_name" != "brainiac-install" ]; then
+            echo "unexpected package name: ${pkg_name}" >&2
+            exit 1
+          fi
+          if [ "$tag_version" != "$pkg_version" ]; then
+            echo "tag ${REF_NAME} does not match package.json ${pkg_version}" >&2
+            exit 1
+          fi
+          pack_dir="${RUNNER_TEMP}/npm-dist"
+          rm -rf "$pack_dir"
+          mkdir -p "$pack_dir"
+          (cd "$pkg_dir" && npm_config_ignore_scripts=true npm pack --ignore-scripts --pack-destination "$pack_dir")
+          tarball="${pack_dir}/${pkg_name}-${pkg_version}.tgz"
+          test -f "$tarball" && test ! -L "$tarball" || { echo "expected regular packed tarball ${tarball}" >&2; exit 1; }
+          test "$(find "$pack_dir" -mindepth 1 | wc -l)" -eq 1 || { echo "unexpected extra files in ${pack_dir}" >&2; exit 1; }
+          python3 -I "$verifier"/tools/release_promotion.py canonicalize-npm \
+            --tarball "$tarball" \
+            --approval packaging/release/pilot-approval.json
+          python3 -I "$verifier"/tools/release_promotion.py verify-workflow \
+            --workflow npm \
+            --tag "$REF_NAME" \
+            --repo-root . \
+            --approval packaging/release/pilot-approval.json \
+            --public-key-env BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY \
+            --withdrawal-key-env BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY \
+            --withdrawal-decision-env BRAINIAC_RELEASE_WITHDRAWAL_DECISION \
+            --npm-tarball "$tarball"
+
+      - name: Upload npm tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-dist
+          path: ${{ runner.temp }}/npm-dist/
+          retention-days: 7
+          if-no-files-found: error
+
+  verify:
+    name: Run npm installer tests
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Validate trusted verifier pin
+        id: verifier_pin
+        shell: bash
+        env:
+          VERIFIER_REPO: ${{ vars.RELEASE_VERIFIER_REPOSITORY || github.repository }}
+          VERIFIER_SHA: ${{ vars.RELEASE_VERIFIER_SHA }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERIFIER_REPO" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9_.-]+$ ]] || [[ "$VERIFIER_REPO" == */. ]] || [[ "$VERIFIER_REPO" == */.. ]]; then
+            echo "::error::invalid RELEASE_VERIFIER_REPOSITORY: ${VERIFIER_REPO}" >&2
+            exit 1
+          fi
+          if [[ ! "$VERIFIER_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::RELEASE_VERIFIER_SHA must be a pinned 40-hex commit SHA" >&2
+            exit 1
+          fi
+          echo "repo=${VERIFIER_REPO}" >> "$GITHUB_OUTPUT"
+          echo "sha=${VERIFIER_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout trusted verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.verifier_pin.outputs.repo }}
+          ref: ${{ steps.verifier_pin.outputs.sha }}
+          path: _trusted_verifier
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Stage trusted verifier outside workspace
+        shell: bash
+        env:
+          VERIFIER_SHA: ${{ steps.verifier_pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          actual_sha="$(git -C _trusted_verifier rev-parse --verify HEAD)"
+          if [ "$actual_sha" != "$VERIFIER_SHA" ]; then
+            echo "::error::trusted verifier HEAD ${actual_sha} != pinned ${VERIFIER_SHA}" >&2
+            exit 1
+          fi
+          rm -rf _trusted_verifier/.git
+          rm -rf "${RUNNER_TEMP}/trusted-verifier"
+          mv _trusted_verifier "${RUNNER_TEMP}/trusted-verifier"
+
+      - name: Checkout candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Select and validate the tag
+        id: tag
+        shell: bash
+        env:
+          REF_NAME_RAW: ${{ inputs.tag || github.ref_name }}
+          VERIFIER_REPO: ${{ steps.verifier_pin.outputs.repo }}
+          VERIFIER_SHA: ${{ steps.verifier_pin.outputs.sha }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REF_NAME_RAW" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "refusing a tag that is not vX.Y.Z: ${REF_NAME_RAW}" >&2
+            exit 1
+          fi
+          candidate_sha="$(git rev-parse --verify "refs/tags/${REF_NAME_RAW}^{commit}")"
+          v_repo_low="$(printf '%s' "$VERIFIER_REPO" | tr '[:upper:]' '[:lower:]')"
+          g_repo_low="$(printf '%s' "$GITHUB_REPO" | tr '[:upper:]' '[:lower:]')"
+          if [ "$v_repo_low" = "$g_repo_low" ] && [ "$VERIFIER_SHA" = "$candidate_sha" ]; then
+            echo "::error::refusing candidate commit ${candidate_sha} as its own trusted verifier" >&2
             exit 1
           fi
           git checkout --quiet "refs/tags/${REF_NAME_RAW}"
@@ -67,14 +301,133 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "24"          # trusted publishing needs >= 22.14.0
-          registry-url: "https://registry.npmjs.org"
+          node-version: "24"
           package-manager-cache: false
+
+      - name: Verify pilot approval before installer tests
+        shell: bash
+        env:
+          REF_NAME: ${{ steps.tag.outputs.ref_name }}
+          BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY: ${{ vars.PILOT_APPROVAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY: ${{ vars.RELEASE_WITHDRAWAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_DECISION: ${{ vars.RELEASE_WITHDRAWAL_DECISION }}
+        run: |
+          set -euo pipefail
+          verifier="${RUNNER_TEMP}/trusted-verifier"
+          python3 -I "$verifier"/tools/release_promotion.py verify-workflow \
+            --workflow npm \
+            --tag "$REF_NAME" \
+            --repo-root . \
+            --approval packaging/release/pilot-approval.json \
+            --public-key-env BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY \
+            --withdrawal-key-env BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY \
+            --withdrawal-decision-env BRAINIAC_RELEASE_WITHDRAWAL_DECISION
 
       - name: Run the installer tests before publishing
         shell: bash
         working-directory: packaging/npm/brainiac-install
-        run: npm test
+        run: |
+          set -euo pipefail
+          npm test
+
+  publish:
+    name: Publish to npm
+    needs: [build, verify]
+    runs-on: ubuntu-latest   # trusted publishing requires a GitHub-hosted runner
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write   # mandatory: this is what mints the OIDC token
+    steps:
+      - name: Validate trusted verifier pin
+        id: verifier_pin
+        shell: bash
+        env:
+          VERIFIER_REPO: ${{ vars.RELEASE_VERIFIER_REPOSITORY || github.repository }}
+          VERIFIER_SHA: ${{ vars.RELEASE_VERIFIER_SHA }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERIFIER_REPO" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9_.-]+$ ]] || [[ "$VERIFIER_REPO" == */. ]] || [[ "$VERIFIER_REPO" == */.. ]]; then
+            echo "::error::invalid RELEASE_VERIFIER_REPOSITORY: ${VERIFIER_REPO}" >&2
+            exit 1
+          fi
+          if [[ ! "$VERIFIER_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::RELEASE_VERIFIER_SHA must be a pinned 40-hex commit SHA" >&2
+            exit 1
+          fi
+          echo "repo=${VERIFIER_REPO}" >> "$GITHUB_OUTPUT"
+          echo "sha=${VERIFIER_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout trusted verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.verifier_pin.outputs.repo }}
+          ref: ${{ steps.verifier_pin.outputs.sha }}
+          path: _trusted_verifier
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Stage trusted verifier outside workspace
+        shell: bash
+        env:
+          VERIFIER_SHA: ${{ steps.verifier_pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          actual_sha="$(git -C _trusted_verifier rev-parse --verify HEAD)"
+          if [ "$actual_sha" != "$VERIFIER_SHA" ]; then
+            echo "::error::trusted verifier HEAD ${actual_sha} != pinned ${VERIFIER_SHA}" >&2
+            exit 1
+          fi
+          rm -rf _trusted_verifier/.git
+          rm -rf "${RUNNER_TEMP}/trusted-verifier"
+          mv _trusted_verifier "${RUNNER_TEMP}/trusted-verifier"
+
+      - name: Checkout candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Select and validate the tag
+        id: tag
+        shell: bash
+        env:
+          REF_NAME_RAW: ${{ inputs.tag || github.ref_name }}
+          VERIFIER_REPO: ${{ steps.verifier_pin.outputs.repo }}
+          VERIFIER_SHA: ${{ steps.verifier_pin.outputs.sha }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REF_NAME_RAW" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "refusing a tag that is not vX.Y.Z: ${REF_NAME_RAW}" >&2
+            exit 1
+          fi
+          candidate_sha="$(git rev-parse --verify "refs/tags/${REF_NAME_RAW}^{commit}")"
+          v_repo_low="$(printf '%s' "$VERIFIER_REPO" | tr '[:upper:]' '[:lower:]')"
+          g_repo_low="$(printf '%s' "$GITHUB_REPO" | tr '[:upper:]' '[:lower:]')"
+          if [ "$v_repo_low" = "$g_repo_low" ] && [ "$VERIFIER_SHA" = "$candidate_sha" ]; then
+            echo "::error::refusing candidate commit ${candidate_sha} as its own trusted verifier" >&2
+            exit 1
+          fi
+          git checkout --quiet "refs/tags/${REF_NAME_RAW}"
+          rm -rf "${RUNNER_TEMP}/npm-dist"
+          echo "ref_name=${REF_NAME_RAW}" >> "$GITHUB_OUTPUT"
+
+      - name: Download npm tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-dist
+          path: ${{ runner.temp }}/npm-dist
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"          # trusted publishing needs >= 22.14.0
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
 
       - name: Ensure an npm new enough for trusted publishing
         shell: bash
@@ -83,16 +436,12 @@ jobs:
           # This step used to run `npm install -g npm@latest` (Codex cloud
           # review, 2026-08-07). That is an unpinned, network-fetched package
           # whose install-time lifecycle code would run in a job holding
-          # `id-token: write` — i.e. code that could mint an npm-trusted
-          # publishing token before the real publish ever happens.
-          #
-          # It also turned out to be unnecessary. `setup-node` with
-          # `node-version: "24"` resolves to the newest 24.x, which bundles
-          # npm 11.17.0 (checked 2026-08-07); only v24.0.x ever shipped an npm
-          # below the 11.5.1 that trusted publishing requires. So the fetch is
-          # replaced by an ASSERTION: no install, and a runner that ever does
-          # ship an old npm fails loudly here instead of silently publishing.
-          have="$(npm --version)"
+          # `id-token: write`. `setup-node` with `node-version: "24"` bundles
+          # npm >= 11.5.1, so assert rather than install, from an empty temp
+          # directory so no candidate `.npmrc` is ever read.
+          probe_cwd="$(mktemp -d)"
+          trap 'rm -rf "$probe_cwd"' EXIT
+          have="$(cd "$probe_cwd" && npm_config_ignore_scripts=true npm --version)"
           need="11.5.1"
           echo "npm ${have} (trusted publishing needs >= ${need})"
           if [ "$(printf '%s\n%s\n' "$need" "$have" | sort -V | head -n1)" != "$need" ]; then
@@ -100,35 +449,70 @@ jobs:
             exit 1
           fi
 
-      - name: Publish, but only if the tag and the package agree
+      - name: Verify pilot approval, tarball digest, and withdrawal before publish
+        shell: bash
+        env:
+          REF_NAME: ${{ steps.tag.outputs.ref_name }}
+          BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY: ${{ vars.PILOT_APPROVAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY: ${{ vars.RELEASE_WITHDRAWAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_DECISION: ${{ vars.RELEASE_WITHDRAWAL_DECISION }}
+        run: |
+          set -euo pipefail
+          verifier="${RUNNER_TEMP}/trusted-verifier"
+          tag_version="${REF_NAME#v}"
+          pack_dir="${RUNNER_TEMP}/npm-dist"
+          tarball="${pack_dir}/brainiac-install-${tag_version}.tgz"
+          test -f "$tarball" && test ! -L "$tarball" || { echo "expected regular downloaded tarball ${tarball}" >&2; exit 1; }
+          test "$(find "$pack_dir" -mindepth 1 | wc -l)" -eq 1 || { echo "unexpected extra files in ${pack_dir}" >&2; exit 1; }
+          python3 -I "$verifier"/tools/release_promotion.py verify-workflow \
+            --workflow npm \
+            --tag "$REF_NAME" \
+            --repo-root . \
+            --approval packaging/release/pilot-approval.json \
+            --public-key-env BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY \
+            --withdrawal-key-env BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY \
+            --withdrawal-decision-env BRAINIAC_RELEASE_WITHDRAWAL_DECISION \
+            --npm-tarball "$tarball"
+
+      - name: Publish verified tarball to npm
         shell: bash
         env:
           # The validated value from the step above, never the raw input.
           REF_NAME: ${{ steps.tag.outputs.ref_name }}
-        working-directory: packaging/npm/brainiac-install
         run: |
           set -euo pipefail
           tag_version="${REF_NAME#v}"
-          pkg_version="$(node -p "require('./package.json').version")"
-          pkg_name="$(node -p "require('./package.json').name")"
+          tarball="${RUNNER_TEMP}/npm-dist/brainiac-install-${tag_version}.tgz"
+          test -f "$tarball" && test ! -L "$tarball" || { echo "expected regular verified tarball ${tarball}" >&2; exit 1; }
+          read -r pkg_name pkg_version < <(python3 -I - "$tarball" <<'PY'
+          import json, sys, tarfile
+          with tarfile.open(sys.argv[1], "r:gz") as tf:
+              data = json.loads(tf.extractfile("package/package.json").read().decode("utf-8"))
+          print(data["name"], data["version"])
+          PY
+          )
           echo "tag=${REF_NAME} tag_version=${tag_version} package=${pkg_name}@${pkg_version}"
-
-          # The 2026-07-29 post-mortem: a tag cut one commit early shipped a
-          # build without the fixes it was named for, and nothing cross-checked
-          # tag content against intent. Cheapest possible version of that check.
-          if [ "$tag_version" != "$pkg_version" ]; then
-            echo "tag ${REF_NAME} does not match package.json ${pkg_version}" >&2
+          if [ "$pkg_name" != "brainiac-install" ] || [ "$tag_version" != "$pkg_version" ]; then
+            echo "tarball metadata ${pkg_name}@${pkg_version} disagrees with ${REF_NAME}" >&2
             exit 1
           fi
 
+          # Run npm from an empty temp directory outside the candidate checkout
+          # with lifecycle scripts disabled so no candidate `.npmrc` or hook can
+          # execute while this job holds `id-token: write`.
+          publish_cwd="$(mktemp -d)"
+          trap 'rm -rf "$publish_cwd"' EXIT
+          cd "$publish_cwd"
+          export npm_config_ignore_scripts=true
+
           # Idempotent: a re-run after a partial release must not fail on
           # "cannot publish over an existing version".
-          if npm view "${pkg_name}@${pkg_version}" version >/dev/null 2>&1; then
+          if npm view "${pkg_name}@${pkg_version}" version --registry "https://registry.npmjs.org" >/dev/null 2>&1; then
             echo "${pkg_name}@${pkg_version} is already on the registry — nothing to do"
             exit 0
           fi
 
-          npm publish --access public
+          npm publish "$tarball" --access public --ignore-scripts --registry "https://registry.npmjs.org"
 
   # A pushed tag is NOT a GitHub Release — they are separate objects. This repo
   # had six Releases created by hand on 2026-08-07 and none after, so the
@@ -147,24 +531,101 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate trusted verifier pin
+        id: verifier_pin
+        shell: bash
+        env:
+          VERIFIER_REPO: ${{ vars.RELEASE_VERIFIER_REPOSITORY || github.repository }}
+          VERIFIER_SHA: ${{ vars.RELEASE_VERIFIER_SHA }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERIFIER_REPO" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9_.-]+$ ]] || [[ "$VERIFIER_REPO" == */. ]] || [[ "$VERIFIER_REPO" == */.. ]]; then
+            echo "::error::invalid RELEASE_VERIFIER_REPOSITORY: ${VERIFIER_REPO}" >&2
+            exit 1
+          fi
+          if [[ ! "$VERIFIER_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::RELEASE_VERIFIER_SHA must be a pinned 40-hex commit SHA" >&2
+            exit 1
+          fi
+          echo "repo=${VERIFIER_REPO}" >> "$GITHUB_OUTPUT"
+          echo "sha=${VERIFIER_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout trusted verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.verifier_pin.outputs.repo }}
+          ref: ${{ steps.verifier_pin.outputs.sha }}
+          path: _trusted_verifier
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Stage trusted verifier outside workspace
+        shell: bash
+        env:
+          VERIFIER_SHA: ${{ steps.verifier_pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          actual_sha="$(git -C _trusted_verifier rev-parse --verify HEAD)"
+          if [ "$actual_sha" != "$VERIFIER_SHA" ]; then
+            echo "::error::trusted verifier HEAD ${actual_sha} != pinned ${VERIFIER_SHA}" >&2
+            exit 1
+          fi
+          rm -rf _trusted_verifier/.git
+          rm -rf "${RUNNER_TEMP}/trusted-verifier"
+          mv _trusted_verifier "${RUNNER_TEMP}/trusted-verifier"
+
+      - name: Checkout candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+          submodules: false
+          lfs: false
 
       - name: Select and validate the tag
         id: tag
         shell: bash
         env:
           REF_NAME_RAW: ${{ inputs.tag || github.ref_name }}
+          VERIFIER_REPO: ${{ steps.verifier_pin.outputs.repo }}
+          VERIFIER_SHA: ${{ steps.verifier_pin.outputs.sha }}
+          GITHUB_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if ! printf '%s' "$REF_NAME_RAW" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+          if [[ ! "$REF_NAME_RAW" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "refusing a tag that is not vX.Y.Z: ${REF_NAME_RAW}" >&2
+            exit 1
+          fi
+          candidate_sha="$(git rev-parse --verify "refs/tags/${REF_NAME_RAW}^{commit}")"
+          v_repo_low="$(printf '%s' "$VERIFIER_REPO" | tr '[:upper:]' '[:lower:]')"
+          g_repo_low="$(printf '%s' "$GITHUB_REPO" | tr '[:upper:]' '[:lower:]')"
+          if [ "$v_repo_low" = "$g_repo_low" ] && [ "$VERIFIER_SHA" = "$candidate_sha" ]; then
+            echo "::error::refusing candidate commit ${candidate_sha} as its own trusted verifier" >&2
             exit 1
           fi
           git checkout --quiet "refs/tags/${REF_NAME_RAW}"
           echo "ref_name=${REF_NAME_RAW}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify pilot approval before creating Release
+        shell: bash
+        env:
+          REF_NAME: ${{ steps.tag.outputs.ref_name }}
+          BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY: ${{ vars.PILOT_APPROVAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY: ${{ vars.RELEASE_WITHDRAWAL_PUBLIC_KEY }}
+          BRAINIAC_RELEASE_WITHDRAWAL_DECISION: ${{ vars.RELEASE_WITHDRAWAL_DECISION }}
+        run: |
+          set -euo pipefail
+          verifier="${RUNNER_TEMP}/trusted-verifier"
+          python3 -I "$verifier"/tools/release_promotion.py verify-workflow \
+            --workflow npm \
+            --tag "$REF_NAME" \
+            --repo-root . \
+            --approval packaging/release/pilot-approval.json \
+            --public-key-env BRAINIAC_PILOT_APPROVAL_PUBLIC_KEY \
+            --withdrawal-key-env BRAINIAC_RELEASE_WITHDRAWAL_PUBLIC_KEY \
+            --withdrawal-decision-env BRAINIAC_RELEASE_WITHDRAWAL_DECISION
 
       - name: Create the Release, with its CHANGELOG section as the body
         shell: bash
@@ -187,7 +648,7 @@ jobs:
           # holding a write token is the exact class this repo's supply-chain
           # check forbids.
           version="${REF_NAME#v}"
-          python3 - "$version" <<'PY' > /tmp/release-notes.md
+          python3 -I - "$version" <<'PY' > /tmp/release-notes.md
           import re, sys
           version = sys.argv[1]
           text = open("CHANGELOG.md", encoding="utf-8").read()

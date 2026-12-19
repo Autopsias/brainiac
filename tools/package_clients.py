@@ -48,6 +48,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import sys
 import zipfile
@@ -102,7 +103,7 @@ def _mirror_skill_tree(dst_root: Path, skill_names: list[str], extra_dirs: list[
             raise ValidationError(f"canonical skill dir missing: {src_dir}")
         if dst_dir.exists():
             shutil.rmtree(dst_dir)
-        shutil.copytree(src_dir, dst_dir)
+        shutil.copytree(src_dir, dst_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"))
         written.extend([dst_dir / "SKILL.md"] if name in skill_names else [f for f in sorted(dst_dir.rglob("*")) if f.is_file()])
     return written
 
@@ -123,10 +124,11 @@ ENGINE_ASSETS_DIR = REPO_ROOT / "src" / "brain" / "_assets"
 # Repo-relative files shipped in the wheel. Directories are copied whole.
 ENGINE_ASSET_FILES = [
     "AGENTS.md", "docs/retrieval-knobs.md", "routines/manifest.json",
-    # task registration (registrar + BOTH host tasks' installer surface — host budget = 2):
+    # task registration (registrar + host tasks' installer surface — host budget = 3, with opt-in care monitor):
     "scripts/register_tasks.py", "scripts/install-brief-mac.sh", "scripts/install-brief-windows.ps1",
     "scripts/install-brief-linux.sh",
     "scripts/brain-brief-mac.plist", "scripts/brain-brief.sh",
+    "scripts/brain-care-mac.plist", "scripts/brainiac-care-check.py", "scripts/brainiac_care_handoff.py",
     "scripts/brain-synthesis.sh", "scripts/brain_synthesis_codex.py",
     "scripts/brain-synthesis-mac.plist", "scripts/shorten_long_note_ids.py",
     # session-start alert hook + BOTH Cowork VM probes (retrieval self-test + negative boundary probe):
@@ -335,7 +337,55 @@ def validate_cowork_zip(zip_path: Path, version: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _validate_mirror_tree(dst_root: Path, skill_names: list[str], extra_dirs: list[str] | tuple[str, ...] = ()) -> None:
+_SKILL_VERSION_LINE_RE = re.compile(r"\n?^<!-- SKILL_VERSION:.*?-->\n?", re.MULTILINE)
+
+
+def _mirror_rel_files(root: Path) -> set[str]:
+    return {
+        f.relative_to(root).as_posix()
+        for f in root.rglob("*")
+        if f.is_file()
+        and "__pycache__" not in f.relative_to(root).parts
+        and not f.name.endswith((".pyc", ".pyo"))
+    }
+
+
+def _strip_skill_version_stamp(text: str) -> str:
+    return _SKILL_VERSION_LINE_RE.sub("", text).rstrip("\n") + "\n"
+
+
+def _validate_mirror_file(
+    src_file: Path,
+    dst_file: Path,
+    rel: str,
+    name: str,
+    pointer_skills: set[str] | frozenset[str],
+    stamped_skills: set[str] | frozenset[str],
+) -> None:
+    if rel == "SKILL.md" and name in pointer_skills:
+        return
+    if rel == "SKILL.md" and name in stamped_skills:
+        if _strip_skill_version_stamp(dst_file.read_text(encoding="utf-8")) != (
+            src_file.read_text(encoding="utf-8").rstrip("\n") + "\n"
+        ):
+            raise ValidationError(
+                f"mirrored SKILL.md stale: {dst_file} != {src_file} — run tools/package_clients.py"
+            )
+        return
+    if dst_file.read_bytes() != src_file.read_bytes():
+        raise ValidationError(
+            f"mirrored file stale: {dst_file} != {src_file} — run tools/package_clients.py"
+        )
+
+
+def _validate_mirror_tree(
+    dst_root: Path,
+    skill_names: list[str],
+    extra_dirs: list[str] | tuple[str, ...] = (),
+    *,
+    pointer_skills: set[str] | frozenset[str] = frozenset(),
+    stamped_skills: set[str] | frozenset[str] = frozenset(),
+) -> None:
     expected = set(skill_names) | set(extra_dirs)
     if not dst_root.is_dir():
         raise ValidationError(f"missing skill mirror dir: {dst_root}")
@@ -348,25 +398,42 @@ def _validate_mirror_tree(dst_root: Path, skill_names: list[str], extra_dirs: li
             raise ValidationError(f"canonical skill dir missing: {src_dir}")
         if not dst_dir.is_dir():
             raise ValidationError(f"missing mirrored dir: {dst_dir}")
-        src_files = {f.relative_to(src_dir).as_posix() for f in src_dir.rglob("*") if f.is_file()}
-        dst_files = {f.relative_to(dst_dir).as_posix() for f in dst_dir.rglob("*") if f.is_file()}
+        src_files = _mirror_rel_files(src_dir)
+        dst_files = _mirror_rel_files(dst_dir)
         stray = sorted(dst_files - src_files)
         if stray:
             raise ValidationError(f"unexpected file(s) in {dst_dir}: {', '.join(stray)}")
+        missing = sorted(src_files - dst_files)
+        if missing:
+            raise ValidationError(f"missing mirrored file(s) in {dst_dir}: {', '.join(missing)}")
+        for rel in sorted(src_files):
+            _validate_mirror_file(
+                src_dir / rel, dst_dir / rel, rel, name, pointer_skills, stamped_skills,
+            )
 
 
 def validate_all_skill_sources() -> None:
     for name in ALL_SKILLS + BRAINIAC_SKILLS:
         validate_skill_md(CLAUDE_SKILLS_DIR / name / "SKILL.md")
         validate_skill_md(AGENTS_SKILLS_DIR / name / "SKILL.md")
-    _validate_mirror_tree(AGENTS_SKILLS_DIR, ALL_SKILLS + BRAINIAC_SKILLS)
+    _validate_mirror_tree(
+        AGENTS_SKILLS_DIR,
+        ALL_SKILLS + BRAINIAC_SKILLS,
+        stamped_skills=frozenset(BRAINIAC_SKILLS),
+    )
     for plugin_name, (skills, extra_dirs) in _plugin_skill_map().items():
         for name in skills:
             path = PLUGINS_DIR / plugin_name / "skills" / name / "SKILL.md"
             validate_skill_md(path)
             if name in ALL_SKILLS and path.read_text(encoding="utf-8") != _pointer(name):
                 raise ValidationError(f"{path}: unexpected skill pointer")
-        _validate_mirror_tree(PLUGINS_DIR / plugin_name / "skills", skills, extra_dirs)
+        _validate_mirror_tree(
+            PLUGINS_DIR / plugin_name / "skills",
+            skills,
+            extra_dirs,
+            pointer_skills=frozenset(ALL_SKILLS) if plugin_name != "brainiac-manager" else frozenset(),
+            stamped_skills=frozenset(BRAINIAC_SKILLS) if plugin_name == "brainiac-manager" else frozenset(),
+        )
 
 
 def validate_compat_marker() -> None:

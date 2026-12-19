@@ -61,7 +61,43 @@ def wait_for_pypi(version: str, scratch: Path) -> str:
     return f"PyPI serves brainiac-cli=={version} (published by pypi-publish.yml)"
 
 
-def verify_served_artifacts(artifacts: list[Path], version: str, scratch: Path) -> str:
+def _verify_served_against_pilot_approval(downloaded: list[Path], pilot_approval: dict) -> str:
+    """Assert PyPI served the exact pilot-approved wheel (and sdist when downloaded)."""
+    from tools.release_artifacts import compute_archive_content_sha256
+
+    arts = pilot_approval.get("artifacts") or {}
+    expected_wheel = arts.get("wheel_filename")
+    expected_wheel_sha = arts.get("wheel_sha256")
+    expected_wheel_content = arts.get("wheel_content_sha256")
+    wheel_verified = False
+    for p in downloaded:
+        actual_sha = hashlib.sha256(p.read_bytes()).hexdigest()
+        actual_content = compute_archive_content_sha256(p)
+        if p.suffix == ".whl":
+            if p.name != expected_wheel or actual_sha != expected_wheel_sha or actual_content != expected_wheel_content:
+                raise _pp.PublishError(
+                    f"PyPI served wheel {p.name} (sha256 {actual_sha[:16]}…) that differs from "
+                    f"pilot-approved bytes ({str(expected_wheel_sha)[:16]}…)"
+                )
+            wheel_verified = True
+        elif p.name.endswith(".tar.gz"):
+            if (
+                p.name != arts.get("sdist_filename")
+                or actual_sha != arts.get("sdist_sha256")
+                or actual_content != arts.get("sdist_content_sha256")
+            ):
+                raise _pp.PublishError(
+                    f"PyPI served sdist {p.name} (sha256 {actual_sha[:16]}…) that differs from "
+                    f"pilot-approved bytes ({str(arts.get('sdist_sha256'))[:16]}…)"
+                )
+    if not wheel_verified:
+        raise _pp.PublishError(f"PyPI download did not include pilot-approved wheel {expected_wheel!r}")
+    return f"pilot-approved exact bytes verified ({expected_wheel})"
+
+
+def verify_served_artifacts(
+    artifacts: list[Path], version: str, scratch: Path, *, pilot_approval: dict | None = None,
+) -> str:
     """Prove PyPI is serving OUR code, member by member.
 
     This is the half of the old `phase_pypi` that was verification. The upload
@@ -85,7 +121,8 @@ def verify_served_artifacts(artifacts: list[Path], version: str, scratch: Path) 
           what="pip download from pypi")
     local = {p.name: p for p in artifacts}
     served_names = []
-    for p in sorted(dl.glob("brainiac_cli-*")):
+    downloaded = sorted(dl.glob("brainiac_cli-*"))
+    for p in downloaded:
         mine = local.get(p.name)
         if mine is None:
             continue
@@ -107,7 +144,10 @@ def verify_served_artifacts(artifacts: list[Path], version: str, scratch: Path) 
                 f"-- investigate immediately before publishing anything else.\n"
                 f"differing members: {', '.join(diff[:20])}")
     checked = ", ".join(served_names) or "(none downloadable yet)"
-    return f"contents verified member-by-member against built artifacts: {checked}"
+    summary = f"contents verified member-by-member against built artifacts: {checked}"
+    if pilot_approval is not None:
+        summary += "; " + _verify_served_against_pilot_approval(downloaded, pilot_approval)
+    return summary
 
 
 def _archive_members(path: Path) -> dict[str, str]:

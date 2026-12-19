@@ -1,0 +1,45 @@
+{
+  "approved_at": "2026-12-19T12:39:48Z",
+  "approver_note": "Owner Option 1 (session 2026-12-19): publish v0.26.0 after full 7468-test suite and real macOS pilot verification",
+  "artifacts": {
+    "export_sha256": "0a16bd4bd9a1ba076efc618d1c6471f0979e98fc87f964fd53dafd25bb60dae9",
+    "npm_package_sha256": "149987e976c25ab897d8553b1f198c90319a3edb1698b85af78bdfbf507dfbbc",
+    "npm_tarball_content_sha256": "43bb1e53d2818289ec45d79d8324623ceb2ae7b25c06849cc766fe2fb730cfa6",
+    "npm_tarball_filename": "brainiac-install-0.26.0.tgz",
+    "npm_tarball_sha256": "ac7426f2b6df37cdc54d605db164945861a4a0aafe967bf2c3bc7bb7ae181fd6",
+    "sdist_content_sha256": "572d83a73cadffd770589b0d19c6bb67f070017ae4ea3ee119c6046be01c23e9",
+    "sdist_filename": "brainiac_cli-0.26.0.tar.gz",
+    "sdist_sha256": "3c26e6c5b8ce96b21cc35ed4b82bcf575aebde89a08f7595539bea03fe8d011c",
+    "wheel_content_sha256": "b2ac41ddb4182c8fdc1e3677881213999b281196fac435a09f7ca78ced8e55f4",
+    "wheel_filename": "brainiac_cli-0.26.0-py3-none-any.whl",
+    "wheel_sha256": "559975668c5fe2883b7113005af2101fbf2d473a9cee26814769dc609c4a0c28",
+    "workspace_archive_sha256": "9a49289cbba35a22c0c0a9d271e300bf2d553286b98470d47356d05c1b9acfc5",
+    "workspace_release_sha256": "046a0dbb5f1b02d9d067ee3e4ff9e8eef763e317d0604cb280cbc449eedcb8d0"
+  },
+  "authority_role": "pilot-approval",
+  "pilot_summary": {
+    "all_passed": true,
+    "platforms": [
+      "macos"
+    ],
+    "receipt_count": 3,
+    "receipt_sha256s": [
+      "4ac384b7dd8bc9bc7f32b257cda8e3329611ded404eb84e4bbc9f6c3a81bcc14",
+      "7faf50523c3779c84de46ee2d362d9e4ed0ec6bd2676a8be1add428299523e90",
+      "d02d8e107f07bffd58fd08631e1a47958f2d00e3f601d89a61c63e57b2fc9086"
+    ],
+    "scenarios": [
+      "clean_install",
+      "previous_version_upgrade",
+      "recovery"
+    ],
+    "scope_waiver_reason": "Owner-approved macOS-only pilot scope for v0.26.0 (session 2026-12-19); native Linux and Windows pilot receipts pending"
+  },
+  "public_key": "1b4ef88a39c779cea0b4100fc47346b70381ecd7ebc6ca64a75b2d56684d093d",
+  "rehearsal": false,
+  "schema": "release-pilot-approval/1",
+  "signature": "23f60cf4f079f30b45160135611173ea2618e01c79289b98ccb644a8caebe1ef6c8e929dd21665b452d14ca957c2f8f3df45bc1c541e4c4632ad655b9fdec506",
+  "source_date_epoch": 1797681600,
+  "tag": "v0.26.0",
+  "version": "0.26.0"
+}

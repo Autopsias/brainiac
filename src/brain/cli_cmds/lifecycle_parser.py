@@ -76,6 +76,30 @@ def _add_init(sub) -> None:
         action="store_true",
         help="[--import-from] override the default safety caps (5000 files / 500 MB)",
     )
+    sp.add_argument(
+        "--backup-dest",
+        dest="backup_dest",
+        default=None,
+        help="[--full, host only] off-device destination folder for encrypted backups (requires --keys-copied)",
+    )
+    sp.add_argument(
+        "--keys-copied",
+        dest="keys_copied",
+        action="store_true",
+        help="[--full, --backup-dest] confirm you have offline copies of both the encryption and signing keys",
+    )
+    sp.add_argument(
+        "--accept-same-device",
+        dest="accept_same_device",
+        action="store_true",
+        help="[--full, --backup-dest] accept a destination on the same disk as the notes",
+    )
+    sp.add_argument(
+        "--decline-backup",
+        dest="decline_backup",
+        action="store_true",
+        help="[--full, host only] decline encrypted backups for this vault without repeated prompts",
+    )
     sp.add_argument("--json", action="store_true")
 
 

@@ -115,6 +115,16 @@ def _add_maintain(sub) -> None:
         default=0.95,
         help="near-dup cosine threshold on a due Tuesday branch (default: 0.95)",
     )
+    sp.add_argument(
+        "--spend-limit",
+        default=None,
+        help="set the shared host-wide monthly USD limit for automatic paid synthesis/retries (e.g. 10.00, 0, or 'unlimited' to opt out; interactive work excluded)",
+    )
+    sp.add_argument(
+        "--spend-limit-status",
+        action="store_true",
+        help="show the shared monthly spending limit and ledger totals without running maintain",
+    )
     sp.add_argument("--json", action="store_true")
 
 

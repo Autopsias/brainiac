@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import datetime
 from pathlib import Path
 
 from typing import Any
 
 from .context import MaintenanceRun
 from .. import maintenance
+from ..maintenance import spend_limit as spend_limit_mod
 from ..maintenance import watchdog as maintenance_watchdog
 from ..remediation import state as rs
 from .._support.core_protocols import CoreBound
@@ -142,8 +144,42 @@ class WatchdogFoldsService(CoreBound):
                 return
             _path, entry = maintenance_watchdog._load_synthesis_entry(vault)
             prev_marked_for = row.get("retry_marked_for")
+            prev_marked_on = row.get("retry_marked_on")
             decision = maintenance_watchdog.synthesis_retry_observation(
                 entry, run.date, row)
+            if decision == "retry-marked":
+                check_dt = datetime.datetime.combine(
+                    run.date, datetime.time(0, 0), tzinfo=datetime.timezone.utc)
+                allowance = spend_limit_mod.check_retry_allowance(now=check_dt)
+                if not allowance["allowed"]:
+                    if prev_marked_for is None:
+                        row.pop("retry_marked_for", None)
+                        row.pop("retry_marked_on", None)
+                    else:
+                        row["retry_marked_for"] = prev_marked_for
+                        if prev_marked_on is not None:
+                            row["retry_marked_on"] = prev_marked_on
+                    row["last_cost_usd"] = 0.0
+                    branches["synthesis_retry"] = row
+                    rs.write_state(vault, {"branches": branches})
+                    run.results["spend_limit_pause"] = allowance
+                    _merge_remediation_branch_report(
+                        run, "synthesis_retry", "spend-limit-paused", 0.0, 0)
+                    detail = allowance.get("detail") or allowance["reason"]
+                    self._host._append_hot_once(
+                        f"synthesis-watchdog-spend-limit:{run.date.isoformat()}",
+                        f"## {run.date.isoformat()} — synthesis retry paused (spending limit)\n"
+                        f"- **Why:** {detail}\n"
+                        "- **Scope:** Only the automatic paid synthesis retry is paused; "
+                        "free maintenance continues.\n",
+                    )
+                    run.action_required.append(maintenance.action_required_item(
+                        f"brain-synthesis retry paused by spending limit ({allowance['reason']}): {detail}",
+                        "an owner-configured monthly spending limit requires a paid retry to fit before dispatch",
+                        "adjust with `brain maintain --spend-limit <USD|unlimited>` or wait for the monthly reset",
+                        str(_path),
+                    ))
+                    return
             # SPD-01: this branch's OWN re-fire only, never the whole night's
             # synthesis spend (already `synthesis_cost_usd` on the health
             # record — double-counting that figure under a second key is

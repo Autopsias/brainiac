@@ -38,6 +38,7 @@ import os
 import posixpath
 import secrets
 import shutil
+import stat
 import tarfile
 import tempfile
 import time
@@ -81,12 +82,37 @@ class UnsafeLink(ValueError):
                          "replace it with the file itself, or remove it")
 
 
+class LowCapacityError(OSError):
+    """The target disk does not have enough free space; nothing was written."""
+
+    def __init__(self, folder: Path, need: int, free: int, what: str) -> None:
+        self.folder, self.need, self.free, self.what = folder, need, free, what
+        super().__init__(
+            f"not enough space for the {what} in {folder}: "
+            f"needs {need} bytes, {free} free"
+        )
+
+
+def _backup_space_need(files: list[Path], chain_bytes: int) -> int:
+    """Upper-bound archive bytes: raw source bytes + audit chain + tar header overhead."""
+    return sum(p.stat().st_size for p in files) + chain_bytes + 1024 * (len(files) + 2)
+
+
+def estimate_backup_space(vault: Path, audit_log: Path | None = None) -> int:
+    """Minimum free bytes ``create_backup`` requires for ``vault`` (including margin)."""
+    vault = Path(vault)
+    files = _vault_files(vault)
+    log = Path(audit_log) if audit_log is not None else config.default_audit_log(vault)
+    chain_bytes = log.stat().st_size if log.is_file() else 0
+    return _backup_space_need(files, chain_bytes) + SPACE_MARGIN
+
+
 def _require_space(folder: Path, need: int, what: str) -> None:
     """Refuse before writing when ``folder``'s disk cannot hold ``need`` bytes."""
     free = shutil.disk_usage(folder).free
-    if free < need + SPACE_MARGIN:
-        raise OSError(f"not enough space for the {what} in {folder}: "
-                      f"needs {need + SPACE_MARGIN} bytes, {free} free")
+    total_need = need + SPACE_MARGIN
+    if free < total_need:
+        raise LowCapacityError(folder, total_need, free, what)
 
 @dataclass
 class BackupManifest:
@@ -330,8 +356,7 @@ def create_backup(vault: Path, dest_dir: Path, *, name: str | None = None,
         raise ValueError(f"the signed audit history {audit_log} is empty; refusing a "
                          "scheduled backup without it")
     # Upper bound: raw bytes + one 512-byte header (and padding) per member.
-    _require_space(dest_dir, sum(p.stat().st_size for p in files) + len(chain)
-                   + 1024 * (len(files) + 2), "backup")
+    _require_space(dest_dir, _backup_space_need(files, len(chain)), "backup")
     # random suffix: two vaults, or a manual and a scheduled run, in one second never collide
     stamp = name or (f"brain-backup-{vault_tag(vault)}-"
                      f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{secrets.token_hex(4)}")
@@ -554,10 +579,33 @@ def history_continues(chain: bytes, checkpoint: dict[str, Any] | None) -> bool:
     if not checkpoint:
         return True
     try:
-        n = int(checkpoint["bytes"])
-        return len(chain) >= n and hashlib.sha256(chain[:n]).hexdigest() == checkpoint["sha256"]
+        raw_bytes = checkpoint["bytes"]
+        if isinstance(raw_bytes, bool):
+            return False
+        n = int(raw_bytes)
+        return n >= 0 and len(chain) >= n and hashlib.sha256(chain[:n]).hexdigest() == checkpoint["sha256"]
     except (KeyError, TypeError, ValueError):
         return False
+
+
+def chain_trusted_for_recovery(
+    chain: bytes,
+    checkpoint: dict[str, Any] | None,
+    *,
+    public_key_pem: bytes | None = None,
+    live_chain: bytes | None = None,
+) -> bool:
+    """True when ``chain`` continues ``checkpoint`` or is a proven prefix of an
+    unbroken signed ``live_chain`` that continues ``checkpoint``."""
+    if history_continues(chain, checkpoint):
+        return True
+    if live_chain is None or public_key_pem is None:
+        return False
+    return (
+        verify_chain_bytes(live_chain, public_key_pem)
+        and history_continues(live_chain, checkpoint)
+        and live_chain.startswith(chain)
+    )
 
 
 def proven_history(manifest: Path, key: bytes, public_key_pem: bytes | None = None,
@@ -571,13 +619,15 @@ def proven_history(manifest: Path, key: bytes, public_key_pem: bytes | None = No
     plaintext; memory stays flat whatever the size."""
     try:
         data = json.loads(Path(manifest).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
         members, sha, _enc, chain = _scan(
             archive_file(manifest, strict_pair=strict_pair), key=key,
             require_encrypted=True, keep=AUDIT_MEMBER)
         if sha != data["plaintext_sha256"]:
             return None
-        if sum(1 for line in chain.splitlines() if line.strip()) != int(
-                data.get("audit_chain_records", 0)):
+        raw_rec = data.get("audit_chain_records", 0)
+        if isinstance(raw_rec, bool) or sum(1 for line in chain.splitlines() if line.strip()) != int(raw_rec):
             return None  # the history the manifest promises is not all there
         want = data.get("audit_chain_sha256")
         if want and hashlib.sha256(chain).hexdigest() != want:
@@ -842,15 +892,19 @@ def recovery_points(dest_dir: Path, source_vault: Path | None = None) -> list[di
                 and _paired(man, arch_name)):
             continue
         arch_path = man.parent / arch_name
-        if not (arch_path.is_file() and not arch_path.is_symlink()):
-            continue  # orphaned manifest whose archive is missing
+        try:
+            st = os.lstat(arch_path)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue  # orphaned or symlinked archive
         if want is not None:
             if data.get("vault_id") and want_ids:
                 if data["vault_id"] not in want_ids:
                     continue
             elif data.get("source_vault") != want:
                 continue
-        points.append({**data, "manifest": str(man), "actual_bytes": arch_path.stat().st_size})
+        points.append({**data, "manifest": str(man), "actual_bytes": st.st_size})
     # newest = longest signed history (it only grows), then the date: a copy made
     # while the clock was wrong never outranks a later one
     return sorted(points, key=lambda d: (_records(d), str(d.get("created_iso", ""))),
@@ -858,8 +912,12 @@ def recovery_points(dest_dir: Path, source_vault: Path | None = None) -> list[di
 
 
 def _records(point: dict[str, Any]) -> int:
+    raw = point.get("audit_chain_records")
+    if isinstance(raw, bool):
+        return 0
     try:
-        return int(point.get("audit_chain_records") or 0)
+        val = int(raw or 0)
+        return val if val >= 0 else 0
     except (TypeError, ValueError):
         return 0
 
@@ -867,10 +925,12 @@ def _records(point: dict[str, Any]) -> int:
 def last_verified(dest_dir: Path, key: bytes, source_vault: Path | None = None,
                   public_key_pem: bytes | None = None, *,
                   history_checkpoint: dict[str, Any] | None = None,
-                  skip_manifests: set[str] | None = None) -> dict[str, Any] | None:
+                  skip_manifests: set[str] | None = None,
+                  live_chain: bytes | None = None) -> dict[str, Any] | None:
     """The newest recovery point (of ``source_vault`` when given) that passes the
     archive proof with ``key``, carries a signed history that verifies, AND
-    continues ``history_checkpoint`` (when given), else None."""
+    continues ``history_checkpoint`` (or is a proven prefix of an unbroken
+    ``live_chain`` when falling back past a corrupt newer copy), else None."""
     if public_key_pem is None:
         from .. import audit as _audit
 
@@ -883,7 +943,9 @@ def last_verified(dest_dir: Path, key: bytes, source_vault: Path | None = None,
         if not (point.get("encrypted") and _records(point) > 0):
             continue
         chain = proven_history(man_path, key, public_key_pem)
-        if chain is not None and history_continues(chain, history_checkpoint):
+        if chain is not None and chain_trusted_for_recovery(
+            chain, history_checkpoint, public_key_pem=public_key_pem, live_chain=live_chain,
+        ):
             return {**point, "archive_recorded": point.get("archive"),
                     "archive": str(archive_file(man_path))}
     return None

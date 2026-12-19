@@ -133,9 +133,10 @@ def _run(cmd: list[str], *, cwd: Path | None = None, interactive: bool = False,
 # `_run_pty` + `AUTH_URL_RE` lived here until 2026-08-20. They existed for ONE
 # caller: npm's browser-authorization flow, which only appears on a TTY. The
 # pipeline no longer publishes npm (the tag push does, from CI), so both went
-# with the phase rather than sitting here looking load-bearing. The manual
-# fallback, if the workflow is ever broken, is a plain `npm publish` typed by
-# hand in packaging/npm/brainiac-install — see docs/release-runbook.md §7.7.
+# with the phase rather than sitting here looking load-bearing. If the workflow
+# is ever broken, fix it and re-fire via `gh workflow run` so the §10
+# pilot-approval and withdrawal gates still run — never bypass with a local
+# `npm publish` (see docs/release-runbook.md §7.9).
 
 
 def _need(proc: subprocess.CompletedProcess, what: str) -> subprocess.CompletedProcess:
@@ -474,6 +475,153 @@ def phase_worktree(tag: str, scratch: Path) -> Path:
     return wt
 
 
+def read_pilot_approval_epoch(export_dir: Path, approval_path: Path | None = None) -> int | None:
+    """Read source_date_epoch from the pilot approval JSON before build so canonicalization runs before signing."""
+    from tools.release_withdrawal import PromotionError, parse_strict_json
+
+    resolved = approval_path or (export_dir / PILOT_APPROVAL_REL)
+    if not resolved.is_file():
+        return None
+    try:
+        doc = parse_strict_json(resolved.read_bytes())
+    except (OSError, PromotionError):
+        return None
+    epoch = doc.get("source_date_epoch")
+    return epoch if type(epoch) is int and epoch >= 315532800 else None
+
+
+def _require_regular_file(path: Path, message: str) -> None:
+    if path.is_symlink() or not path.is_file():
+        raise PublishError(message)
+
+
+def _verify_existing_dependency_binding(export_dir: Path, version: str, artifacts: list[Path] | None) -> None:
+    """Confirm canonicalization never drifted from an already-signed dependency release binding."""
+    wheels = [item for item in (artifacts or ()) if item.suffix == ".whl"]
+    if not wheels:
+        return
+    from tools.check_dependency_updates import (
+        BINDING_FILENAME,
+        BINDING_PUBKEY_FILENAME,
+        MANIFEST_FILENAME,
+        ManifestError,
+        verify_release_binding,
+    )
+
+    binding_path = export_dir.parent / BINDING_FILENAME
+    if not binding_path.exists() and not binding_path.is_symlink():
+        return
+    _require_regular_file(binding_path, f"dependency release binding is not a regular file: {binding_path}")
+    dep_manifest = export_dir / "src" / "brain" / "_assets" / MANIFEST_FILENAME
+    _require_regular_file(dep_manifest, f"dependency release binding exists without regular manifest: {dep_manifest}")
+    pub_path = export_dir.parent / BINDING_PUBKEY_FILENAME
+    _require_regular_file(
+        pub_path,
+        f"missing trusted dependency release binding public key ({BINDING_PUBKEY_FILENAME}); "
+        "refusing to self-verify using the key embedded in the binding",
+    )
+    try:
+        binding = json.loads(binding_path.read_text(encoding="utf-8"))
+        dep_record = json.loads(dep_manifest.read_text(encoding="utf-8"))
+        trusted_pub = pub_path.read_text(encoding="utf-8").strip()
+        if not trusted_pub:
+            raise PublishError(f"empty trusted dependency release binding public key: {pub_path}")
+        verify_release_binding(
+            binding, wheels[0], dep_record, version, trusted_public_key=trusted_pub,
+        )
+    except (OSError, ValueError, ManifestError) as exc:
+        raise PublishError(f"wheel dependency release binding mismatch: {exc}") from exc
+
+
+def _collect_publish_withdrawals(export_dir: Path, withdrawal_path: Path | None) -> tuple[list[dict], list[dict]]:
+    from tools.release_artifacts import WITHDRAWAL_DECISION_REL
+    from tools.release_withdrawal import (
+        PromotionError, parse_json_env_or_path, parse_strict_json, resolve_env_or_arg,
+    )
+
+    exp_real = export_dir.resolve()
+    repo_real = Path(__file__).resolve().parent.parent
+    independent: list[dict] = []
+    if withdrawal_path is not None:
+        w_real = withdrawal_path.resolve()
+        if w_real.is_relative_to(exp_real) or w_real.is_relative_to(repo_real):
+            raise PromotionError("withdrawal decision must live outside candidate export_dir and repository")
+        if not withdrawal_path.is_file():
+            raise PromotionError(f"withdrawal decision file missing: {withdrawal_path}")
+        independent.append(parse_strict_json(withdrawal_path.read_bytes()))
+    env_wdr = resolve_env_or_arg(None, RELEASE_WITHDRAWAL_DECISION_ENV)
+    if env_wdr:
+        if not env_wdr.startswith("{"):
+            e_real = Path(env_wdr).expanduser().resolve()
+            if e_real.is_relative_to(exp_real) or e_real.is_relative_to(repo_real):
+                raise PromotionError(f"${RELEASE_WITHDRAWAL_DECISION_ENV} must live outside candidate export_dir and repository")
+        independent.append(parse_json_env_or_path(env_wdr))
+    deny_only: list[dict] = []
+    embedded = export_dir / WITHDRAWAL_DECISION_REL
+    if embedded.is_file():
+        deny_only.append(parse_strict_json(embedded.read_bytes()))
+    return independent, deny_only
+
+
+def assert_pilot_approval(
+    export_dir: Path,
+    version: str,
+    *,
+    artifacts: list[Path] | None = None,
+    npm_tarball: Path | None = None,
+    approval_path: Path | None = None,
+    approval_pubkey: str | None = None,
+    withdrawal_pubkey: str | None = None,
+    withdrawal_path: Path | None = None,
+    check_export: bool = True,
+) -> dict:
+    """Read-only enforcement of authenticated, non-rehearsal pilot approval and tag-independent withdrawal."""
+    from tools.release_artifacts import read_workspace_release_digests
+    from tools.release_withdrawal import PromotionError, parse_strict_json, resolve_env_or_arg
+
+    tag = f"v{version}"
+    pub = resolve_env_or_arg(approval_pubkey, PILOT_APPROVAL_PUBKEY_ENV)
+    if not pub:
+        raise PublishError(
+            f"pilot approval public key missing (pass --pilot-approval-pubkey or set ${PILOT_APPROVAL_PUBKEY_ENV})"
+        )
+    wdr_pub = resolve_env_or_arg(withdrawal_pubkey, RELEASE_WITHDRAWAL_PUBKEY_ENV)
+    if not wdr_pub:
+        raise PublishError(
+            f"release withdrawal public key missing (pass --withdrawal-pubkey or set ${RELEASE_WITHDRAWAL_PUBKEY_ENV})"
+        )
+    resolved_approval = approval_path or (export_dir / PILOT_APPROVAL_REL)
+    if not resolved_approval.is_file():
+        raise PublishError(f"pilot approval file missing: {resolved_approval}")
+    try:
+        approval_doc = parse_strict_json(resolved_approval.read_bytes())
+        dist_dir = artifacts[0].parent if artifacts else None
+        independent_wdr, deny_only_wdr = _collect_publish_withdrawals(export_dir, withdrawal_path)
+        verified = verify_pilot_approval(
+            approval_doc,
+            expected_tag=tag,
+            trusted_approval_public_key=pub,
+            repo_root=export_dir if check_export else None,
+            dist_dir=dist_dir,
+            npm_tarball=npm_tarball,
+            withdrawal_public_key=wdr_pub,
+            withdrawal_decisions=independent_wdr,
+            deny_only_withdrawals=None if check_export else deny_only_wdr,
+            require_withdrawal_check=True,
+            allow_rehearsal=False,
+            strict_dist_dir=check_export,
+        )
+        if not check_export:
+            ws_rel_sha, ws_arch_sha = read_workspace_release_digests(export_dir, version)
+            arts = verified["artifacts"]
+            if ws_rel_sha != arts["workspace_release_sha256"] or ws_arch_sha != arts["workspace_archive_sha256"]:
+                raise PromotionError("workspace release metadata differs from pilot-approved digests")
+    except PromotionError as exc:
+        raise PublishError(f"pilot approval gate failed: {exc}") from exc
+    _verify_existing_dependency_binding(export_dir, version, artifacts)
+    return verified
+
+
 # --------------------------------------------------------------------------
 # driver
 # --------------------------------------------------------------------------
@@ -499,6 +647,9 @@ from tools.publish_public_uploads import (  # noqa: E402,F401
 from tools.publish_public_verify import (  # noqa: E402
     _archive_content_diff as _archive_content_diff, _archive_members as _archive_members, verify_served_artifacts as verify_served_artifacts,
     wait_for_pypi as wait_for_pypi)
+from tools.release_promotion import (  # noqa: E402,F401
+    PILOT_APPROVAL_PUBKEY_ENV, PILOT_APPROVAL_REL, RELEASE_WITHDRAWAL_DECISION_ENV,
+    RELEASE_WITHDRAWAL_PUBKEY_ENV, verify_pilot_approval)
 from tools.publish_steps import main  # noqa: E402
 
 if __name__ == "__main__":

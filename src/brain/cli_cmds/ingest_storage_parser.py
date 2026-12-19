@@ -167,16 +167,22 @@ def _add_backup(sub) -> None:
     )
     mode = sp.add_mutually_exclusive_group()
     mode.add_argument("--schedule", action="store_true",
-                      help="turn on a daily backup to --dest, run by the maintenance job")
+                      help="turn on a daily backup to --dest, run by the maintenance job, and verify the first recovery point")
     mode.add_argument("--status", action="store_true",
-                      help="show the schedule and the last verified recovery point")
+                      help="show the schedule, enrollment state, capacity, and last verified recovery point")
     mode.add_argument("--unschedule", action="store_true", help="turn scheduled backups off")
+    mode.add_argument("--decline", action="store_true",
+                      help="decline encrypted backups for this vault without repeated prompts")
+    mode.add_argument("--verify-restore", dest="verify_restore", action="store_true",
+                      help="run a completed restore drill into a disposable folder without changing the source vault")
     sp.add_argument("--keys-copied", action="store_true",
                     help="with --schedule: you keep offline copies of both key files")
     sp.add_argument("--accept-same-device", action="store_true",
                     help="with --schedule: accept a destination on the same disk as the notes")
     sp.add_argument("--verify", action="store_true",
-                    help="with --status: re-decrypt and re-verify the newest archive on disk")
+                    help="with --status: re-decrypt and re-verify the newest archive on disk (archive verification only)")
+    sp.add_argument("--restore-dest", dest="restore_dest", default=None,
+                    help="with --verify-restore: optional empty disposable folder (default: temporary folder cleaned up after drill)")
     sp.add_argument("--json", action="store_true")
 
 

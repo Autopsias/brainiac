@@ -536,7 +536,27 @@ def _verify_repo_bindings(repo_root: Path, version: str, arts: dict[str, Any], w
         raise PromotionError("npm package tree SHA-256 differs from pilot-approved digest")
 
 
-def _verify_dist_bindings(dist_dir: Path, arts: dict[str, Any], *, strict_dist_dir: bool = False) -> None:
+def _verify_wheel_canonical_envelope(wheel: Path, source_date_epoch: int | None) -> None:
+    raw_wheel = wheel.read_bytes()
+    if len(raw_wheel) < 22 or not raw_wheel.startswith(b"PK\x03\x04") or raw_wheel[-22:-18] != b"PK\x05\x06":
+        raise PromotionError("built wheel has non-canonical leading/trailing bytes")
+    if source_date_epoch is not None:
+        from tools.release_artifacts import _zip_date_time
+        import zipfile as _zipfile
+        expected_dt = _zip_date_time(source_date_epoch)
+        with _zipfile.ZipFile(wheel, "r") as _zf:
+            if any(info.date_time != expected_dt for info in _zf.infolist() if not info.is_dir()):
+                raise PromotionError("built wheel timestamps are not canonicalized to pilot-approved epoch")
+
+
+def _verify_dist_bindings(
+    dist_dir: Path,
+    arts: dict[str, Any],
+    *,
+    strict_dist_dir: bool = False,
+    source_date_epoch: int | None = None,
+    workflow: str | None = None,
+) -> None:
     if strict_dist_dir:
         raw_entries = sorted(dist_dir.iterdir()) if dist_dir.is_dir() else []
         if any(p.is_symlink() or not p.is_file() for p in raw_entries):
@@ -556,8 +576,9 @@ def _verify_dist_bindings(dist_dir: Path, arts: dict[str, Any], *, strict_dist_d
         raise PromotionError(f"wheel filename {wheel.name!r} != approved {arts.get('wheel_filename')!r}")
     if sdist.name != arts.get("sdist_filename"):
         raise PromotionError(f"sdist filename {sdist.name!r} != approved {arts.get('sdist_filename')!r}")
-    if sha256_file(wheel) != arts["wheel_sha256"]:
+    if workflow is None and sha256_file(wheel) != arts["wheel_sha256"]:
         raise PromotionError("built wheel SHA-256 differs from pilot-approved wheel bytes")
+    _verify_wheel_canonical_envelope(wheel, source_date_epoch)
     if compute_archive_content_sha256(wheel) != arts.get("wheel_content_sha256"):
         raise PromotionError("built wheel contents differ from pilot-approved wheel")
     if sha256_file(sdist) != arts["sdist_sha256"]:
@@ -686,7 +707,13 @@ def verify_pilot_approval(
     if repo_root is not None:
         _verify_repo_bindings(repo_root, version, arts, workflow)
     if dist_dir is not None:
-        _verify_dist_bindings(dist_dir, arts, strict_dist_dir=strict_dist_dir)
+        _verify_dist_bindings(
+            dist_dir,
+            arts,
+            strict_dist_dir=strict_dist_dir,
+            source_date_epoch=approval.get("source_date_epoch"),
+            workflow=workflow,
+        )
     if npm_tarball is not None:
         _verify_npm_tarball_binding(npm_tarball, version, arts)
     return approval

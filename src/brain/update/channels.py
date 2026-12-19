@@ -300,12 +300,13 @@ def _check_or_switch_back(kept, ok, brain_bin, run, vault, brainiac_home, old_ve
         if check.get("version") != kept.get("from_version"):
             needs_refresh, target_vaults = rollback.schedule_refresh_targets(brainiac_home, kept)
             if needs_refresh:
+                ver_str = str(check.get("version") or "")
                 if os.environ.get("BRAIN_AUTO_UPDATE") == "1":
                     rollback.record_pending_schedule_refresh(
-                        brainiac_home, kept, to_version=check.get("version") or "",
+                        brainiac_home, kept, to_version=ver_str,
                         vaults=target_vaults, channel=channel)
                     return ok, detail, {"kept": True, "used": False, "retained": True, "check": check}
-                rollback.mark_job_refresh(brainiac_home, check.get("version") or "")
+                rollback.mark_job_refresh(brainiac_home, ver_str)
         rollback.discard(brainiac_home)
         return ok, detail, {"kept": True, "used": False, "check": check}
     back = {"kept": True, "used": True, "check": check}

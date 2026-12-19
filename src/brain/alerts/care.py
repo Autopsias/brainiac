@@ -568,7 +568,8 @@ def update_check_summary(
     last_iso = _iso_utc(last_trusted) if last_trusted else None
     att_iso = _iso_utc(checked_at) if checked_at else None
 
-    inc = lookup.get("incident") if isinstance(lookup.get("incident"), dict) else {}
+    raw_inc = lookup.get("incident")
+    inc: dict[str, Any] = raw_inc if isinstance(raw_inc, dict) else {}
     src_inc_id = inc.get("incident_id") if isinstance(inc.get("incident_id"), str) else None
     now_epoch = time.time() if now is None else float(now)
 
@@ -683,7 +684,7 @@ def update_lookup_alerts(
         return [_lookup_alert_item(
             "update:lookup-corrupt" if status == "corrupt" else "update:trust-failure",
             care_class=CLASS_TRUST_FAILURE, reason=reason,
-            incident_key=inc["incident_key"], incident_id=inc["incident_id"],
+            incident_key=str(inc["incident_key"]), incident_id=str(inc["incident_id"]),
             is_new_episode=bool(inc.get("is_new_episode", True)),
             already_notified=bool(inc.get("already_notified", False)),
             explanation=f"Release verification failed and automatic updates are held (reason: {reason})",
@@ -707,7 +708,7 @@ def update_lookup_alerts(
         return [_lookup_alert_item(
             "update:check-stale",
             care_class=CLASS_EXHAUSTED, reason=reason,
-            incident_key=inc["incident_key"], incident_id=inc["incident_id"],
+            incident_key=str(inc["incident_key"]), incident_id=str(inc["incident_id"]),
             is_new_episode=bool(inc.get("is_new_episode", True)),
             already_notified=bool(inc.get("already_notified", False)),
             explanation=f"No confirmed Brainiac release check in over 24 awake hours (last confirmed: {last_at}; reason: {reason})",

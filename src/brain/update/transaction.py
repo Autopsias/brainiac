@@ -329,13 +329,15 @@ def _complete(
     )
     result["post_activation"] = conf
     if conf.get("ok") is not True:
-        back = conf.get("rollback") if isinstance(conf.get("rollback"), dict) else {}
+        raw_back = conf.get("rollback")
+        back: dict[str, Any] = raw_back if isinstance(raw_back, dict) else {}
         return _apply_rollback_to_result(
             result, journal, back, f"{conf.get('action', 'post_activation_failed')}: {conf.get('reason', 'post-activation confirmation failed')}",
         )
     if needs_refresh:
         try:
-            step = result.setdefault("steps", {}).setdefault("engine_refresh", {})
+            steps_dict: dict[str, Any] = result.setdefault("steps", {})
+            step = steps_dict.setdefault("engine_refresh", {})
             info = rollback.record_pending_schedule_refresh(
                 home,
                 journal,

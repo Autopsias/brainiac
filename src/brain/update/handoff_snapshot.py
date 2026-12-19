@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import os
+from collections.abc import Sequence
 from pathlib import Path
 import re
 import shutil
@@ -263,7 +264,7 @@ def _validate_state_fields(data: dict[str, Any], created: float, now_ep: float) 
         num = finite_number(applied_ep)
         if num is None or num < created - 1.0 or not isinstance(data.get("applied_at"), str) or not applied_list:
             return "inconsistent_applied_state"
-        if len(set(applied_list)) != len(applied_list) or set(afps.keys()) != set(applied_list):
+        if not isinstance(afps, dict) or len(set(applied_list)) != len(applied_list) or set(afps.keys()) != set(applied_list):
             return "invalid_applied_targets"
     return None
 
@@ -328,7 +329,8 @@ def record_ledger_attempt(
     if err is not None:
         raise OSError(f"cannot update corrupt handoff ledger: {err}")
     attempts: dict[str, Any] = dict(ledger.get("attempts") or {})
-    prior = attempts.get(attempt_id) if isinstance(attempts.get(attempt_id), dict) else {}
+    raw_prior = attempts.get(attempt_id)
+    prior: dict[str, Any] = raw_prior if isinstance(raw_prior, dict) else {}
     attempts[attempt_id] = {
         "state": state, "reason_code": reason_code,
         "first_seen_epoch": prior.get("first_seen_epoch", float(now_ep)),
@@ -450,7 +452,7 @@ def inspect_native_mac_job(vault: Path, *, run: Any = None) -> tuple[str, JobSpe
 
 def capture_job_snapshot(
     brainiac_home: Path,
-    vaults: list[str | Path],
+    vaults: Sequence[str | Path],
     *,
     adapter: SchedulerAdapter | None = None,
     overwrite: bool = False,
@@ -676,7 +678,7 @@ def snapshot_fingerprints(brainiac_home: Path) -> dict[str, str]:
 
 
 def inspect_vault_fingerprints(
-    vaults: list[str | Path], *, adapter: SchedulerAdapter | None = None,
+    vaults: Sequence[str | Path], *, adapter: SchedulerAdapter | None = None,
 ) -> dict[str, str]:
     """Return live ``{vault_slug: fingerprint}`` for inspectable installed jobs."""
     if adapter is None and sys.platform != "darwin":
@@ -813,7 +815,7 @@ def handoff_matches_journal(record: dict[str, Any], journal: dict[str, Any]) -> 
 
 
 def inspect_all_handoff_targets(
-    vaults: list[str | Path] | None, *, adapter: SchedulerAdapter | None,
+    vaults: Sequence[str | Path] | None, *, adapter: SchedulerAdapter | None,
 ) -> tuple[list[str], dict[str, str], list[Path], str | None]:
     """All-or-nothing inspection: never silently drops missing, uninspected, or colliding vaults."""
     if not vaults:
@@ -915,8 +917,9 @@ def observe_applied_targets(
         if vault is None:
             obs[slug] = {"status": "failed", "detail": "vault no longer registered"}
         elif adapter is not None:
+            observe_fn: Any = adapter.observe_native_run
             try:
-                obs[slug] = adapter.observe_native_run(
+                obs[slug] = observe_fn(
                     vault, after_epoch=after_ep, expected_release=record["release"],
                     attempt_id=record["attempt_id"], now=now_ep,
                 )

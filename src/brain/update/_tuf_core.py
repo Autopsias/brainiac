@@ -16,7 +16,7 @@ import socket
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Callable
+from typing import Any, Callable, TypeGuard
 
 SPEC_MAJOR = "1"
 TUF_ROLES = ("root", "timestamp", "snapshot", "targets")
@@ -90,7 +90,7 @@ def parse_strict_json(raw: bytes | str) -> dict[str, Any]:
     return parsed
 
 
-def is_exact_int(val: Any) -> bool:
+def is_exact_int(val: Any) -> TypeGuard[int]:
     return isinstance(val, int) and not isinstance(val, bool)
 
 

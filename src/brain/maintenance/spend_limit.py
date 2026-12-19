@@ -29,7 +29,7 @@ import stat as stat_mod
 import sys
 import tempfile
 import threading
-from typing import Any, Iterator
+from typing import Any, Generator, TypeGuard
 
 from .. import config
 
@@ -110,7 +110,7 @@ def _flock_fd(fd: int, *, lock: bool) -> None:
 
 
 @contextlib.contextmanager
-def _locked_store(store_dir: Path) -> Iterator[None]:
+def _locked_store(store_dir: Path) -> Generator[None, None, None]:
     """Serialize access across threads and processes for an existing store directory."""
     if not _check_store_dir(store_dir):
         raise SpendLimitError("spend limit store is not initialized")
@@ -195,7 +195,7 @@ def _loads_strict_json(text: str, *, what: str) -> Any:
         raise SpendLimitError(f"{what} invalid JSON: {exc}") from exc
 
 
-def _is_non_bool_int(value: Any) -> bool:
+def _is_non_bool_int(value: Any) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 

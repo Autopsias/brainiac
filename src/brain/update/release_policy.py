@@ -946,7 +946,8 @@ def resolve_workspace_archive(
     enrollment = read_pilot_enrollment(brainiac_home)
     if enrollment is None:
         return None
-    version = manifest.get("version").strip() if isinstance(manifest, dict) and isinstance(manifest.get("version"), str) else ""
+    raw_ver = manifest.get("version") if isinstance(manifest, dict) else None
+    version = raw_ver.strip() if isinstance(raw_ver, str) else ""
     manifest_sha = manifest.get("sha256") if isinstance(manifest, dict) else None
     manifest_size = manifest.get("size") if isinstance(manifest, dict) else None
     if not version or not is_hex64(manifest_sha) or not is_exact_int(manifest_size) or manifest_size <= 0:

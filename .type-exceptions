@@ -96,16 +96,6 @@
       "count": 1
     },
     {
-      "file": "src/brain/alerts/care.py",
-      "rule": "invalid-argument-type",
-      "count": 4
-    },
-    {
-      "file": "src/brain/alerts/care.py",
-      "rule": "unresolved-attribute",
-      "count": 3
-    },
-    {
       "file": "src/brain/alerts/render.py",
       "rule": "invalid-argument-type",
       "count": 1
@@ -136,21 +126,6 @@
       "count": 1
     },
     {
-      "file": "src/brain/maintenance/spend_limit.py",
-      "rule": "deprecated",
-      "count": 1
-    },
-    {
-      "file": "src/brain/maintenance/spend_limit.py",
-      "rule": "invalid-argument-type",
-      "count": 4
-    },
-    {
-      "file": "src/brain/maintenance/spend_limit.py",
-      "rule": "unsupported-operator",
-      "count": 5
-    },
-    {
       "file": "src/brain/mcp_tools/_skill_guide.py",
       "rule": "invalid-return-type",
       "count": 1
@@ -171,44 +146,9 @@
       "count": 1
     },
     {
-      "file": "src/brain/update/_rollback_compat.py",
-      "rule": "unsupported-operator",
-      "count": 2
-    },
-    {
-      "file": "src/brain/update/_tuf_core.py",
-      "rule": "unsupported-operator",
-      "count": 2
-    },
-    {
-      "file": "src/brain/update/channels.py",
-      "rule": "invalid-argument-type",
-      "count": 2
-    },
-    {
       "file": "src/brain/update/handoff.py",
       "rule": "deprecated",
       "count": 1
-    },
-    {
-      "file": "src/brain/update/handoff.py",
-      "rule": "invalid-argument-type",
-      "count": 1
-    },
-    {
-      "file": "src/brain/update/handoff_snapshot.py",
-      "rule": "invalid-argument-type",
-      "count": 2
-    },
-    {
-      "file": "src/brain/update/handoff_snapshot.py",
-      "rule": "unknown-argument",
-      "count": 3
-    },
-    {
-      "file": "src/brain/update/handoff_snapshot.py",
-      "rule": "unresolved-attribute",
-      "count": 2
     },
     {
       "file": "src/brain/update/recovery.py",
@@ -216,53 +156,13 @@
       "count": 1
     },
     {
-      "file": "src/brain/update/release_policy.py",
-      "rule": "unresolved-attribute",
-      "count": 1
-    },
-    {
-      "file": "src/brain/update/release_policy.py",
-      "rule": "unsupported-operator",
-      "count": 1
-    },
-    {
-      "file": "src/brain/update/rollback.py",
-      "rule": "invalid-argument-type",
-      "count": 3
-    },
-    {
-      "file": "src/brain/update/rollback.py",
-      "rule": "not-subscriptable",
-      "count": 3
-    },
-    {
-      "file": "src/brain/update/rollback.py",
-      "rule": "unresolved-attribute",
-      "count": 1
-    },
-    {
       "file": "src/brain/update/transaction.py",
-      "rule": "invalid-argument-type",
+      "rule": "invalid-assignment",
       "count": 1
     },
     {
       "file": "src/brain/update/transaction.py",
       "rule": "no-matching-overload",
-      "count": 1
-    },
-    {
-      "file": "src/brain/update/transaction.py",
-      "rule": "unresolved-attribute",
-      "count": 1
-    },
-    {
-      "file": "src/brain/update_ops.py",
-      "rule": "invalid-argument-type",
-      "count": 3
-    },
-    {
-      "file": "src/brain/update_ops.py",
-      "rule": "unresolved-attribute",
       "count": 1
     },
     {

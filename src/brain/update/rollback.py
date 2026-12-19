@@ -166,7 +166,8 @@ def known_read(brain_bin: Optional[Path], run: Runner, *, vault: Optional[str],
         if recent is None:
             return {**out, "ok": False, "reason": "the read of the newest note failed"}
         hits = recent.get("results")
-        egress = recent.get("egress") if isinstance(recent.get("egress"), dict) else {}
+        raw_egress = recent.get("egress")
+        egress: dict[str, Any] = raw_egress if isinstance(raw_egress, dict) else {}
         withheld = egress.get("withheld") or recent.get("withheld")
         if not isinstance(hits, list) or recent.get("error") or (not hits and withheld):
             return {**out, "ok": False, "reason": "the read of the newest note gave no results list"}
@@ -176,7 +177,7 @@ def known_read(brain_bin: Optional[Path], run: Runner, *, vault: Optional[str],
         target, search_ok, semantic, hit = _pick_baseline_probe(brain_bin, run, base, hits)
     else:
         search_ok, semantic, hit = _search_probe(brain_bin, run, base, target)
-    if not search_ok:
+    if not search_ok or target is None:
         return {**out, "ok": False, "reason": "the search for the known note failed"}
     out.update(note_id=target["note_id"], query=target["query"],
                found=hit is not None, semantic=semantic, model_checked=semantic)

@@ -324,7 +324,8 @@ def _hold_unattested(
     else:
         verdict = attestation.verify_publisher(str(latest))
     if verdict["ok"]:
-        picked = attestation.pick_pin_artifact(verdict.get("artifacts"))
+        raw_arts = verdict.get("artifacts")
+        picked = attestation.pick_pin_artifact(raw_arts if isinstance(raw_arts, list) else None)
         if isinstance(policy_verdict, dict) and (
             isinstance(policy_verdict.get("artifact"), dict) or policy_verdict.get("tuf_verified") is True
         ):
@@ -346,7 +347,7 @@ def _hold_unattested(
             return None
     brain_update.write_update_state(
         brainiac_home, status="held", installed=installed, latest=latest,
-        source=source, at=today.isoformat(), detail=verdict["reason"],
+        source=source, at=today.isoformat(), detail=str(verdict.get("reason") or ""),
         attempts=attempts,
     )
     if verdict.get("metadata_pending"):
@@ -562,7 +563,8 @@ def _apply_update_locked(
             )
             if recheck_held is not None:
                 return recheck_held
-            recheck_verdict = recheck_box.get("verdict") if isinstance(recheck_box.get("verdict"), dict) else {}
+            raw_verdict = recheck_box.get("verdict")
+            recheck_verdict: dict[str, Any] = raw_verdict if isinstance(raw_verdict, dict) else {}
             mismatch = _recheck_mismatch_reason(
                 recheck_verdict,
                 pinned_art=pinned_art,

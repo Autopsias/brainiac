@@ -454,14 +454,21 @@ def _constraints_from_manifest(manifest: dict[str, Any]) -> list[str]:
 
 def _required_uv_environments() -> list[str]:
     return [
-        f"sys_platform == '{p['sys_platform']}' and platform_machine == '{p['platform_machine']}' and python_version == '{py}'"
+        (
+            f"sys_platform == '{p['sys_platform']}' and platform_machine == '{p['platform_machine']}' "
+            f"and python_version == '{py}' and platform_python_implementation == 'CPython'"
+        )
         for py in SUPPORTED_PYTHONS
         for p in SUPPORTED_PLATFORMS
     ]
 
 
 def _inject_uv_config(pyproject_text: str, constraints: list[str]) -> str:
-    clauses = [f"required-environments = {json.dumps(_required_uv_environments())}\n"]
+    envs_json = json.dumps(_required_uv_environments())
+    clauses = [
+        f"environments = {envs_json}\n",
+        f"required-environments = {envs_json}\n",
+    ]
     if constraints:
         clauses.append(f"constraint-dependencies = {json.dumps(constraints)}\n")
     lines = pyproject_text.splitlines(keepends=True)
@@ -477,9 +484,12 @@ def _inject_uv_config(pyproject_text: str, constraints: list[str]) -> str:
     section = "".join(lines[uv_idx:end_idx])
     if constraints and "constraint-dependencies" in section:
         raise ManifestError("pyproject.toml [tool.uv] already defines constraint-dependencies")
-    if "required-environments" in section:
-        clauses = clauses[1:]
-    for offset, clause in enumerate(clauses):
+    filtered = [
+        c for c in clauses
+        if not (c.startswith("environments =") and "\nenvironments " in f"\n{section}")
+        and not (c.startswith("required-environments =") and "required-environments" in section)
+    ]
+    for offset, clause in enumerate(filtered):
         lines.insert(end_idx + offset, clause)
     return "".join(lines)
 

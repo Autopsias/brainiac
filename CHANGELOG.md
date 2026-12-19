@@ -7,6 +7,10 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.26.1] — 2026-12-19
+### Fixed
+- Pinned `[build-system] requires = ["setuptools==80.9.0"]` to match `pypi-publish.yml` so local and CI wheel builds produce byte-identical archives for pilot-approval digest verification.
+
 ## [0.26.0] — 2026-12-19
 ### Added
 - **Autonomous care and self-recovery.** Scheduled update checks now distinguish network or registry outages from an up-to-date install without losing a previously known available version or burning install retries. An independent stopped-job monitor (`brainiac-care-check.py`) detects enrolled schedules that miss two awake hours across macOS, Linux, and Windows, and hands off repairs safely while preserving user pauses, schedules, and uninstalls — rolling back automatically if the first repaired run fails.

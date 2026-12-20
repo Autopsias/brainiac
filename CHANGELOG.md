@@ -7,6 +7,18 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.27.0] — 2026-12-20
+### Added
+- **MCP SDK 2.3.0 upgrade and host-selected tool profiles.** Upgraded the MCP SDK dependency to `mcp==2.3.0` with dual-era compatibility, added structured tool-catalog descriptions with host-enforced profiles, structured outputs and response sanitization, and automatic tool/skill refresh across engine releases.
+- **Local intake staging, receipt store, and `receipt_status`.** Added local intake staging and claim (`brain ingest`), a durable receipt store with quarantine handling, and the read-only `receipt_status` MCP tool.
+- **Compact decision summaries, version compare, and evidence view.** Added compact decision summaries and version-comparison retrieval, the self-contained MCP evidence view (`evidence-view.v1.html`) with stale-reply and host display-cap guards, and opt-in bounded version clarification.
+- **Opt-in review-queue event subscriptions and skill pointers.** Added opt-in MCP review-queue event subscriptions, wired skill pointers across `brain connect` and `AGENTS.md`, and verified packaged cross-client journeys across Claude, Codex, and Cowork.
+- **Stabilization milestone (carried forward from `0.25.8`, which was not included in `0.26.1`).** Includes automatic corrupt-index self-repair with activation journaling, decision-layer source retention, snapshot drift withholding, fail-closed inbox answer durability, `tokenizers>=0.15,<1.0` compatibility pin, and Cowork `CLAUDE.md` symlink refusal.
+
+### Fixed
+- **MCP, task, and sandbox hardening.** Checked `CompactDossierTooLarge` before `ValueError` in the MCP error map, preserved unreadable/malformed task records with audited rejections, used random request state IDs in the transfer sandbox, added `inputSchema` and fail-closed empty-scope/tier checks in the remote sandbox, and blocked `read_only` to `guide_only` downgrades while pruning before building `skills-manifest.json`.
+- **Packaging, cleanroom export, and CI parity.** Preserved cleanroom `dependency-manifest.json` in `sync_engine_assets`, allowed `build_skills_manifest` on registered checkouts, verified canonical wheel content/timestamps/EOCD bounds across OS zlib implementations, restricted `uv.lock` environments to CPython, reduced `src/brain` type diagnostics below the ceiling, and documented Linux ELF preflight in `brainiac-update`.
+
 ## [0.26.1] — 2026-12-19
 ### Fixed
 - Pinned `[build-system] requires = ["setuptools==80.9.0"]` to match `pypi-publish.yml` so local and CI wheel builds produce byte-identical archives for pilot-approval digest verification.
@@ -26,6 +38,16 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 - Engine snapshot copies skip transient Python bytecode temp files renamed away by a running engine.
 - `brain doctor` states plainly when running Desktop servers need no restart.
 - The egress guard's arithmetic hint names `((n++))` instead of a broken command when refusing `$((...))`.
+
+## [0.25.8] — 2026-12-19
+### Added
+- Automatic corrupt-index self-repair with activation journaling and 23-case recovery matrix verification.
+- Decision-layer source retention, snapshot drift withholding, and fail-closed inbox answer durability (`sec-04`).
+- `tokenizers>=0.15,<1.0` compatibility pin so unconstrained installs stay on ONNX-compatible tokenizers.
+
+### Fixed
+- Reconciled stabilization fixes with `0.25.7` F1–F7 symlink-safe staging and session-memory protections (`233/233` reconciled tests green, `0` static-gate violations).
+- Cross-platform verification across macOS (`launchd` + laptop sleep), Linux (`systemd --user` + OS reboot), and Windows (Task Scheduler + non-admin, battery, sleep, reboot).
 
 ## [0.25.7] — 2026-12-18
 ### Fixed

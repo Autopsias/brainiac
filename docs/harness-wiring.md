@@ -3,10 +3,14 @@
 **Goal:** Every harness shares one conventions contract (**`AGENTS.md`**) and
 one classification/egress boundary (`BrainCore` + `ClassificationFilter`).
 Shell-capable host harnesses (Codex, Claude Code CLI, Claude Desktop **Code
-tab**, Gemini CLI) call the **`brain` CLI** directly; sandboxed and
-shell-less surfaces (**Cowork**, **headless weekly synthesis**, and **Claude
-Desktop Chat tab**) reach the vault through the **18-tool `brain-mcp` desk
-broker** (`src/brain/mcp_adapter.py`).
+tab**, Gemini CLI) call the **`brain` CLI** directly; interactive sandboxed and
+shell-less surfaces (**Cowork** and **Claude Desktop Chat tab**) reach the vault
+through the host-selected **`brain-mcp` desk broker**
+(`src/brain/mcp_adapter.py`: `interactive` 20 tools, `read_only` 17 read
+tools, or the narrow opt-in `guide_only` profile serving packaged skill guides
+only with zero vault read/write). **Headless weekly synthesis** (both Claude
+and Codex providers) stays on the restricted host-prepared packet path with
+**zero tools and no MCP servers**.
 
 ## `brain connect` — SUI-02, the automated wirer
 
@@ -74,9 +78,9 @@ reaches that same paragraph; none re-states it.
 | **Claude Code (CLI)** | `CLAUDE.md` → `@AGENTS.md` import | Host shell CLI | Bash tool: `brain …` |
 | **Claude Desktop — Code tab** | `CLAUDE.md` → `@AGENTS.md` (same repo file) | Host shell CLI | its shell: `brain …` |
 | **Gemini CLI** | `.gemini/settings.json` sets `contextFileName=AGENTS.md` | Host shell CLI | shell: `brain …` |
-| **Cowork (Desktop VM)** | workspace-root `CLAUDE.md` auto-loaded at session start; contract INLINED in the marked BRAIN-CONTRACT block (@imports don't expand in Cowork). Probe: send `contract?` → `[brain contract loaded] [contract inlined]` = healthy; session-prompt paste = fallback | **Desk MCP (`brain-mcp`)** | Host-run 18-tool `brain-mcp` stdio broker (see below); local CLI only for optional staging probes |
-| **Headless weekly synthesis (`scripts/brain-synthesis.sh`)** | Host-generated strict settings + MCP config | **Desk MCP (`brain-mcp`)** | Fail-closed OS sandbox (no Bash, no network); 5 read-only, `Internal`-capped MCP tools (`search`, `get`, `recent`, `bases_query`, `dossier`) over `brain-mcp` (`BRAIN_ROLE=vm`, `BRAIN_MAX_EGRESS_TIER=Internal`). (Opt-in Codex synthesis uses host-prepared packets with no MCP — see `docs/operations/codex-synthesis.md`.) |
-| **Claude Desktop — Chat tab** | (cannot run a command) | **Desk MCP (`brain-mcp`)** | Host-run 18-tool `brain-mcp` stdio broker via `.mcpb` extension (`docs/install/README.md` Path G) or `brain connect --client claude-desktop` |
+| **Cowork (Desktop VM)** | workspace-root `CLAUDE.md` auto-loaded at session start; contract INLINED in the marked BRAIN-CONTRACT block (@imports don't expand in Cowork). Probe: send `contract?` → `[brain contract loaded] [contract inlined]` = healthy; session-prompt paste = fallback | **Desk MCP (`brain-mcp`)** | Host-run 20-tool `brain-mcp` stdio broker (see below); local CLI only for optional staging probes |
+| **Headless weekly synthesis (`scripts/brain-synthesis.sh`, `scripts/brain_synthesis_codex.py`)** | Host-generated strict settings + empty MCP config (`mcpServers: {}`) | **Host-prepared packet (zero tools, no MCP)** | Fail-closed OS sandbox (no Bash, no network, `--tools ""`, `--strict-mcp-config` with empty `mcpServers`); both Claude and Codex providers consume host-prepared `Internal`-capped packets with zero tools and no MCP servers (see `docs/operations/codex-synthesis.md`) |
+| **Claude Desktop — Chat tab** | (cannot run a command) | **Desk MCP (`brain-mcp`)** | Host-run 20-tool `brain-mcp` stdio broker via `.mcpb` extension (`docs/install/README.md` Path G) or `brain connect --client claude-desktop` |
 
 **Prereq for all shell harnesses:** `brain` must be on `PATH`. Local/host:
 `./install.sh` / `./install.ps1` (PyPI-first — `uv tool install` / `pipx
@@ -84,32 +88,79 @@ install` / `pip install --user`, whichever succeeds first — installs the
 `brain` and `brain-mcp` console scripts; `--dev`/`-Dev` for a contributor's
 editable checkout instead).
 
-## The 18-tool `brain-mcp` desk transport
+## The `brain-mcp` desk transport (host-selected profiles)
 
-Three surfaces cannot or must not read the vault through a local shell:
-**Cowork** (the Desktop VM, whose skills are pinned by
-`docs/operations/cowork-desk-block.md` and `tests/test_cowork_skill_bundles.py`),
-**headless weekly synthesis** (`scripts/brain-synthesis.sh`, which runs Claude
-Code with Bash and network denied and exposes a 5-tool read-only subset), and
-the **Claude Desktop Chat tab** (which has no shell).
+Two interactive surfaces cannot or must not read the vault through a local
+shell: **Cowork** (the Desktop VM, whose skills are pinned by
+`docs/operations/cowork-desk-block.md` and `tests/test_cowork_skill_bundles.py`)
+and the **Claude Desktop Chat tab** (which has no shell). **Headless weekly
+synthesis** (`scripts/brain-synthesis.sh` and `scripts/brain_synthesis_codex.py`)
+does **not** connect to `brain-mcp`: both providers run with zero tools and no
+MCP servers over host-prepared `Internal`-capped packets.
 
-All three speak stdio to the host-run **`brain-mcp`** broker
+Interactive desk surfaces speak stdio to the host-run **`brain-mcp`** broker
 (`src/brain/mcp_adapter.py`, `python -m brain.mcp_adapter`). It wraps the same
 `BrainCore` and deny-by-default `ClassificationFilter` as the CLI and enforces
-two independent boundaries (`src/brain/mcp_tools/__init__.py`,
-`src/brain/mcp_mediation.py`):
+three independent boundaries (`src/brain/mcp_tools/__init__.py`,
+`src/brain/mcp_tools/_catalog.py`, `src/brain/mcp_tools/_mediation.py`):
 
-1. **Sealed registration seam (`src/brain/mcp_tools/`):** Six modules load in
-   fixed order — `core_read`, `retrieval`, `housekeeping`, `capture`,
-   `supersession`, `skill_guide` — then `BrokerServer` seals registration and refuses any
-   late `add_tool`, `add_resource`, `resource()`, `add_prompt`, `completion()`,
-   or `custom_route()`.
-2. **Mediation boundary (`BrokerServer.call_tool` → `mcp_mediation.mediate`):**
-   Every tool call resets the per-call egress tally and flushes a fail-closed
-   SEC-06 read-log record (raising `UngatedToolError` if a non-`BODYLESS_TOOLS`
-   handler returns without hitting `egress.apply_gate`).
+1. **Sealed registration seam & host-selected profile (`src/brain/mcp_tools/`):**
+   Eight modules load in fixed order — `core_read`, `retrieval`, `housekeeping`,
+   `capture`, `supersession`, `skill_guide`, `intake`, `view` — filtered by the
+   host-selected profile (`$BRAIN_MCP_PROFILE=interactive` for all tools,
+   `read_only` for read tools only, or `guide_only` for packaged skill guides
+   only with zero vault read/write and zero evidence view), ordered to the
+   canonical catalog, and then sealed. `BrokerServer` refuses any late
+   `add_tool`, `add_resource`, `resource()`, `add_prompt`, `completion()`, or
+   `custom_route()`, and rejects hidden tool calls at discovery, dispatch, and
+   wheel-update forwarding (`src/brain/update/desk.py`). Clients can never
+   select a broader profile.
+   On protocol `2026-07-28`, authorized host `interactive` and `guide_only`
+   profiles advertise the `io.modelcontextprotocol/skills` extension via
+   `server/discover` and serve `skills/list`, `skills/get`, and
+   `resources/read` for listed `skill://brainiac/<skill>/<path>` files from the
+   same verified packaged engine manifest (`src/brain/_assets/skills-manifest.json`),
+   accepting authorized requests with or without the optional client extension
+   declaration. `read_only`, legacy `2025-11-25`, revoked sessions, and VM role
+   never advertise or serve native skills.
+   For review-queue updates (`EVENTS-01`), eligible local interactive host
+   clients that declare MCP resource subscription support and explicitly opt in
+   (`$BRAIN_MCP_EVENTS_OPT_IN`) may subscribe to the single fixed URI
+   `brain://brainiac/review-queue/v1` via `resources/subscribe` and receive
+   `notifications/resources/updated` carrying only an opaque event ID, bounded
+   caller-scoped cursor, sequence, and tier-filtered visible count (never note
+   content, filenames, titles, paths, classifications, credentials, or
+   instructions). Subscriptions stay disabled in unattended runs, `guide_only`,
+   VM role, and revoked sessions; non-subscribers continue to read ordinary
+   startup `alerts` and `exceptions` unchanged.
 
-The broker exposes **18 tools** (`15 READ_TOOLS + 3 WRITE_TOOLS`). It is
+### Narrow opt-in `guide_only` MCP exception for Claude Code (GUIDES-01)
+
+All Claude Code vault operations (search, read, dossier, capture, ingest, sync)
+remain **CLI-only** via `brain`. An eligible Claude Code client may explicitly
+opt in (through `brain connect`'s preview and confirmation flow) to one local
+stdio `brain-mcp` connection pinned to `$BRAIN_MCP_PROFILE=guide_only` so it
+discovers new or updated packaged skill guides natively over MCP `2026-07-28`
+without reinstalling plugins. That connection exposes only `skill_guide` and
+verified packaged skill files (`skill://brainiac/...`): every vault read, vault
+write, evidence view resource, and unapproved URI is refused locally and across
+wheel-update forwarding. Existing plugin/local routes stay intact for
+unsupported clients, overlapping native entries are suppressed so each skill is
+delivered once, and legacy clients still require a plugin update when a skill
+name or description changes. The standalone `brainiac-manager` plugin continues
+to handle installation and repair without requiring a running engine.
+2. **Mediation boundary (`BrokerServer.call_tool` → `mcp_tools/_mediation.mediate`):**
+   Every tool call resets the per-call egress tally (isolated per asyncio task)
+   and flushes a fail-closed SEC-06 read-log record (raising `UngatedToolError`
+   if a non-`BODYLESS_TOOLS` handler returns without hitting `egress.apply_gate`).
+3. **Truthful tool metadata (`src/brain/mcp_tools/_catalog.py`):** Every tool
+   carries a human title, specific opening sentence, concealment and
+   source-trust guidance, and MCP behavior hints (`readOnlyHint`,
+   `destructiveHint`, `idempotentHint`, `openWorldHint=False`), with
+   compatibility aliases (`hybrid_search`, `read`, `inbox`) kept callable while
+   guiding callers to prefer canonical tool names.
+
+The broker exposes **20 tools** (`17 READ_TOOLS + 3 WRITE_TOOLS`). It is
 included in a normal PyPI install (`brainiac-cli[mcp]`, what
 `install.sh`/`install.ps1` install by default); a contributor's editable
 checkout needs `pip install -e '.[mcp]'`. For Claude Desktop, use either the
@@ -124,34 +175,36 @@ the same `core.search_multi`, and `vault_languages` publishes the derived
 language census so desk callers can tell whether AGENTS.md §5 rule 3 applies.
 Full entry-point matrix: `docs/query-variant-entry-points.md`.
 
-### CLI `VM_ALLOWED` (22 verbs) vs `brain-mcp` desk (`18` tools) parity table
+### CLI `VM_ALLOWED` (22 verbs) vs `brain-mcp` desk (`20` tools) parity table
 
 Authority in code: `brain.cli.VM_ALLOWED` (22 CLI verbs) and
-`brain.mcp_adapter.TOOLS` (`15 READ_TOOLS` + `3 WRITE_TOOLS` = 18 MCP tools).
+`brain.mcp_adapter.TOOLS` (`17 READ_TOOLS` + `3 WRITE_TOOLS` = 20 MCP tools).
 Every host-only commit/rebuild verb (`write`, `sync`, `maintain`, `rebuild`,
 `ingest`, `curate`, `health`, `integrity`, `verify-audit`, `graph-report`,
 etc.) is absent from both.
 
 | CLI `VM_ALLOWED` verb | Desk MCP tool | Desk class | Seam module | Notes |
 |---|---|---|---|---|
-| `search` | `search` | `READ` | `core_read` | Supports `variants=[...]` (CON-01); in synthesis 5-tool subset |
-| `hybrid-search` | `hybrid_search` | `READ` | `retrieval` | Reciprocal-rank hybrid retrieval |
-| `get` | `get` | `READ` | `core_read` | Fetch note by id/path; in synthesis 5-tool subset |
-| `read` | `read` | `READ` | `core_read` | Alias of `get` |
-| `recent` | `recent` | `READ` | `core_read` | Recently updated notes; in synthesis 5-tool subset |
-| `bases-query` | `bases_query` | `READ` | `core_read` | Structured frontmatter query; in synthesis 5-tool subset |
-| `dossier` | `dossier` | `READ` | `retrieval` | Decision-state + tensions sweep; in synthesis 5-tool subset |
+| `search` | `search` | `READ` | `core_read` | Supports `variants=[...]` (CON-01) |
+| `hybrid-search` | `hybrid_search` | `READ` | `retrieval` | Alias of `search`; reciprocal-rank hybrid retrieval |
+| `get` | `get` | `READ` | `core_read` | Fetch note by id/path |
+| `read` | `read` | `READ` | `retrieval` | Alias of `get` |
+| `recent` | `recent` | `READ` | `core_read` | Recently updated notes |
+| `bases-query` | `bases_query` | `READ` | `core_read` | Structured frontmatter query |
+| `dossier` | `dossier` | `READ` | `core_read` | Decision-state + tensions sweep |
 | `grep` | `grep` | `READ` | `retrieval` | Literal/regex search across gated notes |
 | `graph-expand` | `graph_expand` | `READ` | `retrieval` | Neighborhood expansion from wikilink graph |
 | `diagnose` | `diagnose` | `READ` | `retrieval` | Retrieval/ranking explanation for a query |
 | `alerts` | `alerts` | `READ` | `housekeeping` | Degradation digest (`BODYLESS_TOOLS`, no note bodies) |
 | `exceptions` | `exceptions` | `READ` | `housekeeping` | Owner exception/inbox queue (`BODYLESS_TOOLS`) |
-| `capture` | `capture` | `WRITE` | `capture` | Stages unsigned draft (`status: draft`, `provenance.trust: untrusted`); refuses duplicate ids |
-| *(not in `VM_ALLOWED`)* | `skill_guide` | `READ` | `skill_guide` | Installed skill text only. The host command is `brain skill-guide <name>`. |
+| `capture` | `capture` | `WRITE` | `capture` | Stages unsigned draft (`status: draft`, `provenance.trust: untrusted`); refuses duplicate ids; hidden under `read_only` profile |
+| *(not in `VM_ALLOWED`)* | `skill_guide` | `READ` | `skill_guide` | Installed skill text only (`BODYLESS_TOOLS`). The host command is `brain skill-guide <name>`. |
+| *(not in `VM_ALLOWED`)* | `receipt_status` | `READ` | `intake` | Read-only status check for one opaque host receipt ID (`rcpt_...`), bound to the canonical local principal (`BODYLESS_TOOLS`); refuses paths, URLs, file contents, and import commands. |
+| *(not in `VM_ALLOWED`)* | `evidence_view` | `READ` | `view` | Read-only decision and/or import receipt evidence view (`ui://brainiac/evidence-view/v1` for compatible hosts + identical plain-text/structured data for all clients; hidden in `guide_only`). |
 | *(not in `VM_ALLOWED`)* | `inbox` | `READ` | `housekeeping` | Alias of `exceptions` (`BODYLESS_TOOLS`) |
-| *(not in `VM_ALLOWED`)* | `vault_languages` | `READ` | `core_read` | Derived language census (`BODYLESS_TOOLS`, CON-01) |
-| *(not in `VM_ALLOWED`)* | `supersede` | `WRITE` | `supersession` | Owner-declared version retirement (unrelated pair is proposed, not applied; SUP-01) |
-| *(not in `VM_ALLOWED`)* | `unsupersede` | `WRITE` | `supersession` | Restore retired note version (SUP-01) |
+| *(not in `VM_ALLOWED`)* | `vault_languages` | `READ` | `core_read` | Derived language census over gated notes (CON-01) |
+| *(not in `VM_ALLOWED`)* | `supersede` | `WRITE` | `supersession` | Owner-declared version retirement (unrelated pair is proposed, drop-lane successor refused; SUP-01; hidden under `read_only` profile) |
+| *(not in `VM_ALLOWED`)* | `unsupersede` | `WRITE` | `supersession` | Mutation verb always refused on broker (directs owner to host `brain unsupersede`; SUP-01; hidden under `read_only` profile) |
 | `brief` | *(no desk tool)* | CLI-only | — | Local CLI only |
 | `check-egress` | *(no desk tool)* | CLI-only | — | Local egress check |
 | `digest` | *(no desk tool)* | CLI-only | — | Local CLI only |
@@ -163,9 +216,44 @@ etc.) is absent from both.
 | `status` | *(no desk tool)* | CLI-only | — | Local staging probe only (see `/vm-doctor`) |
 
 Summary counts: **13** verbs are on both CLI `VM_ALLOWED` and the desk,
-**9** CLI `VM_ALLOWED` verbs have no desk tool, and **5** desk tools (`skill_guide`, `inbox`,
-`vault_languages`, `supersede`, `unsupersede`) are not in CLI `VM_ALLOWED`
-(13 + 9 = 22 CLI; 13 + 5 = 18 MCP).
+**9** CLI `VM_ALLOWED` verbs have no desk tool, and **7** desk tools (`skill_guide`,
+`receipt_status`, `evidence_view`, `inbox`, `vault_languages`, `supersede`,
+`unsupersede`) are not in CLI `VM_ALLOWED` (13 + 9 = 22 CLI; 13 + 7 = 20 MCP).
+
+## Explicit file import and receipt status by client (LOCAL-01 / STATUS-01)
+
+Direct host file import (`brain ingest`) stays unavailable over `brain-mcp`,
+and `capture` remains text-only. Clients check an import with the read-only
+`receipt_status(receipt_id="rcpt_...")` tool (or `brain ingest --receipt`),
+which accepts only an opaque receipt identifier bound to the original local
+principal `(os_uid, role, max_tier, client_scope)`, destination, vault, and
+current classification access. Missing, guessed, foreign, expired, or
+access-revoked receipts return the same not-found payload with no private
+status.
+
+- **Claude Code, Codex, and Gemini CLI (shell fallback):** Use the host CLI
+  directly — no MCP needed. Stage and import one selected regular file via
+  `brain ingest --intake-dir <dedicated-dir> --submit <file> --allowed-root <root> [--project <name>] --write-ack --sync --json`,
+  check status after restart with `brain ingest --receipt <receipt_id> --json`,
+  and retrieve the indexed note with `brain get <note_id> --json` or
+  `brain search`.
+- **Claude Desktop and Cowork (selected-folder workflow):** Select one
+  completed regular file from an authorized workspace or connector folder and
+  stage only that copy into the dedicated off-vault intake folder (never
+  `Downloads/`, vault internals, or chat caches; VM staging requires
+  `BRAIN_AUTHORIZED_VM_INTAKE_DIRS` and `--stage-only`). The host claims the
+  file, writes a private acknowledgment under `<intake-dir>/.brain-acks/<receipt_id>.ack.json`,
+  and updates the host receipt store. From the original chat — including after
+  a chat restart or wheel-update handoff — call
+  `receipt_status(receipt_id="rcpt_...")` to see whether the file is still
+  `received`/`processing`, `indexed` (`retrievable: true`, with `note_id` for
+  `get`/`search`), or `quarantined` (with specific recovery instructions).
+- **Chat-only clients without folder access (explicit export route):** Export
+  or save the single completed file explicitly to your local machine, place
+  that copy into the dedicated off-vault intake folder, and run host claim
+  (`brain ingest --intake-dir <dedicated-dir> --write-ack --sync --json` or let the
+  scheduled host job claim it). Then check the issued opaque `rcpt_...`
+  identifier in chat via `receipt_status(receipt_id="rcpt_...")`.
 
 ## Alert surfacing — `brain alerts`, and why it is not a hook
 

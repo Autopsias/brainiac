@@ -109,6 +109,13 @@ NOTE_CREATION_POLICIES: dict[str, dict[str, str]] = {
         "reason": "host-broker direct write of an operator-authored body — "
                   "links are the caller's own responsibility per AGENTS.md §3",
     },
+    "drafts.update.authorize_and_write_untrusted": {
+        "path": "drafts.update.authorize_and_write_untrusted, `brain write "
+                "--untrusted-author` host-broker authorization gate -> core.write_note",
+        "kind": "counted",
+        "reason": "caller-authored untrusted write gated for create-only/UPD-01 "
+                  "authorization; unlinked notes are counted by the daily kl_orphans watch",
+    },
     "remediation.folds.audited_write": {
         "path": "remediation.folds.audited_write (the ONE write surface both "
                 "FIX-01/FIX-02 repair branches use)",

@@ -12,13 +12,21 @@ from . import pipeline_stages as stages
 from . import tierguard as TG
 
 
-def run_ingest(core: Any, *, dry_run: bool = False, lane: Any) -> dict[str, Any]:
-    """Drain the drop zone through the ordered secure stage pipeline.
+def run_ingest(
+    core: Any,
+    *,
+    dry_run: bool = False,
+    lane: Any,
+    principal: Any = None,
+    operation: str = "ingest_dropzone",
+    provider_limits: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """Drain the inbox through the ordered host-side admission stages.
 
-    ``lane`` is the ``inbox/_deliverables/`` drop lane
-    (``brain.deliverables.drop_lane``), passed in by the caller because it sits
-    above ``brain.ingest``. It is required, so a caller cannot drain the inbox
-    and silently skip that subfolder or its crash-recovery journal."""
+    ``lane``: the deliverables drop lane module, passed from above
+    (see ``pipeline_run.run_ingest``)."""
+    from . import receipts
+
     vault = core.vault
     inbox = common.inbox_dir(vault)
     report: dict[str, Any] = {
@@ -46,8 +54,15 @@ def run_ingest(core: Any, *, dry_run: bool = False, lane: Any) -> dict[str, Any]
         return _dry_run_preview(
             vault, report, candidates + sorted(deliverables), symlinks,
         )
+    receipts.reconcile_receipts(core)
     failures = files.load_failures(vault)
     manifest = files.load_manifest(vault)
+    norm_principal = (
+        receipts.normalize_principal(principal)
+        if principal is not None
+        else receipts.default_host_principal(role=getattr(core, "role", None) or "host")
+    )
+    eff_limits = receipts.effective_transfer_limits(provider_limits=provider_limits)
     drain = stages.DrainRecord(
         core=core,
         vault=vault,
@@ -61,8 +76,17 @@ def run_ingest(core: Any, *, dry_run: bool = False, lane: Any) -> dict[str, Any]
         today=_dt.date.today().isoformat(),
         report=report,
         lane=lane,
+        principal=norm_principal,
+        operation=operation,
+        transfer_limits=eff_limits,
     )
     drain = stages.sweep_stage(drain)
+    from . import pipeline_conflicts, tier_conflicts
+
+    tier_conflicts.recover_conflict_journal(vault, index=getattr(core, "index", None))
+    pipeline_conflicts.recover_unresolved_containers(
+        vault, manifest=manifest, index=getattr(core, "index", None),
+    )
     if lane is not None:
         lane.recover(core, report)
     candidates, symlinks = _scan_candidates(inbox)
@@ -70,33 +94,94 @@ def run_ingest(core: Any, *, dry_run: bool = False, lane: Any) -> dict[str, Any]
     if not _load_release_guard(drain, candidates):
         return report
     _quarantine_symlinks(drain, symlinks)
+    batch_state = {"items": 0, "bytes": 0}
     for path in candidates:
-        record = stages.ClaimRecord(drain=drain, path=path, orig_name=path.name)
-        if path in deliverables:
-            record.deliverable = True
-            record.project = deliverables[path]
-            record.requested_classification = lane.classification_for(path, inbox)
-            # The lane's default is MNPI and the control file can only lower it,
-            # so a drop admitted below that default was DECLASSIFIED by a file
-            # sitting in the same tree the payload arrived in. Honoured, and
-            # reported — see `drop_lane.classification_for` for why not refused.
-            lane.note_declassification(report, record.requested_classification)
-        record = stages.claim_stage(record)
-        record = stages.nofollow_read_stage(record)
-        record = stages.acceptance_anchor_stage(record)
-        if record.stop_drain:
+        if _drain_one_candidate(drain, path, deliverables, lane, eff_limits, batch_state):
             break
-        if record.terminal:
-            continue
-        try:
-            record = stages.process_verified_claim(record)
-        except Exception as exc:  # noqa: BLE001 — records the failed claim, then stops or continues the drain
-            if _handle_processing_exception(record, exc):
-                break
-            continue
-        _finish_successful_attempt(record)
     report["tier_guard"] = drain.guard.counts.as_dict()
     return report
+
+
+def _drain_one_candidate(
+    drain: stages.DrainRecord,
+    path: Path,
+    deliverables: dict[Path, str],
+    lane: Any,
+    eff_limits: Any,
+    batch_state: dict[str, int],
+) -> bool:
+    """Drain one candidate; return True when a systemic error stops the batch."""
+    from . import receipt_hooks
+
+    if batch_state["items"] >= eff_limits.max_batch_items:
+        proj = deliverables.get(path)
+        dest = (
+            (f"inbox/_deliverables/{proj}" if proj else "inbox/_deliverables")
+            if path in deliverables
+            else "inbox"
+        )
+        tier = (
+            lane.classification_for(path, drain.inbox)
+            if path in deliverables
+            else "Internal"
+        )
+        rid = receipt_hooks.record_preflight_receipt(
+            drain,
+            path.name,
+            "failed",
+            "batch_quota_exceeded",
+            destination=dest,
+            classification=tier,
+        )
+        entry = {"file": path.name, "reason": "batch_quota_exceeded", "failed": True}
+        vis = receipt_hooks.visible_receipt_id(drain, rid, min_classification=tier)
+        if vis:
+            entry["receipt_id"] = vis
+        drain.report["skipped"].append(entry)
+        return False
+    record = stages.ClaimRecord(drain=drain, path=path, orig_name=path.name)
+    if path in deliverables:
+        record.deliverable = True
+        record.project = deliverables[path]
+        record.requested_classification = lane.classification_for(path, drain.inbox)
+        lane.note_declassification(drain.report, record.requested_classification)
+    record = stages.claim_stage(record)
+    record = stages.nofollow_read_stage(record)
+    if not record.terminal and record.original_bytes is not None:
+        if batch_state["bytes"] + len(record.original_bytes) > eff_limits.max_batch_bytes:
+            assert record.claimed is not None
+            return_dir = record.path.parent
+            return_dir.mkdir(parents=True, exist_ok=True)
+            files.move_path(
+                record.claimed,
+                files.unique_destination(return_dir, record.claimed.name),
+            )
+            receipt_hooks.record_claim_outcome(
+                record,
+                "failed",
+                reason="batch_quota_exceeded",
+                classification=record.requested_classification or None,
+            )
+            record.append("skipped", {
+                "file": record.path.name,
+                "reason": "batch_quota_exceeded",
+                "failed": True,
+            })
+            record.terminal = True
+        else:
+            batch_state["items"] += 1
+            batch_state["bytes"] += len(record.original_bytes)
+    record = stages.acceptance_anchor_stage(record)
+    if record.stop_drain:
+        return True
+    if record.terminal:
+        return False
+    try:
+        record = stages.process_verified_claim(record)
+    except Exception as exc:  # noqa: BLE001 — records the failed claim, then stops or continues the drain
+        return _handle_processing_exception(record, exc)
+    _finish_successful_attempt(record)
+    return False
 
 
 def _scan_candidates(inbox: Path) -> tuple[list[Path], list[Path]]:
@@ -206,7 +291,17 @@ def _load_release_guard(drain: stages.DrainRecord, candidates: list[Path]) -> bo
 
 
 def _quarantine_symlinks(drain: stages.DrainRecord, symlinks: list[Path]) -> None:
+    from . import receipt_hooks
+
     for link in symlinks:
+        rid = receipt_hooks.record_preflight_receipt(
+            drain,
+            link.name,
+            "quarantined",
+            "symlink_rejected",
+            warnings=["symlinks are not ingested (would read outside the vault)"],
+        )
+        vis = receipt_hooks.visible_receipt_id(drain, rid)
         try:
             files.quarantine_claim(
                 link,
@@ -214,19 +309,27 @@ def _quarantine_symlinks(drain: stages.DrainRecord, symlinks: list[Path]) -> Non
                 "symlink_rejected",
                 ["symlinks are not ingested (would read outside the vault)"],
             )
-            drain.report["quarantined"].append({
+            entry = {
                 "file": link.name,
                 "reason": "symlink_rejected",
-            })
+            }
+            if vis:
+                entry["receipt_id"] = vis
+            drain.report["quarantined"].append(entry)
         except OSError:
-            drain.report["skipped"].append({
+            entry = {
                 "file": link.name,
                 "reason": "symlink_rejected",
-            })
+            }
+            if vis:
+                entry["receipt_id"] = vis
+            drain.report["skipped"].append(entry)
 
 
 def _handle_processing_exception(record: stages.ClaimRecord, exc: Exception) -> bool:
     """Account for one failed attempt; return whether the drain must stop."""
+    from . import receipt_hooks
+
     assert record.claimed is not None
     if common._is_systemic_error(exc):
         if record.claimed.exists():
@@ -234,9 +337,11 @@ def _handle_processing_exception(record: stages.ClaimRecord, exc: Exception) -> 
                 record.claimed,
                 files.unique_destination(record.drain.inbox, record.claimed.name),
             )
+        reason = f"systemic_error:{type(exc).__name__}: {exc}"
+        receipt_hooks.record_claim_outcome(record, "skipped", reason=reason)
         record.append("skipped", {
             "file": record.path.name,
-            "reason": f"systemic_error:{type(exc).__name__}: {exc}",
+            "reason": reason,
         })
         return True
     count = record.drain.failures.get(record.original_sha, 0) + 1
@@ -246,10 +351,14 @@ def _handle_processing_exception(record: stages.ClaimRecord, exc: Exception) -> 
         return False
     if count >= common.MAX_INGEST_FAILURES:
         reason = "repeated_ingest_failure"
-        files.quarantine_claim(record.claimed, record.drain.quarantine_dir, reason, [
+        warnings = [
             f"{type(exc).__name__}: {exc}",
             f"failed {count} time(s), giving up",
-        ])
+        ]
+        files.quarantine_claim(record.claimed, record.drain.quarantine_dir, reason, warnings)
+        receipt_hooks.record_claim_outcome(
+            record, "failed", reason=reason, warnings=warnings,
+        )
         # A processing failure, not a designed refusal: the run did not index it.
         record.append("quarantined", {"file": record.path.name, "reason": reason, "failed": True})
         record.drain.failures.pop(record.original_sha, None)
@@ -259,12 +368,14 @@ def _handle_processing_exception(record: stages.ClaimRecord, exc: Exception) -> 
             record.claimed,
             files.unique_destination(record.drain.inbox, record.claimed.name),
         )
+        reason = (
+            f"processing_error:{type(exc).__name__} "
+            f"(attempt {count}/{common.MAX_INGEST_FAILURES})"
+        )
+        receipt_hooks.record_claim_outcome(record, "processing", reason=reason)
         record.append("skipped", {
             "file": record.path.name,
-            "reason": (
-                f"processing_error:{type(exc).__name__} "
-                f"(attempt {count}/{common.MAX_INGEST_FAILURES})"
-            ),
+            "reason": reason,
             "failed": True,
         })
     return False

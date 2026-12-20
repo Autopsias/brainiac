@@ -12,10 +12,22 @@ from .. import classification as cls
 from .. import config
 from ..core import BrainCore
 from ._capture_verbs import dispatch_capture
+from ._catalog import (
+    READ_TOOLS as READ_TOOLS,
+    TOOLS as TOOLS,
+    WRITE_TOOLS as WRITE_TOOLS,
+    _ACTIVE_PRINCIPAL,
+    _ACTIVE_PROFILE,
+    profile_tools,
+    resolve_principal,
+)
 from ._housekeeping_verbs import dispatch_alerts, dispatch_exceptions
+from ._intake_verbs import dispatch_receipt_status
 from ._mediation import BODYLESS_TOOLS, in_mediated_call, mediate
+from ._results import sanitize_external_payload
 from ._supersede_verbs import dispatch_supersede
 from ._skill_guide import dispatch_skill_guide
+from ._view_verbs import dispatch_evidence_view
 from ._verbs import (
     VM_READ_ALIASES,
     VM_WRITE_ALIASES,
@@ -30,41 +42,6 @@ from ._verbs import (
     dispatch_search,
     dispatch_vault_languages,
 )
-
-#: MCP tool names a client may call for a READ. A name here is a name a client
-#: can type; ``brain bases-query`` is served as ``bases_query``.
-#:
-#: ``alerts``/``exceptions``/``inbox`` (S03, DESK-03) are the three housekeeping
-#: verbs — status, never note content, so they take no ``max_tier`` — that let
-#: a Cowork session still answer "what needs me?" once it can no longer read
-#: `.brain/` files itself.
-READ_TOOLS = (
-    "search", "hybrid_search", "get", "read", "recent", "bases_query",
-    "dossier", "vault_languages", "grep", "graph_expand", "diagnose",
-    "alerts", "exceptions", "inbox", "skill_guide",
-)
-
-#: THE READ-ONLY INVARIANT, DECIDED ONCE (S02/DESK-01). Both guards below were
-#: keyed on "is this a read", with the read set doing double duty as the
-#: allow-list. s04's ``capture`` is a QUASI-WRITE (AGENTS.md §5), so it cannot
-#: join :data:`READ_TOOLS` without silently deleting the distinction the whole
-#: trust split rests on — and it must not be refused by a guard whose error
-#: string says "non-read tool" either.
-#:
-#: The shape: a SECOND set, and a role gate that BRANCHES on it rather than
-#: folding it into one allow-list — ``dispatch`` tests ``VM_WRITE_ALIASES``
-#: first and takes the write path with its own provenance/staging rules, then
-#: tests ``VM_READ_ALIASES``. s04 (DESK-04) is the first member: ``capture``,
-#: which stages an unsigned draft host-side (see :mod:`brain.mcp_tools._capture_verbs`)
-#: rather than folding into the read allow-list, which is exactly the quiet
-#: drop this note exists to prevent.
-WRITE_TOOLS: tuple[str, ...] = ("capture", "supersede", "unsupersede")  # SUP-01: host-only
-
-#: What the broker exposes at all. Never the stop list: the 28 verbs the s01
-#: survey scores ``host_only_never`` (``write``, ``rebuild``, ``maintain``,
-#: ``ingest``, ``verify-audit``, ``sync``, ``snapshot``, ``anchor``, …) stay
-#: host-broker privileges and must never be added here to close a "gap".
-TOOLS = READ_TOOLS + WRITE_TOOLS
 
 #: The CLI verb an MCP tool name stands for. Only ``dispatch_search`` reads its
 #: ``tool`` argument, and it passes it straight into the query log as ``mode``,
@@ -101,6 +78,8 @@ _HANDLERS = {
     "diagnose": dispatch_diagnose,
     "alerts": dispatch_alerts,
     "skill_guide": dispatch_skill_guide,
+    "receipt_status": dispatch_receipt_status,
+    "evidence_view": dispatch_evidence_view,
     "exceptions": dispatch_exceptions,
     "inbox": dispatch_exceptions,  # alias — see dispatch_exceptions' docstring
     "capture": dispatch_capture,
@@ -114,8 +93,13 @@ def dispatch(
     *,
     core: BrainCore | None = None,
     vault: str | None = None,
+    profile: str | None = None,
 ) -> dict[str, Any]:
-    """Dispatch one verb after enforcing the VM trust boundary."""
+    """Dispatch one verb after enforcing revocation, VM trust boundary, and host profile."""
+    from .._support.mcp_profiles import effective_profile, is_access_revoked
+
+    if is_access_revoked():
+        raise PermissionError("[revoked_access] MCP access has been revoked")
     role = getattr(core, "role", config.role()) if core is not None else config.role()
     if role == config.ROLE_VM:
         # BRANCHED, not keyed on the union. Adversarial review 2026-08-28: a
@@ -134,28 +118,53 @@ def dispatch(
                 f"role=vm may not dispatch host-only tool {tool!r}; "
                 f"the broker exposes reads {READ_TOOLS} and writes {WRITE_TOOLS}"
             )
-    core = core or BrainCore(vault=vault)
-    max_tier = _clamp_max_tier(str(args.get("max_tier", cls.DEFAULT_MAX_TIER)))
     handler = _HANDLERS.get(tool)
     if handler is None:
         raise ValueError(
             f"unknown tool {tool!r}; the broker exposes reads {READ_TOOLS} "
             f"and writes {WRITE_TOOLS}"
         )
+    resolved_profile = effective_profile(profile)
+    allowed = profile_tools(resolved_profile)
+    canonical_mcp = _MCP_NAME.get(tool, tool)
+    if canonical_mcp not in allowed:
+        raise ValueError(
+            f"profile={resolved_profile!r} may not dispatch tool {tool!r}; "
+            f"allowed tools: {allowed}"
+        )
+    core = core or BrainCore(vault=vault)
+    max_tier = _clamp_max_tier(str(args.get("max_tier", cls.DEFAULT_MAX_TIER)))
     verb = _CLI_VERB.get(tool, tool)
     if in_mediated_call():
         # Already inside BrokerServer.call_tool: it owns the tally and the
         # record for this call. Resetting here would zero counts it is
         # accumulating and would write a second row for one call.
-        return handler(verb, args, core=core, max_tier=max_tier)
+        raw = handler(verb, args, core=core, max_tier=max_tier)
+        return sanitize_external_payload(
+            raw, vault=getattr(core, "vault", None), tool=canonical_mcp,
+        )
     # SEC-06: the bridged surface logs like the CLI does. This is the leg a
     # Cowork session reaches through Claude Desktop, so leaving it unlogged
     # would leave exactly the caller the pentest was about with no record.
     # Direct callers (tests, the s01 probes, any in-process use) get the same
-    # guarantee the broker gives.
-    with mediate(
-        vault=getattr(core, "vault", None), role=role, cmd=f"mcp:{tool}",
+    # guarantee the broker gives, including canonical principal binding.
+    principal = resolve_principal(
+        role=role,
         max_tier=max_tier,
-        expects_gate=_MCP_NAME.get(tool, tool) not in BODYLESS_TOOLS,
-    ):
-        return handler(verb, args, core=core, max_tier=max_tier)
+        client_scope=resolved_profile,
+    )
+    prof_tok = _ACTIVE_PROFILE.set(resolved_profile)
+    prin_tok = _ACTIVE_PRINCIPAL.set(principal)
+    try:
+        with mediate(
+            vault=getattr(core, "vault", None), role=role, cmd=f"mcp:{tool}",
+            max_tier=max_tier,
+            expects_gate=canonical_mcp not in BODYLESS_TOOLS,
+        ):
+            raw = handler(verb, args, core=core, max_tier=max_tier)
+    finally:
+        _ACTIVE_PRINCIPAL.reset(prin_tok)
+        _ACTIVE_PROFILE.reset(prof_tok)
+    return sanitize_external_payload(
+        raw, vault=getattr(core, "vault", None), tool=canonical_mcp,
+    )

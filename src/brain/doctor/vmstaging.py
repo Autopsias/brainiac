@@ -34,42 +34,18 @@ import io
 import re
 import os
 import stat
-import tempfile
 import zipfile
 import zlib
 from pathlib import Path
 from typing import Any
 
+from ..atomic_temp import (
+    put_bytes_nofollow as put_bytes_nofollow,
+    put_file_nofollow as put_file_nofollow,
+)
 from ._common import CURRENT, NOT_DETECTABLE, STALE, UNKNOWN, _row
 
 ARCHES = ("x86_64", "aarch64")
-
-
-def put_bytes_nofollow(dst: Path, data: bytes, mode: int | None = None) -> None:
-    """Write ``data`` to ``dst`` without ever writing THROUGH a link at ``dst``.
-
-    The staging folder is on the mount the untrusted Cowork VM can write to, so
-    a symlink planted at a fixed name (F35) used to send the host's write and
-    chmod to any file the owner can write. The bytes go to a fresh O_EXCL temp
-    file beside ``dst`` and are renamed over it; a rename replaces the link
-    itself, never its target. A link as ``dst``'s folder is refused.
-    """
-    if dst.parent.is_symlink():
-        raise OSError(f"refusing to stage into a symlinked folder: {dst.parent}")
-    fd, tmp = tempfile.mkstemp(dir=dst.parent, prefix=f".{dst.name}.")
-    try:
-        with os.fdopen(fd, "wb") as out:
-            out.write(data)
-            os.fchmod(out.fileno(), 0o644 if mode is None else mode)
-        os.replace(tmp, dst)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
-def put_file_nofollow(src: Path, dst: Path, mode: int | None = None) -> None:
-    """:func:`put_bytes_nofollow` of ``src``'s bytes."""
-    put_bytes_nofollow(dst, Path(src).read_bytes(), mode)
 
 
 def stage_vm_binaries(brain_dir: Path, dist: Path) -> dict:
@@ -80,6 +56,9 @@ def stage_vm_binaries(brain_dir: Path, dist: Path) -> dict:
     would be REFUSED and the VM session would abort.
     """
     bin_dir = brain_dir / "bin"
+    for guarded in (brain_dir, bin_dir):
+        if guarded.is_symlink():
+            raise OSError(f"refusing to stage VM binaries through a symlink: {guarded}")
     status: dict[str, Any] = {"shipped": 0, "versions": {}, "missing_version": []}
     staged_any = False
     for arch in ARCHES:

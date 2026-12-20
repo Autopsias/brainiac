@@ -239,3 +239,111 @@ promoted content, so they join the content-returning surface: `brain.cli`
 routes `processed`/`duplicates` (and `ingest-transcript`'s single-result
 equivalent) through the same deny-by-default classification gate as
 `curate`/`integrity`, before stdout — never raw (ADR-0003 Ruling 8).
+
+## Host ingest receipts (`brain ingest --receipt`, RECEIPT-01)
+
+Every authorized file entering the host importer — through immediate delivery
+(`brain ingest --file <path>`) or scheduled workspace sweep (`sweep_workspace`
+-> `inbox/`) — receives a **private opaque host receipt** (`rcpt_<token>`)
+persisted off the VM-visible mount under host app-data (`ingest-receipts/`,
+mode `0700` dir / `0600` store file).
+
+### Principal binding and lookup privacy
+
+- Each receipt is bound to `(vault, principal, destination, operation)`, where
+  `principal` is the canonical local caller-context tuple
+  `(os_uid, role, max_tier, client_scope)`.
+- Every lookup (`brain ingest --receipt <id> --json`) rechecks caller identity,
+  vault, expiry, and the note's live classification against `max_tier`.
+- When caller identity is unavailable, or when another caller queries a hidden
+  receipt, lookup returns the exact same `{"found": false, "receipt_id": ...}`
+  payload (exit `1`) as a missing receipt.
+- Distinct local processes with the same `(os_uid, role, max_tier, client_scope)`
+  against the same vault see the same persisted receipt across restarts and
+  update forwarding.
+
+### Tracked states
+
+| State | Meaning |
+|---|---|
+| `received` | Stable copy accepted and receipt persisted on host before acknowledgment. |
+| `processing` | Claimed by the host importer, or signed to `raw/` while awaiting index visibility (`stage: written_pending_index`). |
+| `indexed` | Reported **only** after an authorized index read confirms the note's content is retrievable. |
+| `duplicate` | Identical content hash already ingested (`note_id` points to the existing source). |
+| `quarantined` | Refused or failed extraction; preserves extraction `warnings` and specific `recovery_instructions`. |
+| `awaiting_review` | Held for owner review (for example, an unresolved duplicate tier conflict). |
+| `skipped` | Intentionally bypassed (operational artifact, depth limit, systemic outage). |
+| `failed` | Refused by transfer/batch limits, unreadable regular file, or repeated processing failure. |
+
+Nested container members (`.zip`, `.eml`) receive their own child receipts
+linked via `parent_receipt_id` / `child_receipt_ids`, so parent and child
+outcomes stay independent.
+
+### Transfer limits, crash reconciliation, and retention
+
+- **Limits before and during transfer:** the host enforces the smaller of the
+  configured and provider limits on every axis: single-file size (default 200
+  MiB, `$BRAIN_INGEST_MAX_BYTES`), decompressed size (default 500 MiB,
+  `$BRAIN_INGEST_MAX_DECOMPRESSED_BYTES`), batch item count (default 100,
+  `$BRAIN_INGEST_MAX_BATCH_ITEMS`), and batch total bytes (default 500 MiB,
+  `$BRAIN_INGEST_MAX_BATCH_BYTES`).
+- **Crash reconciliation and retries:** `brain ingest --reconcile-receipts` (and
+  each `brain ingest` drain) reconciles interrupted `received`/`processing`
+  receipts against the verified Ed25519 audit chain and archived original
+  digests. Retrying the same `(vault, principal, destination, sha256)` reuses
+  one receipt and one outcome without duplicating originals.
+- **Retention:** `brain ingest --expire-receipts` and the maintenance
+  `retention_fold` expire temporary staging files older than
+  `$BRAIN_RECEIPT_TEMP_RETENTION_HOURS` (default `24`) and terminal private
+  receipts older than `$BRAIN_RECEIPT_RETENTION_DAYS` (default `30`). Original
+  sources under `raw/originals/`, `raw/` notes, and `audit_chain.jsonl` are
+  never deleted.
+
+## Explicit local intake (`brain ingest --intake-dir`, LOCAL-01)
+
+A person can import **one selected copy** from an authorized local workspace or
+another connector's download folder (for example, `connector-downloads`) without
+exposing adjacent files or monitoring working directories.
+
+- **Dedicated off-vault folder:** pass `--intake-dir <dir>` (or set
+  `$BRAIN_LOCAL_INTAKE_DIR`). The intake folder must sit **outside the vault**
+  and is refused if it is a symlink, `~/Downloads`, `connector-downloads`, a
+  chat cache (`~/.claude`, `~/.codex`, `~/.cursor`, `~/Library/Caches`,
+  `~/Library/Application Support/Claude`), home, or root.
+- **Explicit copy and atomic publish:** `brain ingest --submit <file> --intake-dir <dir> --allowed-root <workspace> [--sync] [--write-ack] --json`
+  copies only the selected completed regular file through an exclusive temporary
+  file (`0600`, `O_CREAT|O_EXCL|O_NOFOLLOW`), verifies file identity
+  `(st_dev, st_ino, st_size, st_mtime_ns)` before and after streaming, publishes
+  atomically without clobbering collisions, and leaves the original and all
+  adjacent files untouched. Traversal, symlinks, hardlinks, special files,
+  partial transfers (`.part`, `.crdownload`, `.tmp`, dotfiles, or files modified
+  mid-copy), and collisions are rejected.
+- **Host-only ingest, authorized VM staging only:** `brain ingest` remains
+  host-only on `--role vm` (exit `4`). Only `--stage-only --submit <file> --intake-dir <dir> --allowed-root <workspace>`
+  is permitted on `--role vm`, and only when `<dir>` is listed in
+  `$BRAIN_AUTHORIZED_VM_INTAKE_DIRS`; it never opens the index, signs, or writes
+  to the vault.
+- **Project deliverables & original email:** pass `--project <name>` to route a
+  generated document through `inbox/_deliverables/<project>/` so it receives a
+  project anchor (`deliverable: true`). Original `.eml` files are ingested when
+  approved (pass `--no-approve-original-email` to refuse unapproved `.eml`
+  drops).
+- **Transformed copies & origin trust:** the receipt always preserves the
+  SHA-256 of the **actual copied bytes**. Pass `--transformation <label>` and
+  `--original-sha256 <sha>` to record a converted or locally exported copy;
+  passing `--expected-sha256` rejects any mismatch so a transformed copy cannot
+  claim the original digest. Verified origin (`provenance.verified`) is never
+  inferred from a folder path.
+- **Private receipt & manual fallback:** receipts are returned directly to the
+  host caller and optionally mirrored as owner-scoped acknowledgments in
+  `<intake-dir>/.brain-acks/<receipt_id>.ack.json` (`0700` dir / `0600` file)
+  when `--write-ack` is set. If a client cannot write to `<intake-dir>`, the
+  error includes manual-copy instructions; the host claims any completed regular
+  file copied there manually.
+- **Native file transfer equivalence (TRANSFER-01):** Isolated connector tests
+  (`tests/test_mcp_file_transfers.py`, `tests/test_mcp_exports.py`) verify that
+  identical transferred bytes and local copies produce equivalent authorized
+  host receipts and deduplicate to one original. Interrupted or abandoned staged
+  uploads stay out of search until a valid second call finalizes the batch once.
+  Clients without native transfer support keep the explicit export and local
+  copy route into `vault/inbox/`.

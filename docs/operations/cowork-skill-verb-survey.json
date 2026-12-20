@@ -41,6 +41,7 @@
     "capture",
     "diagnose",
     "dossier",
+    "evidence_view",
     "exceptions",
     "get",
     "graph_expand",
@@ -48,6 +49,7 @@
     "hybrid_search",
     "inbox",
     "read",
+    "receipt_status",
     "recent",
     "search",
     "skill_guide",
@@ -864,8 +866,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "9d07c710eda9c9c216dea58d2e3a45037e1c5c4e",
-      "content_sha256": "fc61b5b26c023652bf017020ee29377df6bea785cc7daff3dd32215e73427786"
+      "skill_md_git_blob": "b5b2295bdcdfd699fb0c86527a951a183145a788",
+      "content_sha256": "2d2499e36abcb263f0da205d9a30204dee74d6d9c824f369f01ae03a74ecddbe"
     },
     {
       "skill": "brain-inbox",
@@ -873,8 +875,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "45ad28bd1d15633b01fbe0d758676fb08e18dd4b",
-      "content_sha256": "03b9f56e1c91d40f0adf9292c1ea9aad94b4e095c6c3674faf2bcff8570bbd0e"
+      "skill_md_git_blob": "5145b14433bce7c7f1faedd3ea39d51030cd92d8",
+      "content_sha256": "b0d9e45d8922ff363e5d56c378dae87623ca88f9631062a2232001f0633d16fd"
     },
     {
       "skill": "curation",
@@ -882,8 +884,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "098387c60cac5c084556a23f4b3603979b311876",
-      "content_sha256": "33c9696a2cd38b7f2c421202a3f0ef900c292551d44013ec4eb95d2507282d0e"
+      "skill_md_git_blob": "7c65260adb6a4313a0ead9bd9c194af3fac2439b",
+      "content_sha256": "235879653f867f4cfc1afbb55a64d055f5c353521332d6501ce606e0fd0d853c"
     },
     {
       "skill": "graph-explorer",
@@ -891,8 +893,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "afbed7e5df29f96328f18dfb7f161ea624e2b61a",
-      "content_sha256": "6256a79c9ee10506892eac70d828bda79e3fc24cf802c9f2b3c950168341dc85"
+      "skill_md_git_blob": "0cea40e0b580ca6f2e49039158e3a1264d8590ea",
+      "content_sha256": "4d2d0932bd94a1ad3b1bcb48c0d2169bc8f4aa68aad2ba9ab0a3ec54f4f4be45"
     },
     {
       "skill": "improve",
@@ -900,8 +902,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "5e00da92a39504ee3d590ed6cf36cc3fcf7c9785",
-      "content_sha256": "29d8ee3cead05e6546cc78247dd138d8487b2aa5514156f15e1bc6a11e9606da"
+      "skill_md_git_blob": "2a9fafb8b2ab2b65303442071f03fb1a97b6e9b3",
+      "content_sha256": "b74a41a1eaf4fa24e1ce2c659e19d2028851ecb6ce540c73caa7850aa4833573"
     },
     {
       "skill": "kb-curator",
@@ -909,8 +911,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "4aa2ae137fcec618dea2c0a583954a30c3215ab7",
-      "content_sha256": "c5ec6a72ad868c864236d8b911617296375b4efd77c33774b59be946e00c02fa"
+      "skill_md_git_blob": "93284470bc963d635a4f8457d1be0d4121e2d975",
+      "content_sha256": "14ac796618277fe80a9ddac65c51e670db8c3633af9b520945579c3be9076e37"
     },
     {
       "skill": "overlay-style",
@@ -918,8 +920,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "53c45c6b1da1a03288c9b8f5bcfe1ce5b3d4d4d6",
-      "content_sha256": "3f781adf12d7003bbff5bd6eed1fa5f18364673291afe845a7f92bdd8629cb33"
+      "skill_md_git_blob": "e7b23b4111be45c99d9ea65c37ff1cf517271904",
+      "content_sha256": "54a1c881dcea4be42bc9638f9b78d92333c19973c098108005248fa99ff4ecde"
     },
     {
       "skill": "promote",
@@ -927,8 +929,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "a20ecf6278ec16829da28eadcfea053c7065b5e8",
-      "content_sha256": "dbf9ce7cf4ba8dd4af23fe4b76c2f5b035fff64b3fe9a1dc243d9b06bfd921ed"
+      "skill_md_git_blob": "1fd105ed06cab5a64545b9989e57096989c44bdc",
+      "content_sha256": "e7e46c1e9e60156c7357239865fc3893166c432ead6bd2ec2af8b9a403e50746"
     },
     {
       "skill": "save-conversation",
@@ -936,8 +938,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "73f3de00fd05a2ad750cb039a3aff5e8afb3c01f",
-      "content_sha256": "275b8dd0d1901bcd69ff6a9d1928017bb7d92d17fdc51e606f9259fd7fca857f"
+      "skill_md_git_blob": "c11977b7598de19fc116f01c65f234599f182b75",
+      "content_sha256": "e3a2ed00ecf3021b9b98c2344c71f611cd40cf5e9b18635d9f38665f98f78936"
     },
     {
       "skill": "task-registrar",
@@ -945,8 +947,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "44dc63c1f881b50a7b6ad05f39e977f2409f5875",
-      "content_sha256": "341995e195360ce36a149d816871c5aca658bfaaf676c443a661a0996740d95e"
+      "skill_md_git_blob": "b5870a4a84fb9bf32d8e93dc34e859d510f907e4",
+      "content_sha256": "2df08cfc33fb85e20cb8ac04778ef36821132467ae34b1d14e8348230f712a35"
     },
     {
       "skill": "vault-eval",
@@ -954,8 +956,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "af8c122f9dffac02c79c45c270b324f8e697d4c0",
-      "content_sha256": "4cfe45e4aea6bd2f6820f3d7652538479df7fc2a0b614a1fb5c4f9da22f7c651"
+      "skill_md_git_blob": "f31f61855272e4b584b150b80c2f9d55b8fa9304",
+      "content_sha256": "7dc76f6acf4d0de4bd6330a80cebcbc1ff4479321bba85165d7f373e93a9a865"
     },
     {
       "skill": "vault-ingestion",
@@ -963,8 +965,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "4607278d94ca2b7b25222d705c0348b56ff8ec08",
-      "content_sha256": "5772cfaf09b672c0caef91fc1bee2fb0d544f6036cf36ecfb90cb2c6d80e56c2"
+      "skill_md_git_blob": "c9a579f3f3e5a72f9f5e9bb8962f0f6946296eb0",
+      "content_sha256": "e08996d8bc1bbea50afecaee219b816456a43d76681b9b4be388bb065646f62e"
     },
     {
       "skill": "vm-doctor",
@@ -972,8 +974,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "79ecd736d5896147a2429da9907e31d913d5a333",
-      "content_sha256": "4e17bd47d2021439c7f997d8304eb94f32abe64674ede0f493318c2a16cdd4bb"
+      "skill_md_git_blob": "129361d1712c7fbae9669962e63d638dab4c828f",
+      "content_sha256": "85c4754e80f0d3fd3447c2e01377697680bbd7bec6a7aa9d2b969bd2b3463c28"
     }
   ],
   "s02_update": {

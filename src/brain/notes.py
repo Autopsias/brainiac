@@ -384,20 +384,37 @@ def _scan_exclusion(p: Path, vault: Path) -> str | None:
     return None
 
 
-def scan_vault(vault: Path, *, stats: dict | None = None, root: tuple[str, int, int] | None = None) -> Iterator[Note]:
+def scan_vault(
+    vault: Path,
+    *,
+    stats: dict | None = None,
+    root: tuple[str, int, int] | None = None,
+    zones: tuple[str, ...] | None = None,
+) -> Iterator[Note]:
     """Yield every note under vault/, skipping the .brain/ runtime cache, the
     top-level inbox/ drop zone, the overlay/ personalization layer, machine
     output dirs (``MACHINE_OUTPUT_DIRS``), archived ingestion originals under
     raw/originals/, and the generated backlinks.md.
 
-    Pass ``stats`` (a dict) to receive the exclusion counts — ``sync``/
-    ``rebuild`` report them so a whole excluded tree is never silent."""
+    Pass ``zones`` (for example ``("brain",)``) to walk only those top-level
+    vault directories without opening unrelated zones. Pass ``stats`` (a dict)
+    to receive the exclusion counts — ``sync``/``rebuild`` report them so a
+    whole excluded tree is never silent."""
     excluded_machine = excluded_unsafe = 0
     # Probe + pin once; raises if the platform call fails. A vault folder that does
     # not exist yet scans as empty (rglob yields nothing), as it always did.
     if root is None and vault.is_dir():
         root = _vault_root_id(vault)
-    for p in sorted(vault.rglob("*.md")):
+    if zones is None:
+        candidates = sorted(vault.rglob("*.md"))
+    else:
+        candidates = sorted(
+            p
+            for zone in zones
+            if (vault / zone).is_dir()
+            for p in (vault / zone).rglob("*.md")
+        )
+    for p in candidates:
         verdict = _scan_exclusion(p, vault)
         if verdict == "machine":
             excluded_machine += 1

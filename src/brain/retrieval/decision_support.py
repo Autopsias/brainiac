@@ -21,6 +21,14 @@ from .. import egress
 from ..notes import MACHINE_OUTPUT_DIRS, _scan_exclusion, load_note, sha256_text
 from . import embed as embed_mod
 from . import rerank as rerank_mod
+from .decision_summary import (
+    COMPACT_DOSSIER_LIMIT_BYTES as COMPACT_DOSSIER_LIMIT_BYTES,
+    CompactDossierTooLarge as CompactDossierTooLarge,
+    annotate_decision_provenance as _annotate_decision_provenance,
+    build_compact_summary as _build_compact_summary,
+    build_version_comparison as _build_version_comparison,
+    enforce_compact_limit as _enforce_compact_limit,
+)
 
 DECISION_SUPPORT_ENV = "BRAIN_DECISION_SUPPORT_DISABLED"
 SNAPSHOT_STALE_SECONDS_DEFAULT = 86400.0  # 24h
@@ -617,6 +625,10 @@ def finalize_dossier(
     include_egress_hint: bool = False,
     suppress_elevation_hint: bool = False,
     surface: str = "cli",
+    compact: bool = False,
+    variants_summary: dict[str, Any] | None = None,
+    coverage_limit: dict[str, Any] | None = None,
+    compact_limit_bytes: int = COMPACT_DOSSIER_LIMIT_BYTES,
 ) -> dict[str, Any]:
     """Apply egress gating FIRST, then grade visible decisions, tensions, and outcome.
 
@@ -650,6 +662,7 @@ def finalize_dossier(
         reports = [drep, srep]
 
     egress.gate_dossier_tensions(decisions + unconfirmed, sources)
+    _annotate_decision_provenance(core, decisions + unconfirmed)
     core.annotate_create_safety(query, decisions + unconfirmed + sources, max_tier)
     own_outputs = egress.own_outputs(sources)
     report = merge_dossier_egress(
@@ -679,4 +692,21 @@ def finalize_dossier(
             suppress_elevation_hint=suppress_elevation_hint,
             surface=surface,
         )
+    if variants_summary is not None:
+        payload["variants"] = variants_summary
+    comparison: dict[str, Any] | None = None
+    if isinstance(raw.get("_compare_candidates"), dict):
+        comparison = _build_version_comparison(
+            core, raw["_compare_candidates"], max_tier=max_tier, gate_fn=gate_fn,
+        )
+        payload["comparison"] = comparison
+    if compact:
+        payload["decision_summary"] = _build_compact_summary(
+            core,
+            payload,
+            limit_bytes=compact_limit_bytes,
+            coverage_limit=coverage_limit,
+            comparison=comparison,
+        )
+        _enforce_compact_limit(payload, compact_limit_bytes)
     return payload

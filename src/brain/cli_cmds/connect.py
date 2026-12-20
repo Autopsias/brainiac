@@ -25,11 +25,14 @@ def _connect_confirm(preview: str, args) -> bool:
 
 def _connect_file_step(plan: _connect.ConnectPlan, args, *, remove: bool) -> dict:
     """Apply a diff-first file connect plan after confirmation."""
+    extra = dict(plan.extra or {})
+    if plan.action == "refused":
+        return {"path": str(plan.target_path), "action": "refused", "diff": "", **extra}
     if plan.action == "noop":
         detail = (
-            {"detail": "nothing to unwire"} if remove else {"already_connected": True}
+            {"detail": "nothing to unwire"} if remove else {"already_connected": plan.already_connected}
         )
-        return {"path": str(plan.target_path), "action": "noop", "diff": "", **detail}
+        return {"path": str(plan.target_path), "action": "noop", "diff": "", **detail, **extra}
     preview = plan.diff or f"(would create {plan.target_path})"
     if not _connect_confirm(preview, args):
         return {
@@ -38,11 +41,12 @@ def _connect_file_step(plan: _connect.ConnectPlan, args, *, remove: bool) -> dic
             "diff": plan.diff,
             "confirmed": False,
             "detail": "not confirmed — pass --yes to proceed non-interactively",
+            **extra,
         }
-    if remove:
-        _connect.apply_remove_marked_block(plan)
-    elif plan.target_path.suffix == ".json":
+    if plan.target_path.suffix == ".json":
         _connect.apply_json_merge(plan)
+    elif remove:
+        _connect.apply_remove_marked_block(plan)
     else:
         _connect.apply_marked_block(plan)
     return {
@@ -50,6 +54,7 @@ def _connect_file_step(plan: _connect.ConnectPlan, args, *, remove: bool) -> dic
         "action": plan.action,
         "diff": plan.diff,
         "confirmed": True,
+        **extra,
     }
 
 
@@ -97,7 +102,10 @@ def _connect_desktop(args, vault: str, target_dir: Path) -> tuple[list[dict], bo
                 }
             ], False
     step = _connect_file_step(
-        _connect.plan_claude_desktop(path, vault, args.name, args.max_tier),
+        _connect.plan_claude_desktop(
+            path, vault, args.name, args.max_tier,
+            profile=getattr(args, "profile", None),
+        ),
         args,
         remove=False,
     )
@@ -138,11 +146,49 @@ def _connect_codex(args, vault: str, target_dir: Path) -> tuple[list[dict], bool
     return [step], bool(ok)
 
 
+def _connect_claude_code_native_skills(
+    args, vault: str, target_dir: Path, claude_home: Path,
+) -> tuple[list[dict], bool]:
+    """Opt-in local guide_only stdio MCP connection for Claude Code (never touches plugins)."""
+    req_profile = getattr(args, "profile", None)
+    if req_profile is not None and req_profile != "guide_only":
+        return [{
+            "kind": "native-skills",
+            "action": "refused",
+            "detail": "Claude Code --native-skills only allows profile 'guide_only'; vault access stays CLI-only",
+        }], False
+    mcp_path = _connect.claude_code_mcp_config_path()
+    if args.remove:
+        mcp_step = _connect_file_step(
+            _connect.plan_remove_claude_code_mcp(mcp_path, name=args.name, vault=vault),
+            args,
+            remove=True,
+        )
+        ok = bool(mcp_step.get("confirmed", False) or mcp_step["action"] == "noop")
+        return [mcp_step], ok
+    plan = _connect.plan_claude_code_mcp(
+        mcp_path, vault, name=args.name, claude_home=claude_home, target_dir=target_dir,
+    )
+    mcp_step = _connect_file_step(plan, args, remove=False)
+    mcp_ok = bool(
+        (mcp_step.get("already_connected") or mcp_step.get("confirmed", False))
+        and not mcp_step.get("ambiguous_overlap")
+        and mcp_step.get("action") != "refused"
+    )
+    if not mcp_ok:
+        return [mcp_step], False
+    cl_step = _connect_file_step(_connect.plan_marked_block(target_dir / "CLAUDE.md"), args, remove=False)
+    cl_ok = bool(cl_step.get("already_connected") or cl_step.get("confirmed", False))
+    return [mcp_step, cl_step], cl_ok
+
+
 def _connect_claude_code(args, vault: str, target_dir: Path) -> tuple[list[dict], bool]:
     """Wire the Claude Code plugin plus its project instruction file."""
+    claude_home = _connect.claude_home_dir()
+    if getattr(args, "native_skills", False):
+        return _connect_claude_code_native_skills(args, vault, target_dir, claude_home)
     steps: list[dict] = []
     ok = True
-    claude_home = Path.home() / ".claude"
     if args.remove:
         available = _connect.claude_plugin_cli_available()
         preview = f"claude plugin uninstall {_connect.KERNEL_PLUGIN}@{_connect.MARKETPLACE_NAME}"

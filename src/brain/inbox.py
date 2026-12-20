@@ -93,6 +93,8 @@ def enqueue(
         "answer": None,
         "answered": None,
     }
+    if question.get("classification"):
+        entry["classification"] = str(question["classification"])
     # At most ONE expired record per key survives the re-ask. A lane that
     # re-asks after expiry (the cross-tier exception batch, whose TTL frees the
     # slot without deciding anything) added one dead row per TTL cycle, forever,

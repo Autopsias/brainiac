@@ -13,6 +13,9 @@ from ._shared import _NotePlan, _ResumeState
 from .protocols import HostBound
 
 
+REBUILD_STAGE_SUFFIX = ".rebuild.tmp"
+
+
 class LifecycleService(HostBound):
     """Index rebuild lifecycle methods."""
 
@@ -23,8 +26,10 @@ class LifecycleService(HostBound):
         DB survive on disk, but no SUCCESSOR process could ever find it (its
         own pid differs). A stable name is required for resume to locate
         prior work."""
-        tmp_path = self._host.db_path.with_name(self._host.db_path.name + ".rebuild.tmp")
-        manifest_path = self._host.db_path.with_name(self._host.db_path.name + ".rebuild.tmp.manifest.json")
+        tmp_path = self._host.db_path.with_name(self._host.db_path.name + REBUILD_STAGE_SUFFIX)
+        manifest_path = self._host.db_path.with_name(
+            self._host.db_path.name + REBUILD_STAGE_SUFFIX + ".manifest.json"
+        )
         return tmp_path, manifest_path
 
     @staticmethod
@@ -87,7 +92,8 @@ class LifecycleService(HostBound):
         from ..index_stages.rebuild import old_labels
 
         guard = {"old_labels": old_labels(self._host),
-                 "signed_hashes": signed_hashes, "dispositions": dispositions}
+                 "signed_hashes": signed_hashes, "dispositions": dispositions,
+                 "live_db_path": self._host.db_path}
         self._host._title_phrase_records_cache = None
         self._host._identity_owner_cache.clear()
         self._host._title_phrase_match_cache.clear()
@@ -138,7 +144,15 @@ class LifecycleService(HostBound):
         return result
 
     def _discard_staging(self, tmp_path: Path, manifest_path: Path) -> None:
-        for p in (tmp_path, Path(str(tmp_path) + "-wal"), Path(str(tmp_path) + "-shm"), manifest_path):
+        from ..index_stages.activation import activation_lock_path
+
+        for p in (
+            tmp_path,
+            Path(str(tmp_path) + "-wal"),
+            Path(str(tmp_path) + "-shm"),
+            manifest_path,
+            activation_lock_path(tmp_path),
+        ):
             p.unlink(missing_ok=True)
 
     def _partial_is_resumable(self, tmp_path: Path) -> bool:
@@ -294,7 +308,14 @@ class LifecycleService(HostBound):
             # atomic on NTFS -- only the post-crash durability window for the
             # rename itself widens, never the index contents (fsynced above).
             os.replace(tmp_path, orig_db_path)
-        for p in (Path(str(tmp_path) + "-wal"), Path(str(tmp_path) + "-shm"), manifest_path):
+        from ..index_stages.activation import activation_lock_path
+
+        for p in (
+            Path(str(tmp_path) + "-wal"),
+            Path(str(tmp_path) + "-shm"),
+            manifest_path,
+            activation_lock_path(tmp_path),
+        ):
             p.unlink(missing_ok=True)
 
     def _rebuild_impl(

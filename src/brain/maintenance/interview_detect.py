@@ -12,11 +12,15 @@ import datetime as _dt
 import json
 import os
 import re
+import sqlite3
 from pathlib import Path
 from typing import Any
 
+from .. import classification as _cls
 from .. import config
+from .._support.containment import contained_in as _contained_in
 from ..atomic_temp import atomic_temp_path
+from ..notes import sha256_text as _sha256_text
 from ..retrieval.review_relevance import (
     RELATION_RANK,
     _norm_text,
@@ -28,6 +32,8 @@ from ..frontmatter import normalize_identity, parse_text
 from ..interview import (EXPIRE_DAYS, OPTIONS, SKIP, OPEN, blocked, is_loop_id,
                         note_excerpt, question_key, state_path)
 from ..provenance import sanitize_value
+
+_FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---\n", re.S)
 
 HELD_BACK_FILENAME = "held-back-reviews.json"
 
@@ -50,12 +56,131 @@ def rel_path(vault: Any, path: str) -> str:
     return str(path)
 
 
+def _index_conn(core: Any) -> Any:
+    import sqlite3  # noqa: PLC0415
+
+    index = getattr(core, "index", None)
+    conn = getattr(index, "conn", None) if index is not None else None
+    return conn if isinstance(conn, sqlite3.Connection) else None
+
+
+def read_note_content_state(core: Any, note_id: str, rel_p: str = "") -> dict[str, Any]:
+    """Read authoritative content digest and body for ``note_id`` from disk
+    and/or the host index, flagging any drift between the two."""
+    disk_digest = ""
+    disk_body: str | None = None
+    vault = getattr(core, "vault", None)
+    if isinstance(vault, (str, Path)) and rel_p:
+        vpath = Path(vault)
+        target = vpath / rel_p
+        if any(_contained_in(target, vpath / z) for z in ("brain", "raw")) and target.is_file():
+            try:
+                raw_text = target.read_text(encoding="utf-8")
+                disk_digest = _sha256_text(raw_text)
+                disk_body = _FRONTMATTER_RE.sub("", raw_text, count=1)
+            except (OSError, UnicodeDecodeError):
+                pass
+    idx_digest = ""
+    idx_body: str | None = None
+    has_index = False
+    indexed = False
+    conn = _index_conn(core)
+    if conn is not None:
+        try:
+            row = conn.execute(
+                "SELECT content_hash, body FROM notes WHERE id=? LIMIT 1",
+                (note_id,),
+            ).fetchone()
+            has_index = True
+            if row:
+                indexed = True
+                idx_digest = str(row[0] or "")
+                idx_body = str(row[1] or "")
+        except sqlite3.OperationalError as exc:
+            msg = str(exc).lower()
+            if "no such column" not in msg and "no such table" not in msg:
+                has_index = True  # real DB error -> fail closed (drift=True)
+        except Exception:  # noqa: BLE001 — real DB error fails closed
+            has_index = True
+    if has_index:
+        drift = (
+            not indexed
+            or not idx_digest
+            or not disk_digest
+            or disk_digest != idx_digest
+        )
+    else:
+        drift = False
+    return {
+        "digest": disk_digest or idx_digest,
+        "body": disk_body if disk_body is not None else idx_body,
+        "drift": drift,
+        "has_index": has_index,
+        "indexed": indexed,
+    }
+
+
+def _verified_excerpt(state: dict[str, Any] | None, n: int = 300) -> str:
+    """Format an excerpt strictly from a verified content state (never reopens disk)."""
+    if not state or state.get("drift") or state.get("body") is None:
+        return ""
+    return re.sub(r"\s+", " ", str(state["body"])).strip()[:n]
+
+
+def verify_sources(
+    core: Any, note_ids: list[str],
+) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, Any]]] | None:
+    """Verify every required source id against the index and disk, returning
+    ``(provenance_map, content_states)`` or ``None`` if any required source
+    fails verification (lookup error, missing record, drift, or blank digest)."""
+    prov: dict[str, dict[str, str]] = {}
+    states: dict[str, dict[str, Any]] = {}
+    strict_index = _index_conn(core) is not None
+    seen: set[str] = set()
+    for nid in note_ids:
+        if not nid or nid in seen:
+            continue
+        seen.add(nid)
+        try:
+            hits = core.bases_query({"id": nid}, k=1)
+        except Exception:  # noqa: BLE001 — fail closed on lookup failure
+            return None
+        rec = hits[0] if isinstance(hits, list) and hits and isinstance(hits[0], dict) else None
+        if rec is None or rec.get("id") != nid:
+            if strict_index:
+                return None
+            continue
+        rp = rel_path(core.vault, str(rec.get("path") or "")) if getattr(core, "vault", None) else str(rec.get("path") or "")
+        state = read_note_content_state(core, nid, rp)
+        if state["drift"]:
+            return None
+        if strict_index and not state["digest"]:
+            return None
+        states[nid] = state
+        if state["digest"]:
+            prov[nid] = {
+                "path": rp,
+                "digest": state["digest"],
+                "classification": _cls.normalize(rec.get("classification")),
+            }
+    return prov, states
+
+
+def build_source_provenance(core: Any, note_ids: list[str]) -> dict[str, dict[str, str]] | None:
+    """Bind each required note ID to its verified source path, content
+    digest, and classification at row-generation time; returns None on any
+    verification failure so callers reject drifted or unverified rows."""
+    verified = verify_sources(core, note_ids)
+    return verified[0] if verified is not None else None
+
+
 def _row(shape: str, *, evidence: list[dict[str, str]], target: dict[str, str],
          question: str, change: str, today: _dt.date,
          options: list[tuple[str, str]] | None = None,
-         context: str = "") -> dict[str, Any]:
+         context: str = "",
+         source_provenance: dict[str, dict[str, str]] | None = None) -> dict[str, Any]:
     opts = options if options is not None else OPTIONS[shape]
-    return {
+    row: dict[str, Any] = {
         "key": question_key(shape, [e["id"] for e in evidence]),
         "shape": shape, "asked_on": today.isoformat(),
         "expires_on": (today + _dt.timedelta(days=EXPIRE_DAYS)).isoformat(),
@@ -64,6 +189,9 @@ def _row(shape: str, *, evidence: list[dict[str, str]], target: dict[str, str],
         "default": SKIP, "target": target, "change": change,
         "answer": "", "note": "", "status": OPEN,
     }
+    if source_provenance:
+        row["source_provenance"] = source_provenance
+    return row
 
 
 def note_path(core: Any, note_id: str) -> str:
@@ -275,12 +403,17 @@ def _legacy_tension_candidates(
             newest = evidence[0]
             when = str((mine or {}).get("date") or d.get("updated") or "")[:10]
             dpath = rel_path(core.vault, str(d.get("path") or ""))
-            said = note_excerpt(core.vault, dpath, 300)
-            against = note_excerpt(core.vault, note_path(core, newest["id"]), 300)
+            verified = verify_sources(core, [did] + [e["id"] for e in evidence])
+            if verified is None:
+                continue
+            prov, states = verified
+            said = _verified_excerpt(states.get(did), 300)
+            against = _verified_excerpt(states.get(newest["id"]), 300)
             context = "\n".join(
                 ([f"The decision: {said}"] if said else [])
                 + ([f"The newest source ({newest['id']}): {against}"] if against else []))
             yield _row("tension", evidence=evidence, today=today, context=context,
+                       source_provenance=prov,
                        target={"id": did, "path": dpath,
                                "title": str(d.get("title") or did)},
                        question=(f"You decided [[{did}]] on {when}: "
@@ -301,15 +434,20 @@ def _tension_row(
     evidence: list[dict[str, str]],
     total_eligible: int,
     today: _dt.date,
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     lead = evidence[0]
     dpath = rel_path(core.vault, str(d.get("path") or ""))
-    said = note_excerpt(core.vault, dpath, 300)
-    against = note_excerpt(core.vault, note_path(core, lead["id"]), 300)
+    verified = verify_sources(core, [did] + [e["id"] for e in evidence])
+    if verified is None:
+        return None
+    prov, states = verified
+    said = _verified_excerpt(states.get(did), 300)
+    against = _verified_excerpt(states.get(lead["id"]), 300)
     context = "\n".join(
         ([f"The decision: {said}"] if said else [])
         + ([f"The leading source ({lead['id']}): {against}"] if against else []))
     return _row("tension", evidence=evidence, today=today, context=context,
+                source_provenance=prov,
                 target={"id": did, "path": dpath,
                         "title": str(d.get("title") or did)},
                 question=(f"You decided [[{did}]] on {when}: "
@@ -379,8 +517,11 @@ def _tension_candidates(core: Any, state: dict[str, Any], today: _dt.date,
             key = question_key("tension", [e["id"] for e in evidence])
             if blocked(state, key, did, today):
                 continue
+            row = _tension_row(core, d, did, when, evidence, len(ordered), today)
+            if row is None:
+                continue
             yielded += 1
-            yield _tension_row(core, d, did, when, evidence, len(ordered), today)
+            yield row
     finally:
         if decisions:
             state["tension_cursor"] = (start + inspected) % len(decisions)
@@ -390,18 +531,33 @@ def _tension_candidates(core: Any, state: dict[str, Any], today: _dt.date,
 def _decision_candidates(core: Any, state: dict[str, Any], today: _dt.date):
     """Fresh sources carrying decision language and no decision note (the
     ``decision_capture_scan`` the daily fold already runs)."""
-    from .organization import decision_capture_scan  # noqa: PLC0415
+    from .organization import _DECISION_LANGUAGE_RE, decision_capture_scan  # noqa: PLC0415
     for c in decision_capture_scan(core.index.conn, today):
         sid = str(c.get("id") or "")
         if (not sid or is_loop_id(sid)
                 or blocked(state, question_key("decision", [sid]), sid, today)):
             continue
-        phrase = str(c.get("phrase") or "").strip()
+        verified = verify_sources(core, [sid])
+        if verified is None:
+            continue
+        prov, states = verified
+        verified_body = (states.get(sid) or {}).get("body")
+        if verified_body is None:
+            continue
+        body_text = str(verified_body)
+        m = _DECISION_LANGUAGE_RE.search(body_text)
+        if not m:
+            continue
+        phrase = m.group(0).strip()
+        start = max(0, m.start() - 80)
+        snippet = " ".join((body_text[start:m.end() + 120]).split())
+        tpath = (prov.get(sid) or {}).get("path") or note_path(core, sid)
         yield _row("decision", today=today,
-                   context=f"…{c.get('snippet') or phrase}…",
+                   context=f"…{snippet or phrase}…",
+                   source_provenance=prov,
                    evidence=[{"id": sid, "date": str(c.get("date") or ""),
                               "title": sid}],
-                   target={"id": sid, "path": note_path(core, sid), "title": sid},
+                   target={"id": sid, "path": tpath, "title": sid},
                    question=(f"[[{sid}]] ({c.get('date')}) says \"{phrase}\" and "
                              "no decision note records it. Is this a decision to "
                              "record?"),
@@ -409,7 +565,7 @@ def _decision_candidates(core: Any, state: dict[str, Any], today: _dt.date):
                           "your words, anchored to it.")
 
 
-def _late_commitment_row(core: Any, c: dict[str, Any], today: _dt.date) -> dict[str, Any]:
+def _late_commitment_row(core: Any, c: dict[str, Any], today: _dt.date) -> dict[str, Any] | None:
     """Format one raw commitment dict into a ``late`` interview row."""
     cid = str(c.get("id") or "")
     who = str(c.get("counterparty") or "someone")
@@ -418,9 +574,16 @@ def _late_commitment_row(core: Any, c: dict[str, Any], today: _dt.date) -> dict[
     age = int(float(c.get("age_days") or 0))
     text = re.sub(r"\s+", " ", str(c.get("text") or "")).strip()[:140]
     source_ref = str(c.get("source_ref") or "")
-    context = (note_excerpt(core.vault, note_path(core, source_ref), 300)
-               if source_ref else "")
+    if source_ref:
+        verified = verify_sources(core, [source_ref])
+        if verified is None:
+            return None
+        prov, states = verified
+        context = _verified_excerpt(states.get(source_ref), 300)
+    else:
+        prov, context = None, ""
     return _row("late", today=today, context=context,
+                source_provenance=prov,
                 evidence=[{"id": cid, "date": str(c.get("due") or "")[:10],
                            "title": text}],
                 target={"id": cid, "path": "", "title": text},
@@ -461,7 +624,9 @@ def _late_candidates(core: Any, state: dict[str, Any], today: _dt.date):
                 cid = str(row.get("id") or "")
                 if not cid or blocked(state, question_key("late", [cid]), cid, today):
                     continue
-                yield _late_commitment_row(core, row, today)
+                built = _late_commitment_row(core, row, today)
+                if built is not None:
+                    yield built
 
 
 def _words(text: str) -> list[str]:
@@ -551,6 +716,20 @@ def noise_series(state: dict[str, Any], min_answers: int = 2) -> set[str]:
     return {k for k, n in counts.items() if n >= min_answers}
 
 
+def _verify_orphan_links(core: Any, links: list[Any], prov: dict[str, Any]) -> list[Any]:
+    verified_links: list[Any] = []
+    for opt in links:
+        act = str(opt[0] if isinstance(opt, tuple) else opt.get("action") or "")
+        if act.startswith("link:"):
+            hid = act[5:].strip()
+            lv = verify_sources(core, [hid]) if hid else None
+            if lv is None:
+                continue
+            prov.update(lv[0])
+        verified_links.append(opt)
+    return verified_links
+
+
 def _orphan_candidates(core: Any, state: dict[str, Any], today: _dt.date,
                        per_night: int = 3, max_searches: int = 10):
     """Sources nothing cites, from the linking lane's own worklist, with the
@@ -584,13 +763,20 @@ def _orphan_candidates(core: Any, state: dict[str, Any], today: _dt.date,
         created = str(c.get("created") or "")[:10]
         if not _ISO_DAY.fullmatch(created):
             created = ""
-        query = (title + " " + note_excerpt(core.vault, path, 200)).strip()
+        verified = verify_sources(core, [sid])
+        if verified is None:
+            continue
+        prov, states = verified
+        excerpt = _verified_excerpt(states.get(sid), 300)
+        query = (title + " " + excerpt[:200]).strip()
         links = _link_targets(core, query, sid)
-        if not links:
+        verified_links = _verify_orphan_links(core, links, prov)
+        if not verified_links:
             continue
         yielded += 1
-        yield _row("orphan", today=today, options=links + OPTIONS["orphan"],
-                   context=note_excerpt(core.vault, path, 300),
+        yield _row("orphan", today=today, options=verified_links + OPTIONS["orphan"],
+                   context=excerpt,
+                   source_provenance=prov,
                    evidence=[{"id": sid, "date": created, "title": title}],
                    target={"id": sid, "path": path, "title": title},
                    question=(f"[[{sid}]] ({created}) landed and nothing "
@@ -619,10 +805,15 @@ def _stale_candidates(core: Any, state: dict[str, Any], today: _dt.date,
                 or not rel_path(core.vault, str(r.get("path") or "")).startswith("brain/")
                 or blocked(state, question_key("stale", [nid]), nid, today)):
             continue
+        verified = verify_sources(core, [nid])
+        if verified is None:
+            continue
+        prov, states = verified
         taken += 1
         age = int(float(r.get("age_days") or 0))
         yield _row("stale", today=today,
-                   context=note_excerpt(core.vault, rel_path(core.vault, str(r.get("path") or "")), 300),
+                   context=_verified_excerpt(states.get(nid), 300),
+                   source_provenance=prov,
                    evidence=[{"id": nid, "date": str(r.get("updated") or "")[:10],
                               "title": str(r.get("title") or nid)}],
                    target={"id": nid, "path": rel_path(core.vault, str(r.get("path") or "")),
@@ -641,4 +832,4 @@ DETECTORS = {
 }
 
 
-__all__ = ["DETECTORS", "indexed_source", "note_excerpt", "note_path", "read_held_back_reviews", "rel_path"]
+__all__ = ["DETECTORS", "build_source_provenance", "indexed_source", "note_excerpt", "note_path", "read_held_back_reviews", "read_note_content_state", "rel_path", "verify_sources"]

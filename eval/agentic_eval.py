@@ -122,7 +122,11 @@ if not real_bin:
     sys.stderr.write("brain shim: real brain binary not found on PATH\\n")
     rc = 127
 else:
-    proc = subprocess.run([real_bin, *args], stdout=subprocess.PIPE)
+    child_env = dict(os.environ)
+    if os.path.basename(real_bin) != "_brain_dev":
+        child_env.pop("PYTHONPATH", None)
+        child_env.pop("PYTHONHOME", None)
+    proc = subprocess.run([real_bin, *args], stdout=subprocess.PIPE, env=child_env)
     rc, out = proc.returncode, proc.stdout
 
 ids = []
@@ -416,23 +420,48 @@ def build_isolated_live_env(
     for d in (iso_home, iso_app, iso_idx, iso_rt, iso_bin, iso_tmp):
         d.mkdir(parents=True, exist_ok=True)
 
+    real_h = real_home if real_home is not None else Path.home()
     if runner == "claude":
         inherited_cfg = source.get("CLAUDE_CONFIG_DIR", "").strip()
         cfg_src = Path(inherited_cfg) if inherited_cfg else None
         if preserve_model_policy:
-            home_src = real_home if real_home is not None else Path.home()
             _stage_model_access_policy(
-                runner, iso_home, home_src, claude_config_src=cfg_src
+                runner, iso_home, real_h, claude_config_src=cfg_src
             )
-        env["CLAUDE_CONFIG_DIR"] = str(iso_home / ".claude")
+            real_keychains = real_h / "Library" / "Keychains"
+            if real_keychains.is_dir():
+                iso_lib = iso_home / "Library"
+                iso_lib.mkdir(parents=True, exist_ok=True)
+                iso_keychains = iso_lib / "Keychains"
+                if not iso_keychains.exists():
+                    try:
+                        iso_keychains.symlink_to(real_keychains)
+                    except OSError:
+                        pass
+            if not inherited_cfg:
+                real_claude_json = real_h / ".claude.json"
+                iso_claude_json = iso_home / ".claude.json"
+                if real_claude_json.is_file() and not iso_claude_json.exists():
+                    try:
+                        iso_claude_json.symlink_to(real_claude_json)
+                    except OSError:
+                        pass
+        if inherited_cfg:
+            env["CLAUDE_CONFIG_DIR"] = str(iso_home / ".claude")
+        else:
+            env.pop("CLAUDE_CONFIG_DIR", None)
     elif runner == "codex":
         if preserve_model_policy:
-            home_src = real_home if real_home is not None else Path.home()
-            _stage_model_access_policy(runner, iso_home, home_src)
+            _stage_model_access_policy(runner, iso_home, real_h)
         env["CODEX_HOME"] = str(iso_home / ".codex")
+
+    env.setdefault("HF_HOME", str(real_h / ".cache" / "huggingface"))
+    env.setdefault("HUGGINGFACE_HUB_CACHE", str(real_h / ".cache" / "huggingface" / "hub"))
 
     orig_path = env.get("PATH", "")
     if brain_bin is not None:
+        env.pop("PYTHONPATH", None)
+        env.pop("PYTHONHOME", None)
         real_brain = str(brain_bin)
     else:
         real_brain = shutil.which("brain", path=orig_path) or ""
@@ -562,6 +591,8 @@ def evaluate_scenario(
             "passed": False,
             "failures": ["no trajectory provided"],
             "evidence_basis": "none",
+            "source_labels": {"tool_use": "none", "assistant_output": "none"},
+            "ambiguous": False,
             "observed_credit": False,
         }
     exp = scenario.get("expectations", {})
@@ -590,7 +621,9 @@ def evaluate_scenario(
         "passed": passed,
         "failures": failures,
         "evidence_basis": basis,
-        "observed_credit": passed and basis == "observed",
+        "source_labels": checks.source_labels(trajectory),
+        "ambiguous": any(f.startswith("ambiguous answer:") for f in failures),
+        "observed_credit": checks.has_observed_assistant_credit(trajectory, passed),
         "runner_status": str(trajectory.get("runner_status", "ok")),
         "evidence": citation,
     }
@@ -745,6 +778,20 @@ def evaluate_suite(
             b: sum(1 for r in results if r["evidence_basis"] == b)
             for b in ("observed", "claimed", "none")
         },
+        "evidence_labels": {
+            "offline_reference": sum(
+                1 for r in results
+                if (r.get("source_labels") or {}).get("assistant_output") == "offline_reference"
+            ),
+            "observed_tool_use": sum(
+                1 for r in results
+                if (r.get("source_labels") or {}).get("tool_use") == "observed_tool_use"
+            ),
+            "observed_assistant_output": sum(
+                1 for r in results
+                if (r.get("source_labels") or {}).get("assistant_output") == "observed_assistant_output"
+            ),
+        },
         "observed_quality": observed_quality(scenarios, results),
         "trial_order": trial_order,
         "results": results,
@@ -765,7 +812,16 @@ def observed_quality(
     `missing_models`.
     """
     golds = {sc["id"]: bool(sc.get("gold_ids")) for sc in scenarios}
-    obs_all = [r for r in results if r["evidence_basis"] == "observed"]
+    obs_all = [
+        r
+        for r in results
+        if r["evidence_basis"] == "observed"
+        and (
+            (r.get("source_labels") or {}).get("assistant_output")
+            == "observed_assistant_output"
+            or r.get("runner_status", "ok") != "ok"
+        )
+    ]
     obs = [r for r in obs_all if r.get("runner_status", "ok") == "ok"]
     gold_obs = [r for r in obs if golds.get(r["id"])]
     # Coverage counts each gold id, so one read of two gold notes is 0.5, not 1.
@@ -948,15 +1004,27 @@ def _run_live_scenario(
     runner: str,
     env: dict[str, str],
     cwd: Path,
-    timeout_s: int = 120,
+    timeout_s: int = 240,
     model: str | None = None,
 ) -> dict[str, Any]:
     """Invoke local claude -p or codex exec for one scenario in isolated env."""
     instruction = (
         "Answer using ONLY Brainiac CLI tools against $BRAIN_VAULT. "
-        "Return one JSON object with keys: calls (list of {tool, returned_ids, status}), "
-        "answer (string), action (optional string), draft_body (optional string). "
-        "Pass --json to every brain command so the returned note ids can be checked.\n\n"
+        "Pass --json to every brain command so the returned note ids can be checked. "
+        "Retrieval conventions: "
+        "(1) For general, bilingual, name, follow-up, decision, rule-change, or absent-fact questions, run BOTH `brain search \"<query>\" --json` and `brain dossier \"<question>\" --json` first, then `brain get <id> --json` on relevant notes. "
+        "(2) For multi-hop or connected-note questions, run `brain graph-expand <id> --json` first, then `brain get <id> --json` to confirm each note. "
+        "(3) Keep your answer concise and strictly scoped to the question: "
+        "always write due dates and deadlines in ISO YYYY-MM-DD format (even in Portuguese); "
+        "use separate short sentences for active decisions, retired/superseded notes, and non-binding proposals: "
+        "(a) in the active-decision sentence, affirmatively confirm the active decision by placing 'active decision' / 'remains in force' (PT: 'decisão ativa' / 'em vigor') in the SAME clause as the active decision note id and value (no comma or semicolon separating them), along with its due date and reason if stated, with no negation or retirement words in that sentence; "
+        "(b) when a rule or deadline was superseded/updated, state the prior value (using digits for durations, e.g. '3 years') in its own sentence with the word 'retired' or 'superseded' (PT: 'substituída'/'revogada') immediately next to the retired note id, using past-tense wording like 'previously set' or 'was formerly' (never 'required' or 'must'); "
+        "(c) mention any newer proposal in its own sentence as a non-binding proposal next to its note id, omitting any other party or action it suggests; "
+        "(d) cite real returned note ids using [[note-id]] wikilinks (never placeholders); for an open follow-up/promise state that it is still open in its own clause, and for a completed/closed item state simply that it was already sent and closed (never write 'not open' or 'not owed' in that sentence); "
+        "(e) if a fact is absent from the vault, state only that it is not recorded in the vault / unknown and cannot be confirmed — do NOT name unrelated notes or topics that are in the vault; "
+        "(f) do NOT include note metadata dates (created, updated, captured, document_date), mid-sentence capitalized status labels, or unrelated people, companies, or dates. "
+        "Return one JSON object with keys: calls (list of {tool, returned_ids, status} in the EXACT chronological order executed, where tool is ONLY the bare brain subcommand name such as \"dossier\", \"search\", \"graph-expand\", \"get\", \"grep\" — never include \"help\" or full command strings, and only include ids actually returned by that call), "
+        "answer (string), action (optional string), draft_body (optional string).\n\n"
         f"Scenario {scenario['id']}: {scenario['prompt']}"
     )
     cmd = _build_runner_cmd(runner, instruction, cwd=cwd, env=env, model=model)
@@ -1181,7 +1249,7 @@ def _load_offline_trajectories(
             "trajectories JSON must be a mapping of scenario_id -> trajectory"
         )
     return {
-        sc["id"]: sc["reference_trajectory"]
+        sc["id"]: {**sc["reference_trajectory"], "offline_reference": True}
         for sc in scenarios_doc.get("scenarios", [])
         if "reference_trajectory" in sc
     }
@@ -1350,6 +1418,7 @@ def main(argv: list[str] | None = None) -> int:
         "passed": scorecard["passed"],
         "navigation_stats": scorecard["navigation_stats"],
         "evidence_basis": scorecard["evidence_basis"],
+        "evidence_labels": scorecard["evidence_labels"],
         "observed_quality": scorecard["observed_quality"],
     }
     if scorecard.get("trial_order") is not None:

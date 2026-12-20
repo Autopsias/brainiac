@@ -28,6 +28,19 @@ def _load_navigation_notes(vault: Path) -> list[dict[str, Any]]:
     return notes
 
 
+def _write_if_changed(path: Path, text: str) -> bool:
+    """Write ``text`` to ``path`` only when bytes differ so unchanged hourly runs
+    keep mtime and index state intact."""
+    data = text.encode("utf-8")
+    try:
+        if path.is_file() and path.read_bytes() == data:
+            return False
+    except OSError:
+        pass
+    path.write_bytes(data)
+    return True
+
+
 def _write_navigation_backlinks(
     brain_dir: Path, notes: list[dict[str, Any]],
 ) -> int:
@@ -54,13 +67,13 @@ def _write_navigation_backlinks(
             lines.append(f"- [[{source}|{title_by_id.get(source, source)}]]")
         lines.append("")
     brain_dir.mkdir(parents=True, exist_ok=True)
-    (brain_dir / "backlinks.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _write_if_changed(brain_dir / "backlinks.md", "\n".join(lines) + "\n")
     return len(backlinks)
 
 
 def _write_navigation_catalogs(
     brain_dir: Path, notes: list[dict[str, Any]],
-) -> dict[str, int]:
+) -> tuple[dict[str, int], int]:
     by_zone: dict[str, list[dict[str, Any]]] = {zone: [] for zone in _PARA_ZONES}
     for note in notes:
         if note["zone"] != "brain":
@@ -68,6 +81,7 @@ def _write_navigation_catalogs(
         relative = note["path"].relative_to(brain_dir).parts
         if len(relative) > 1 and relative[0] in by_zone:
             by_zone[relative[0]].append(note)
+    changed = 0
     for zone in _PARA_ZONES:
         zone_dir = brain_dir / zone
         zone_dir.mkdir(parents=True, exist_ok=True)
@@ -93,8 +107,9 @@ def _write_navigation_catalogs(
                 f"{meta.get('type', '')} | {meta.get('updated', '')} | {meta.get('classification', '')} |"
             )
         catalog.append("")
-        (zone_dir / "catalog.md").write_text("\n".join(catalog) + "\n", encoding="utf-8")
-    return {zone: len(by_zone[zone]) for zone in _PARA_ZONES}
+        if _write_if_changed(zone_dir / "catalog.md", "\n".join(catalog) + "\n"):
+            changed += 1
+    return {zone: len(by_zone[zone]) for zone in _PARA_ZONES}, changed
 
 
 def refresh_navigation(vault: Path) -> dict[str, Any]:
@@ -106,6 +121,10 @@ def refresh_navigation(vault: Path) -> dict[str, Any]:
     brain_dir = vault / "brain"
     notes = _load_navigation_notes(vault)
     backlink_targets = _write_navigation_backlinks(brain_dir, notes)
-    catalog_counts = _write_navigation_catalogs(brain_dir, notes)
-    return {"backlink_targets": backlink_targets, "catalog_counts": catalog_counts}
+    catalog_counts, catalogs_changed = _write_navigation_catalogs(brain_dir, notes)
+    return {
+        "backlink_targets": backlink_targets,
+        "catalog_counts": catalog_counts,
+        "catalogs_changed": catalogs_changed,
+    }
 

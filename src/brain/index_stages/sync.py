@@ -156,8 +156,14 @@ def _rebase_moved_notes(
     index: Any,
     on_disk: dict[str, Note],
     local_indexed: dict[str, tuple[int, str, str]],
+    *,
+    floor_by_path: dict[str, str] | None = None,
+    vault: Path | None = None,
 ) -> int:
-    """Rebase content-identical moves before path-keyed reconciliation."""
+    """Rebase content-identical moves before path-keyed reconciliation, skipping
+    any destination whose classification floor is stricter than the moved note."""
+    from ..classification import normalize, rank
+
     gone: dict[str, list[tuple[str, int, str]]] = {}
     for path, (note_rowid, content_hash, tier) in local_indexed.items():
         if path not in on_disk and content_hash:
@@ -166,6 +172,10 @@ def _rebase_moved_notes(
     for path, note in on_disk.items():
         if path in local_indexed:
             continue
+        if floor_by_path and vault is not None:
+            dest_floor = floor_by_path.get(_chain_key(path, vault))
+            if dest_floor and rank(normalize(dest_floor)) > rank(normalize(note.classification)):
+                continue
         candidates = gone.get(note.content_hash)
         if not candidates:
             continue
@@ -177,15 +187,71 @@ def _rebase_moved_notes(
     return rebased
 
 
+def _indexed_rows_by_id(index: Any) -> dict[str, list[tuple[int, str, str]]]:
+    """Group every indexed note row by id so duplicate-id rows cannot hide a
+    stricter classification floor based on SQLite row order."""
+    by_id: dict[str, list[tuple[int, str, str]]] = {}
+    for row in index.conn.execute(
+        "SELECT id, rowid, path, classification FROM notes"
+    ).fetchall():
+        note_id = row[0]
+        if not note_id:
+            continue
+        by_id.setdefault(str(note_id), []).append(
+            (int(row[1]), str(row[2]), row[3] or "")
+        )
+    return by_id
+
+
+def _protected_stale_paths(
+    on_disk: dict[str, Note],
+    local_indexed: dict[str, tuple[int, str, str]],
+    indexed_rows_by_id: dict[str, list[tuple[int, str, str]]],
+    *,
+    vault: Path,
+    signed_hashes: dict[str, str] | None,
+    dispositions: dict[str, dict] | None,
+) -> set[str]:
+    """Paths gone from disk whose note id moved onto a new or existing indexed
+    path with an unexplained downgrade — keep every stale row that establishes
+    the stricter classification floor intact."""
+    from ..classification import rank
+
+    protected: set[str] = set()
+    for path, note in on_disk.items():
+        if path in local_indexed and local_indexed[path][1] == note.content_hash:
+            continue
+        rows = indexed_rows_by_id.get(note.id)
+        if not rows:
+            continue
+        tiers = [tier for _rowid, _prior_path, tier in rows]
+        if path in local_indexed:
+            tiers.append(local_indexed[path][2])
+        effective_old = _strictest_tier(tiers)
+        if effective_old is None or not _refused_downgrade(
+            path, note, effective_old, vault=vault,
+            signed_hashes=signed_hashes, dispositions=dispositions,
+        ):
+            continue
+        new_rank = rank(note.classification)
+        for _prior_rowid, prior_path, prior_tier in rows:
+            if prior_path not in on_disk and rank(prior_tier) > new_rank:
+                protected.add(prior_path)
+    return protected
+
+
 def _delete_stale_notes(
     index: Any,
     on_disk: dict[str, Note],
     local_indexed: dict[str, tuple[int, str, str]],
+    *,
+    protected_paths: set[str] | None = None,
 ) -> int:
     """Propagate deletes before inserts can encounter same-id renames."""
     deleted = 0
+    keep = protected_paths or set()
     for path, (note_rowid, _content_hash, _tier) in local_indexed.items():
-        if path not in on_disk:
+        if path not in on_disk and path not in keep:
             index._delete_note(note_rowid)
             deleted += 1
     return deleted
@@ -225,13 +291,14 @@ def _refused_downgrade(
     through the audited write path. Unrecognised/missing labels are never
     refused here: read-time default-deny normalization already fail-closes
     them to MNPI, which is the restrictive direction."""
-    from ..classification import RANK, rank
+    from ..classification import rank
 
-    old_rank = RANK.get(old_tier)
-    # The read filter's ranking, so a padded " Public" is Public (a rebuild's
-    # kept label must not be released by one); unknown/missing ranks MNPI.
+    # The read filter's ranking on BOTH sides: an unknown/empty old tier reads
+    # as MNPI, so lowering it out-of-band to Public is a downgrade too, and a
+    # padded " Public" is Public.
+    old_rank = rank(old_tier)
     new_rank = rank(note.classification)
-    if old_rank is None or new_rank >= old_rank:
+    if new_rank >= old_rank:
         return False
     rel = _chain_key(path, vault)
     return not _bytes_are_audited(
@@ -287,6 +354,303 @@ def _bytes_are_audited(
     return False
 
 
+def _prior_tier_for_update(
+    old_tier: str,
+    note_id: str,
+    prior_tiers: dict[str, str],
+) -> str:
+    from ..classification import normalize
+
+    strictest = _strictest_tier((old_tier, prior_tiers.get(note_id)))
+    return strictest if strictest is not None else normalize(old_tier)
+
+
+def _refusal_record(
+    path: str,
+    old_tier: str,
+    new_tier: str,
+    vault: Path,
+    *,
+    reason: str = "unexplained-downgrade",
+) -> dict[str, str]:
+    from ..classification import normalize
+
+    return {
+        "path": _chain_key(path, vault),
+        "from": normalize(old_tier),
+        "to": new_tier or "(unlabelled)",
+        "reason": reason,
+    }
+
+
+class _LiveRows:
+    """Live rowid <-> (path, id, normalized tier) view kept in sync during upsert."""
+
+    def __init__(self, index: Any) -> None:
+        from ..classification import normalize
+
+        self._index = index
+        self.rowid_to_id: dict[int, str] = {}
+        self.rowid_to_path: dict[int, str] = {}
+        self.rowid_to_tier: dict[int, str] = {}
+        self.id_to_rowids: dict[str, set[int]] = {}
+        self.path_to_rowid: dict[str, int] = {}
+        self.path_to_id: dict[str, str] = {}
+        max_rowid = 0
+        for row in index.conn.execute(
+            "SELECT rowid, id, path, classification FROM notes"
+        ).fetchall():
+            rid = int(row[0])
+            nid = str(row[1] or "")
+            path = str(row[2] or "")
+            tier = normalize(row[3] or "")
+            if rid > max_rowid:
+                max_rowid = rid
+            self.rowid_to_id[rid] = nid
+            self.rowid_to_path[rid] = path
+            self.rowid_to_tier[rid] = tier
+            self.id_to_rowids.setdefault(nid, set()).add(rid)
+            if path:
+                self.path_to_rowid[path] = rid
+                self.path_to_id[path] = nid
+        self._next_rowid = max(max_rowid + 1, int(index._next_rowid("notes")))
+
+    def alloc_rowid(self) -> int:
+        rid = self._next_rowid
+        self._next_rowid += 1
+        return rid
+
+    def drop_rowid(self, rid: int) -> None:
+        if rid not in self.rowid_to_id:
+            return
+        self._index._delete_note(rid)
+        old_id = self.rowid_to_id.pop(rid)
+        old_path = self.rowid_to_path.pop(rid, "")
+        self.rowid_to_tier.pop(rid, None)
+        if old_path and self.path_to_rowid.get(old_path) == rid:
+            del self.path_to_rowid[old_path]
+        bucket = self.id_to_rowids.get(old_id)
+        if bucket is not None:
+            bucket.discard(rid)
+            if not bucket:
+                del self.id_to_rowids[old_id]
+
+    def drop_path(self, path: str) -> int | None:
+        rid = self.path_to_rowid.get(path)
+        if rid is None:
+            return None
+        self.drop_rowid(rid)
+        return rid
+
+    def drop_id(self, note_id: str) -> None:
+        for rid in list(self.id_to_rowids.get(note_id, ())):
+            self.drop_rowid(rid)
+
+    def record(self, rid: int, path: str, note_id: str, tier: str) -> None:
+        from ..classification import normalize
+
+        self.rowid_to_id[rid] = note_id
+        self.rowid_to_path[rid] = path
+        self.rowid_to_tier[rid] = normalize(tier)
+        self.path_to_rowid[path] = rid
+        self.id_to_rowids.setdefault(note_id, set()).add(rid)
+
+    def has_floor(self, note_id: str, floor_tier: str) -> bool:
+        from ..classification import rank
+
+        floor_rank = rank(floor_tier)
+        return any(
+            rank(self.rowid_to_tier.get(rid, "")) >= floor_rank
+            for rid in self.id_to_rowids.get(note_id, ())
+        )
+
+
+from .floors import (  # noqa: F401
+    _FLOOR_TABLE_DDL,
+    _strictest_tier,
+    classification_floors_ledger_path,
+    load_classification_floors,
+    load_classification_floors_ledger,
+    save_classification_floors,
+    save_classification_floors_ledger,
+)
+
+
+def _seed_floors_from_notes(
+    index: Any,
+    vault: Path,
+    floor_by_id: dict[str, str],
+    floor_by_path: dict[str, str],
+) -> dict[str, str]:
+    """Merge live ``notes`` rows into the floor maps and return ``path -> id``."""
+    old_path_to_id: dict[str, str] = {}
+    for row in index.conn.execute(
+        "SELECT path, id, classification FROM notes"
+    ).fetchall():
+        raw_path = str(row[0] or "")
+        nid = str(row[1] or "")
+        tier = row[2] if row[2] is not None else ""
+        if raw_path:
+            if nid:
+                old_path_to_id[raw_path] = nid
+            rel = _chain_key(raw_path, vault)
+            strictest_p = _strictest_tier((floor_by_path.get(rel), tier))
+            if strictest_p is not None:
+                floor_by_path[rel] = strictest_p
+        if nid:
+            strictest_id = _strictest_tier((floor_by_id.get(nid), tier))
+            if strictest_id is not None:
+                floor_by_id[nid] = strictest_id
+    return old_path_to_id
+
+
+def _admissible_max_rank(
+    all_on_disk: dict[str, Note],
+    refused_by_path: dict[str, dict[str, str]],
+) -> dict[str, int]:
+    from ..classification import rank
+
+    out: dict[str, int] = {}
+    for path, note in all_on_disk.items():
+        if path in refused_by_path:
+            continue
+        r = rank(note.classification)
+        if r > out.get(note.id, -1):
+            out[note.id] = r
+    return out
+
+
+def _plan_reassignment_refusals(
+    candidates: list[tuple[str, Note]],
+    all_on_disk: dict[str, Note],
+    refused_by_path: dict[str, dict[str, str]],
+    *,
+    floor_by_id: dict[str, str],
+    floor_by_path: dict[str, str],
+    old_path_to_id: dict[str, str],
+    vault: Path,
+    signed_hashes: dict[str, str] | None,
+    dispositions: dict[str, dict] | None,
+) -> None:
+    """Fixed-point Phase 2: refuse unaudited in-place ID reassignments when no
+    admissible note preserves the replaced ID at its classification floor."""
+    from ..classification import rank
+
+    if signed_hashes is None:
+        return
+    public_rank = rank("Public")
+    while True:
+        admissible_max = _admissible_max_rank(all_on_disk, refused_by_path)
+        changed = False
+        for path, note in candidates:
+            if path in refused_by_path:
+                continue
+            old_id = old_path_to_id.get(path)
+            if not old_id or old_id == note.id:
+                continue
+            rel = _chain_key(path, vault)
+            old_floor = _strictest_tier((floor_by_path.get(rel), floor_by_id.get(old_id)))
+            if old_floor is None or rank(old_floor) <= public_rank:
+                continue
+            if admissible_max.get(old_id, -1) >= rank(old_floor):
+                continue
+            if _bytes_are_audited(note, rel, signed_hashes=signed_hashes, dispositions=dispositions):
+                continue
+            rec = _refusal_record(
+                path, old_floor, note.classification, vault,
+                reason="unexplained-id-reassignment",
+            )
+            rec["_old_id"] = old_id
+            refused_by_path[path] = rec
+            changed = True
+        if not changed:
+            break
+
+
+def plan_downgrade_guards(
+    candidates: list[tuple[str, Note]],
+    all_on_disk: dict[str, Note],
+    *,
+    floor_by_id: dict[str, str],
+    floor_by_path: dict[str, str],
+    old_path_to_id: dict[str, str],
+    vault: Path,
+    signed_hashes: dict[str, str] | None,
+    dispositions: dict[str, dict] | None,
+) -> dict[str, dict[str, str]]:
+    """Unified two-phase downgrade and ID-reassignment planner shared by sync
+    and rebuild. Phase 1 checks every candidate against the strictest persisted
+    (path, id) floor; Phase 2 checks unaudited in-place ID reassignments using
+    only Phase-1 admissible notes, iterated to a fixed point."""
+    refused_by_path: dict[str, dict[str, str]] = {}
+    for path, note in candidates:
+        rel = _chain_key(path, vault)
+        effective_floor = _strictest_tier((floor_by_path.get(rel), floor_by_id.get(note.id)))
+        if effective_floor is not None and _refused_downgrade(
+            path, note, effective_floor, vault=vault,
+            signed_hashes=signed_hashes, dispositions=dispositions,
+        ):
+            refused_by_path[path] = _refusal_record(
+                path, effective_floor, note.classification, vault,
+            )
+    _plan_reassignment_refusals(
+        candidates, all_on_disk, refused_by_path,
+        floor_by_id=floor_by_id, floor_by_path=floor_by_path,
+        old_path_to_id=old_path_to_id, vault=vault,
+        signed_hashes=signed_hashes, dispositions=dispositions,
+    )
+    return refused_by_path
+
+
+def update_classification_floors(
+    admissible_changed: list[tuple[str, Note]],
+    admissible_unchanged: list[tuple[str, Note]],
+    *,
+    floor_by_id: dict[str, str],
+    floor_by_path: dict[str, str],
+    vault: Path,
+    signed_hashes: dict[str, str] | None,
+    dispositions: dict[str, dict] | None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Advance floor records for admissible notes without dropping floors of
+    refused or deleted notes; lower a floor only for audited/triaged bytes."""
+    from ..classification import normalize
+
+    next_by_id = dict(floor_by_id)
+    next_by_path = dict(floor_by_path)
+    admissible_id_max: dict[str, str] = {}
+    for _path, note in (*admissible_changed, *admissible_unchanged):
+        strictest = _strictest_tier((admissible_id_max.get(note.id), note.classification))
+        if strictest is not None:
+            admissible_id_max[note.id] = strictest
+    for path, note in admissible_unchanged:
+        rel = _chain_key(path, vault)
+        norm = normalize(note.classification)
+        next_by_path[rel] = _strictest_tier((next_by_path.get(rel), norm)) or norm
+        next_by_id[note.id] = _strictest_tier((next_by_id.get(note.id), norm)) or norm
+    for path, note in admissible_changed:
+        rel = _chain_key(path, vault)
+        norm = normalize(note.classification)
+        if _bytes_are_audited(note, rel, signed_hashes=signed_hashes, dispositions=dispositions):
+            next_by_path[rel] = norm
+            next_by_id[note.id] = admissible_id_max.get(note.id, norm)
+        else:
+            next_by_path[rel] = _strictest_tier((next_by_path.get(rel), norm)) or norm
+            next_by_id[note.id] = _strictest_tier((next_by_id.get(note.id), norm)) or norm
+    return next_by_id, next_by_path
+
+
+def _initial_prior_tiers(
+    indexed_rows_by_id: dict[str, list[tuple[int, str, str]]] | None,
+) -> dict[str, str]:
+    prior_tiers: dict[str, str] = {}
+    for note_id, rows in (indexed_rows_by_id or {}).items():
+        strictest = _strictest_tier(tier for _rowid, _path, tier in rows)
+        if strictest is not None:
+            prior_tiers[note_id] = strictest
+    return prior_tiers
+
+
 def _upsert_notes(
     index: Any,
     on_disk: dict[str, Note],
@@ -294,50 +658,122 @@ def _upsert_notes(
     *,
     json_mode: bool,
     vault: Path,
+    indexed_rows_by_id: dict[str, list[tuple[int, str, str]]] | None = None,
     signed_hashes: dict[str, str] | None = None,
     dispositions: dict[str, dict] | None = None,
+    floor_by_id: dict[str, str] | None = None,
+    floor_by_path: dict[str, str] | None = None,
+    old_path_to_id: dict[str, str] | None = None,
 ) -> tuple[int, int, int, list[dict]]:
-    indexed_ids = {
-        row[0]: int(row[1])
-        for row in index.conn.execute("SELECT id, rowid FROM notes").fetchall()
-    }
+    if floor_by_id is None or floor_by_path is None:
+        loaded_id, loaded_path = load_classification_floors(index.conn)
+        floor_by_id = dict(loaded_id) if floor_by_id is None else dict(floor_by_id)
+        floor_by_path = dict(loaded_path) if floor_by_path is None else dict(floor_by_path)
+    else:
+        floor_by_id = dict(floor_by_id)
+        floor_by_path = dict(floor_by_path)
+    seeded_path_to_id = _seed_floors_from_notes(index, vault, floor_by_id, floor_by_path)
+    if old_path_to_id is None:
+        old_path_to_id = seeded_path_to_id
+    for nid, tier in _initial_prior_tiers(indexed_rows_by_id).items():
+        strictest = _strictest_tier((floor_by_id.get(nid), tier))
+        if strictest is not None:
+            floor_by_id[nid] = strictest
+
+    candidates = [
+        (path, note) for path, note in on_disk.items()
+        if path not in local_indexed or local_indexed[path][1] != note.content_hash
+    ]
+    refused_by_path = plan_downgrade_guards(
+        candidates, on_disk,
+        floor_by_id=floor_by_id, floor_by_path=floor_by_path,
+        old_path_to_id=old_path_to_id, vault=vault,
+        signed_hashes=signed_hashes, dispositions=dispositions,
+    )
+
+    live = _LiveRows(index)
     reporter = ProgressReporter("sync", len(on_disk), json_mode=json_mode)
     chunk_rowid = index._next_rowid("chunks")
     added = updated = unchanged = 0
     refused: list[dict] = []
+    admissible_changed: list[tuple[str, Note]] = []
+    admissible_unchanged: list[tuple[str, Note]] = []
+
     for number, (path, note) in enumerate(on_disk.items(), start=1):
+        rec = refused_by_path.get(path)
+        if rec is not None:
+            refused.append({k: v for k, v in rec.items() if not k.startswith("_")})
+            reporter.update(number)
+            continue
         if path not in local_indexed:
-            if note.id in indexed_ids:
-                index._delete_note(indexed_ids.pop(note.id))
-            note_rowid = index._next_rowid("notes")
+            live.drop_id(note.id)
+            note_rowid = live.alloc_rowid()
             chunk_rowid = index._insert_note(note, note_rowid, chunk_rowid)
+            live.record(note_rowid, path, note.id, note.classification)
+            admissible_changed.append((path, note))
             added += 1
         elif local_indexed[path][1] != note.content_hash:
-            old_rowid, _old_hash, old_tier = local_indexed[path]
-            if _refused_downgrade(
-                path, note, old_tier, vault=vault,
-                signed_hashes=signed_hashes, dispositions=dispositions,
-            ):
-                # The index keeps the last committed state (the signed one);
-                # the refused note still counts as UNEXPLAINED drift for
-                # verify-audit/doctor, which is where the owner triages it.
-                # The path is reported in the chain's relative spelling —
-                # the one verify-audit and the disposition file use.
-                refused.append({
-                    "path": _chain_key(path, vault),
-                    "from": old_tier or "(unlabelled)",
-                    "to": note.classification or "(unlabelled)",
-                    "reason": "unexplained-downgrade",
-                })
-                reporter.update(number)
-                continue
-            index._delete_note(old_rowid)
-            chunk_rowid = index._insert_note(note, old_rowid, chunk_rowid)
+            freed = live.drop_path(path)
+            live.drop_id(note.id)
+            note_rowid = freed if freed is not None else live.alloc_rowid()
+            chunk_rowid = index._insert_note(note, note_rowid, chunk_rowid)
+            live.record(note_rowid, path, note.id, note.classification)
+            admissible_changed.append((path, note))
             updated += 1
         else:
+            admissible_unchanged.append((path, note))
             unchanged += 1
         reporter.update(number)
+
+    next_by_id, next_by_path = update_classification_floors(
+        admissible_changed, admissible_unchanged,
+        floor_by_id=floor_by_id, floor_by_path=floor_by_path,
+        vault=vault, signed_hashes=signed_hashes, dispositions=dispositions,
+    )
+    _apply_durable_conflict_floors(
+        index, on_disk, vault=vault, next_by_id=next_by_id, next_by_path=next_by_path,
+    )
+    save_classification_floors(index.conn, next_by_id, next_by_path)
     return added, updated, unchanged, refused
+
+
+def _apply_durable_conflict_floors(
+    index: Any,
+    on_disk: dict[str, Note],
+    *,
+    vault: Path,
+    next_by_id: dict[str, str],
+    next_by_path: dict[str, str],
+) -> None:
+    """Enforce host-controlled durable tier conflicts on indexed rows and floors.
+
+    Historical originals are never rewritten on disk, so their signed bytes
+    pass ``_bytes_are_audited``; durable conflicts must therefore override both
+    the indexed row's ``classification`` and the persisted floor maps.
+    """
+    from ..classification import rank
+    from ..runtime.tier_conflicts import effective_conflict_floors
+
+    c_id, c_path = effective_conflict_floors(vault)
+    if not c_id and not c_path:
+        return
+    for nid, tier in c_id.items():
+        next_by_id[nid] = _strictest_tier((next_by_id.get(nid), tier)) or tier
+    for rel, tier in c_path.items():
+        next_by_path[rel] = _strictest_tier((next_by_path.get(rel), tier)) or tier
+    for path, note in on_disk.items():
+        rel = _chain_key(path, vault)
+        ctier = _strictest_tier((c_id.get(note.id), c_path.get(rel)))
+        if ctier is None:
+            continue
+        row = index.conn.execute(
+            "SELECT rowid, classification FROM notes WHERE path = ?", (path,)
+        ).fetchone()
+        if row and rank(row[1]) < rank(ctier):
+            index.conn.execute(
+                "UPDATE notes SET classification = ?, content_hash = '' WHERE rowid = ?",
+                (ctier, row[0]),
+            )
 
 
 def _project_concealment(
@@ -419,18 +855,38 @@ def _do_sync(
     dispositions: dict[str, dict] | None = None,
 ) -> tuple[dict[str, int], list[dict]]:
     """Run every mutation stage inside one CC-01 transaction."""
+    from ..runtime.tier_conflicts import recover_conflict_journal
+
+    recover_conflict_journal(vault, index=index)
     index.conn.execute("BEGIN IMMEDIATE")
     local_indexed = dict(indexed)
     counts = SyncCounts()
-    counts.rebased = _rebase_moved_notes(index, on_disk, local_indexed)
-    counts.deleted = _delete_stale_notes(index, on_disk, local_indexed)
+    floor_by_id, floor_by_path = load_classification_floors(index.conn)
+    counts.rebased = _rebase_moved_notes(
+        index, on_disk, local_indexed, floor_by_path=floor_by_path, vault=vault,
+    )
+    old_path_to_id = _seed_floors_from_notes(index, vault, floor_by_id, floor_by_path)
+    indexed_rows_by_id = _indexed_rows_by_id(index)
+    protected = _protected_stale_paths(
+        on_disk, local_indexed, indexed_rows_by_id,
+        vault=vault, signed_hashes=signed_hashes, dispositions=dispositions,
+    )
+    counts.deleted = _delete_stale_notes(
+        index, on_disk, local_indexed, protected_paths=protected,
+    )
     counts.added, counts.updated, counts.unchanged, refused = _upsert_notes(
         index, on_disk, local_indexed, json_mode=json_mode, vault=vault,
+        indexed_rows_by_id=indexed_rows_by_id,
         signed_hashes=signed_hashes, dispositions=dispositions,
+        floor_by_id=floor_by_id, floor_by_path=floor_by_path,
+        old_path_to_id=old_path_to_id,
     )
     _project_concealment(index, on_disk)
     _commit_vault_fingerprint(index, vault)
     index.conn.commit()
+    save_classification_floors_ledger(
+        index.db_path, *load_classification_floors(index.conn)
+    )
     return counts.as_dict(), refused
 
 

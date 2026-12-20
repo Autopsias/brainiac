@@ -179,6 +179,7 @@ def known_read(brain_bin: Optional[Path], run: Runner, *, vault: Optional[str],
         search_ok, semantic, hit = _search_probe(brain_bin, run, base, target)
     if not search_ok or target is None:
         return {**out, "ok": False, "reason": "the search for the known note failed"}
+    assert target is not None
     out.update(note_id=target["note_id"], query=target["query"],
                found=hit is not None, semantic=semantic, model_checked=semantic)
     if hit is None:

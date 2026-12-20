@@ -57,8 +57,12 @@ owner-declared supersession (SUP-01):
              inbox/_deliverables/<project>/ (staged as an owner question,
              Internal at most — else use `brain supersede`; failures report
              `supersede_declared_failed`)
-  brain-mcp: `supersede` (visibility + relatedness guarded, else proposed) /
-             `unsupersede` (host-only CLI: `brain supersede` / `brain unsupersede`)
+  brain-mcp: `supersede` (mutation; visibility + relatedness guarded, else
+             proposed; drop-lane successors refused) / `unsupersede` (always
+             refused on broker — run `brain unsupersede` on the host CLI).
+             Host profile `$BRAIN_MCP_PROFILE=interactive|read_only` controls
+             whether mutation tools (`capture`, `supersede`, `unsupersede`)
+             are exposed.
 
 egress filter (deny-by-default below cap):
   tiers low->high: Public < Internal < Confidential < Restricted < MNPI

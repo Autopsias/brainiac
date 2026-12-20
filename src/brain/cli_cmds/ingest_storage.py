@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from .. import classification as cls
 from . import _common as shared
@@ -11,10 +12,185 @@ _emit = shared._emit
 _filter_dicts = shared._filter_dicts
 
 
-def _run_ingest(args, ctx) -> int:
-    core = ctx.core
+def _index_duplicate_rows_and_floors(core, existing_id: str, rel: str):
+    """Read protected index rows and persisted floors for ``existing_id``."""
+    from ..index_stages.sync import load_classification_floors
+
+    index = getattr(core, "index", None)
+    conn = getattr(index, "conn", None) if index is not None else None
+    if conn is None or not callable(getattr(conn, "execute", None)):
+        return None
     try:
-        res = core.ingest_dropzone(dry_run=args.dry_run)
+        rows = conn.execute(
+            "SELECT classification, path, content_hash FROM notes WHERE id=?",
+            (existing_id,),
+        ).fetchall()
+        floor_by_id, floor_by_path = load_classification_floors(conn)
+    except Exception:  # noqa: BLE001 — fail closed on index lookup failure
+        return None
+    floors = [t for t in (floor_by_id.get(existing_id), floor_by_path.get(rel)) if t]
+    return rows, floors
+
+
+def _disk_duplicate_state(vault, rel: str) -> tuple[str, str] | None:
+    """Return ``(declared_tier, content_sha256)`` for ``rel`` on disk, or None."""
+    from pathlib import Path
+
+    from .. import frontmatter as fm
+    from .._support.containment import contained_in
+    from ..notes import sha256_text
+
+    vpath = Path(vault)
+    target = vpath / rel
+    if not contained_in(target, vpath / "raw") or not target.is_file():
+        return None
+    try:
+        text = target.read_text(encoding="utf-8")
+        meta, _ = fm.parse_text(text)
+    except (OSError, UnicodeDecodeError):
+        return None
+    raw_tier = meta.get("classification")
+    if not isinstance(raw_tier, str) or raw_tier.strip() not in cls.RANK:
+        return None
+    return raw_tier.strip(), sha256_text(text)
+
+
+def _protected_existing_classification(
+    core, existing_id: str, *, claimed_tier: str | None = None,
+) -> str:
+    """Resolve a duplicate note's classification through the protected index.
+
+    Fails closed to ``DEFAULT_DENY_TIER`` (MNPI) on unresolved lookup, path
+    mismatch, unaudited raw-file edit/drift, or tier mismatch."""
+    from ..index_stages.sync import _chain_key, _strictest_tier
+
+    if not existing_id or not getattr(core, "vault", None):
+        return cls.DEFAULT_DENY_TIER
+    rel = f"raw/{existing_id}.md"
+    loaded = _index_duplicate_rows_and_floors(core, existing_id, rel)
+    if loaded is None:
+        return cls.DEFAULT_DENY_TIER
+    rows, floors = loaded
+    if not rows:
+        return cls.DEFAULT_DENY_TIER
+    if any(_chain_key(str(r[1] or ""), core.vault) != rel for r in rows):
+        return cls.DEFAULT_DENY_TIER
+    idx_tier = _strictest_tier([*(r[0] for r in rows), *floors])
+    if idx_tier is None:
+        return cls.DEFAULT_DENY_TIER
+    disk = _disk_duplicate_state(core.vault, rel)
+    if disk is None:
+        return cls.DEFAULT_DENY_TIER
+    disk_tier, disk_digest = disk
+    if cls.normalize(disk_tier) != idx_tier:
+        return cls.DEFAULT_DENY_TIER
+    if any(not str(r[2] or "") or str(r[2]) != disk_digest for r in rows):
+        return cls.DEFAULT_DENY_TIER
+    if claimed_tier is not None and cls.normalize(claimed_tier) != idx_tier:
+        return cls.DEFAULT_DENY_TIER
+    return idx_tier
+
+
+def _provider_limits_from_args(args) -> dict[str, int] | None:
+    mapping = {
+        "max_file_bytes": getattr(args, "provider_max_bytes", None),
+        "max_decompressed_bytes": getattr(args, "provider_max_decompressed_bytes", None),
+        "max_batch_items": getattr(args, "provider_max_batch_items", None),
+        "max_batch_bytes": getattr(args, "provider_max_batch_bytes", None),
+    }
+    present = {k: v for k, v in mapping.items() if v is not None}
+    return present or None
+
+
+def _redact_inaccessible_receipt_ids(res: dict, vault: Path, principal, core) -> None:
+    """Remove any receipt identifier the caller's principal is not authorized to read."""
+    from ..ingest.receipt_store import is_receipt_accessible
+
+    for bucket in (
+        "processed",
+        "duplicates",
+        "quarantined",
+        "skipped",
+        "renditions",
+        "claimed",
+        "rejected",
+    ):
+        items = res.get(bucket)
+        if not isinstance(items, list):
+            continue
+        for entry in items:
+            if isinstance(entry, dict) and "receipt_id" in entry:
+                rid = entry.get("receipt_id")
+                if not (rid and is_receipt_accessible(vault, str(rid), principal, core=core)):
+                    entry.pop("receipt_id", None)
+    if isinstance(res.get("staged_receipts"), list):
+        res["staged_receipts"] = [
+            rid
+            for rid in res["staged_receipts"]
+            if rid and is_receipt_accessible(vault, str(rid), principal, core=core)
+        ]
+
+
+def _run_ingest(args, ctx) -> int:
+    if getattr(args, "intake_dir", None) is not None or getattr(args, "submit", None):
+        return _run_local_intake(args, ctx)
+    if (
+        getattr(args, "receipt_id", None) is not None
+        or getattr(args, "reconcile_receipts", False)
+        or getattr(args, "expire_receipts", False)
+    ):
+        return _run_ingest_receipt_ops(args, ctx)
+    core = ctx.core
+    files_to_stage = list(getattr(args, "file", None) or [])
+    provider_limits = _provider_limits_from_args(args)
+    requested_tier = getattr(args, "max_tier", None) or cls.DEFAULT_MAX_TIER
+    caller_max_tier = (
+        cls.DEFAULT_MAX_TIER
+        if cls.rank(requested_tier) > cls.rank(cls.DEFAULT_MAX_TIER)
+        else requested_tier
+    )
+    caller_principal = None
+    try:
+        from ..ingest.receipts import default_host_principal
+
+        caller_principal = default_host_principal(
+            role=getattr(core, "role", None) or "host",
+            max_tier=caller_max_tier,
+            client_scope=getattr(args, "client_scope", "interactive"),
+        )
+        if files_to_stage and not args.dry_run:
+            from ..deliverables import drop_lane
+            from ..ingest.pipeline import run_ingest
+            from ..ingest.receipts import stage_file_for_ingest
+
+            core._require_host("ingest the drop zone")
+            if caller_principal is None:
+                raise PermissionError("caller identity unavailable")
+            batch_state = {"items": 0, "bytes": 0}
+            staged = [
+                stage_file_for_ingest(
+                    core.vault,
+                    fpath,
+                    principal=caller_principal,
+                    destination=getattr(args, "destination", "inbox"),
+                    operation="ingest_immediate",
+                    provider_limits=provider_limits,
+                    batch_state=batch_state,
+                    core=core,
+                )
+                for fpath in files_to_stage
+            ]
+            res = run_ingest(
+                core,
+                dry_run=False,
+                lane=drop_lane,
+                principal=caller_principal,
+                operation="ingest_immediate",
+                provider_limits=provider_limits,
+            )
+            res["staged_receipts"] = [r["receipt_id"] for r in staged]
+        else:
+            res = core.ingest_dropzone(dry_run=args.dry_run)
     except Exception as exc:  # RoleError -> fail closed, zero side effects  # noqa: BLE001 — fail closed: prints the refusal and returns 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
@@ -30,7 +206,7 @@ def _run_ingest(args, ctx) -> int:
         surfaced, egress_report = _filter_dicts(
             res["processed"],  # each entry already carries its real
             # promoted-note classification (pipeline.py)
-            cls.DEFAULT_MAX_TIER,
+            caller_max_tier,
         )
         res["processed"] = surfaced
         res["egress"] = egress_report
@@ -38,11 +214,24 @@ def _run_ingest(args, ctx) -> int:
     # above max tier) via `existing_id`/`classification` — C8 only routed
     # "processed" through the gate, leaving this sub-list to bypass it.
     if not args.dry_run and res.get("duplicates"):
+        gated_dups = [
+            {
+                **entry,
+                "classification": _protected_existing_classification(
+                    core,
+                    str(entry.get("existing_id") or ""),
+                    claimed_tier=entry.get("classification"),
+                ),
+            }
+            for entry in res["duplicates"]
+        ]
         dup_surfaced, dup_egress = _filter_dicts(
-            res["duplicates"], cls.DEFAULT_MAX_TIER
+            gated_dups, caller_max_tier
         )
         res["duplicates"] = dup_surfaced
         res["duplicates_egress"] = dup_egress
+    if not args.dry_run:
+        _redact_inaccessible_receipt_ids(res, core.vault, caller_principal, core)
     if args.json:
         _emit(res, True)
     else:
@@ -76,12 +265,30 @@ def _run_ingest_transcript(args, ctx) -> int:
             args.json,
         )
         return 3
-    # Egress (ADR-0003 Ruling 8, mirrors `ingest`): a fresh promotion's
-    # result carries a real note id + classification, so it joins the
-    # content-returning surface even though it is a single dict, not a
-    # list — reuse the same gate via a one-element wrap.
-    if res.get("ok") and not res.get("duplicate") and res.get("id"):
-        surfaced, egress_report = _filter_dicts([res], cls.DEFAULT_MAX_TIER)
+    # Egress (ADR-0003 Ruling 8, mirrors `ingest`): both fresh promotions and
+    # duplicate reports carry real note ids (`id` or `existing_id`), so both
+    # route through the single egress chokepoint before emission.
+    max_tier = getattr(args, "max_tier", None) or cls.DEFAULT_MAX_TIER
+    if res.get("ok") and res.get("duplicate") and res.get("existing_id"):
+        existing_tier = _protected_existing_classification(
+            core, str(res["existing_id"])
+        )
+        surfaced, egress_report = _filter_dicts(
+            [{**res, "classification": existing_tier}], max_tier
+        )
+        res = (
+            surfaced[0]
+            if surfaced
+            else {
+                "ok": True,
+                "duplicate": True,
+                "withheld": True,
+                "reason": "above max-tier",
+            }
+        )
+        res["egress"] = egress_report
+    elif res.get("ok") and not res.get("duplicate") and res.get("id"):
+        surfaced, egress_report = _filter_dicts([res], max_tier)
         res = (
             surfaced[0] if surfaced else {"withheld": True, "reason": "above max-tier"}
         )
@@ -91,6 +298,8 @@ def _run_ingest_transcript(args, ctx) -> int:
     else:
         if not res.get("ok"):
             _emit(None, False, f"ingest-transcript failed: {res.get('reason')}")
+        elif res.get("withheld"):
+            _emit(None, False, "ingest-transcript: withheld above max-tier")
         elif res.get("duplicate"):
             _emit(
                 None,
@@ -123,17 +332,27 @@ def _read_stdin() -> str:
 def _run_write(args, ctx) -> int:
     core = ctx.core
     content = args.content if args.content is not None else _read_stdin()
+    manifest_arg = getattr(args, "context_manifest", None)
     if getattr(args, "untrusted_author", False):
         # Signing attests that these are the bytes; it does not attest that the
-        # author was trusted. Everything the audited draft path checks before it
-        # signs, this checks too — one implementation, in draft_drain.
-        from ..drafts.drain import UntrustedAuthorRefusal, sanitize_untrusted_note
+        # author was trusted. Enforce sanitize + create-only / UPD-01 update
+        # authorization + classification floors + context manifest under the
+        # single writer lock.
+        from ..drafts.drain import UntrustedAuthorRefusal
+        from ..drafts.update import authorize_and_write_untrusted, load_context_manifest
 
-        # Only trusted input keeps its exact bytes: the line-based checks see LF.
-        content = content.replace("\r\n", "\n").replace("\r", "\n")
         try:
-            content = sanitize_untrusted_note(
-                content, path=core.vault / args.relpath, vault=core.vault
+            ctx_items = None
+            max_ctx_tier = None
+            if manifest_arg is not None:
+                ctx_items, max_ctx_tier = load_context_manifest(Path(manifest_arg))
+            res = authorize_and_write_untrusted(
+                core,
+                args.relpath,
+                content,
+                reason=args.reason,
+                context_items=ctx_items,
+                max_context_tier=max_ctx_tier,
             )
         except UntrustedAuthorRefusal as exc:
             _emit(
@@ -143,6 +362,20 @@ def _run_write(args, ctx) -> int:
                 args.json,
             )
             return 3
+        except Exception as exc:  # KeyUnavailable / WriterLockBusy / ValueError  # noqa: BLE001 — fail closed: prints the refusal and returns 3
+            _emit(
+                {"error": type(exc).__name__, "detail": str(exc)}
+                if args.json
+                else f"write refused ({type(exc).__name__}): {exc}",
+                args.json,
+            )
+            return 3
+        _emit(res if args.json else f"wrote {res['written']} (audited)", args.json)
+        return 0
+    if manifest_arg is not None:
+        msg = "--context-manifest requires --untrusted-author"
+        _emit({"error": "ValueError", "detail": msg} if args.json else f"write refused: {msg}", args.json)
+        return 3
     try:
         res = core.write_note(args.relpath, content, reason=args.reason)
     except Exception as exc:  # KeyUnavailable / ValueError -> fail closed  # noqa: BLE001 — fail closed: prints the refusal and returns 3
@@ -593,6 +826,74 @@ def _run_restore(args, ctx) -> int:
         args.json,
     )
     return 4 if res.get("index_error") else 0  # 4: notes restored, index still to build
+
+
+def _run_local_intake(args, ctx) -> int:
+    from .ingest_local_intake import run_local_intake
+
+    return run_local_intake(
+        args,
+        ctx,
+        protect_fn=_protected_existing_classification,
+        provider_limits_fn=_provider_limits_from_args,
+        redact_receipts_fn=_redact_inaccessible_receipt_ids,
+    )
+
+
+def _run_ingest_receipt_ops(args, ctx) -> int:
+    from ..ingest.receipts import (
+        default_host_principal,
+        expire_receipts_and_temp,
+        lookup_receipt_with_reconcile,
+        reconcile_receipts,
+    )
+
+    core = ctx.core
+    try:
+        core._require_host("inspect ingest receipts")
+    except Exception as exc:  # noqa: BLE001 — fail closed: prints refusal and returns 3
+        _emit(
+            {"error": type(exc).__name__, "detail": str(exc)}
+            if args.json
+            else f"ingest refused ({type(exc).__name__}): {exc}",
+            args.json,
+        )
+        return 3
+    if getattr(args, "expire_receipts", False):
+        res = expire_receipts_and_temp(core.vault, dry_run=getattr(args, "dry_run", False))
+        _emit(
+            res
+            if args.json
+            else f"receipts expired={res['expired_receipts']} temp_expired={res['expired_temp_files']}",
+            args.json,
+        )
+        return 0
+    if getattr(args, "reconcile_receipts", False) and not getattr(args, "receipt_id", None):
+        res = reconcile_receipts(core)
+        _emit(
+            res
+            if args.json
+            else (
+                f"reconciled checked={res['checked']} "
+                f"signed={res['reconciled_signed']} indexed={res['promoted_indexed']}"
+            ),
+            args.json,
+        )
+        return 0
+    principal = default_host_principal(
+        role=getattr(core, "role", None) or "host",
+        max_tier=getattr(args, "max_tier", None) or cls.DEFAULT_MAX_TIER,
+        client_scope=getattr(args, "client_scope", "interactive"),
+    )
+    res = lookup_receipt_with_reconcile(core, getattr(args, "receipt_id", "") or "", principal)
+    if args.json:
+        _emit(res, True)
+    elif res.get("found"):
+        rec = res["receipt"]
+        _emit(None, False, f"receipt {rec['receipt_id']}: status={rec['status']} origin={rec['safe_origin']}")
+    else:
+        _emit(None, False, f"receipt not found: {res['receipt_id']}")
+    return 0 if res.get("found") else 1
 
 
 _HANDLERS = {

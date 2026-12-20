@@ -15,6 +15,131 @@ def _add_ingest(sub) -> None:
         action="store_true",
         help="report what would happen; no moves, no writes, no signing",
     )
+    sp.add_argument(
+        "--file",
+        action="append",
+        default=[],
+        help="stage one or more authorized files with private host receipts before draining",
+    )
+    sp.add_argument(
+        "--destination",
+        default="inbox",
+        help="relative ingest destination lane (default: inbox)",
+    )
+    sp.add_argument(
+        "--receipt",
+        default=None,
+        dest="receipt_id",
+        help="inspect one private opaque host ingest receipt (RECEIPT-01)",
+    )
+    sp.add_argument(
+        "--reconcile-receipts",
+        action="store_true",
+        dest="reconcile_receipts",
+        help="reconcile interrupted receipts against signed records and authorized index reads",
+    )
+    sp.add_argument(
+        "--expire-receipts",
+        action="store_true",
+        dest="expire_receipts",
+        help="expire temporary staging bytes and aged private receipts under retention rules",
+    )
+    sp.add_argument(
+        "--client-scope",
+        default="interactive",
+        dest="client_scope",
+        help="caller client scope bound into issued or inspected receipts (default: interactive)",
+    )
+    sp.add_argument(
+        "--max-tier",
+        default=None,
+        dest="max_tier",
+        choices=cls.TIERS,
+        help="caller max classification tier for receipt access recheck",
+    )
+    sp.add_argument("--provider-max-bytes", type=int, default=None, dest="provider_max_bytes")
+    sp.add_argument(
+        "--provider-max-decompressed-bytes",
+        type=int,
+        default=None,
+        dest="provider_max_decompressed_bytes",
+    )
+    sp.add_argument("--provider-max-batch-items", type=int, default=None, dest="provider_max_batch_items")
+    sp.add_argument("--provider-max-batch-bytes", type=int, default=None, dest="provider_max_batch_bytes")
+    sp.add_argument(
+        "--intake-dir",
+        default=None,
+        dest="intake_dir",
+        help="dedicated off-vault intake folder for explicit local file import (LOCAL-01)",
+    )
+    sp.add_argument(
+        "--submit",
+        action="append",
+        default=[],
+        dest="submit",
+        help="explicitly copy one selected regular file into --intake-dir without touching the original",
+    )
+    sp.add_argument(
+        "--stage-only",
+        action="store_true",
+        dest="stage_only",
+        help="stage --submit copy into --intake-dir without draining (only VM-permitted form when authorized)",
+    )
+    sp.add_argument(
+        "--allowed-root",
+        action="append",
+        default=[],
+        dest="allowed_roots",
+        help="authorized workspace or connector-downloads root for --submit",
+    )
+    sp.add_argument(
+        "--project",
+        default=None,
+        dest="project",
+        help="route generated documents through inbox/_deliverables/<project> with a project anchor",
+    )
+    sp.add_argument(
+        "--target-name",
+        default=None,
+        dest="target_name",
+        help="optional destination filename inside --intake-dir for a single --submit file",
+    )
+    sp.add_argument(
+        "--transformation",
+        default=None,
+        dest="transformation",
+        help="transformation label when submitting a converted or locally exported copy",
+    )
+    sp.add_argument(
+        "--original-sha256",
+        default=None,
+        dest="original_sha256",
+        help="original pre-transformation digest recorded as metadata (never replaces copied bytes' digest)",
+    )
+    sp.add_argument(
+        "--expected-sha256",
+        default=None,
+        dest="expected_sha256",
+        help="require the copied bytes' SHA-256 to match this digest (rejects mismatch)",
+    )
+    sp.add_argument(
+        "--no-approve-original-email",
+        action="store_true",
+        dest="no_approve_original_email",
+        help="refuse original .eml files unless explicitly approved",
+    )
+    sp.add_argument(
+        "--write-ack",
+        action="store_true",
+        dest="write_ack",
+        help="write an owner-scoped private receipt acknowledgment in <intake-dir>/.brain-acks/",
+    )
+    sp.add_argument(
+        "--sync",
+        action="store_true",
+        dest="sync_index",
+        help="sync the index and reconcile receipts after local intake ingestion",
+    )
     sp.add_argument("--json", action="store_true")
 
 
@@ -62,6 +187,15 @@ def _add_write(sub) -> None:
             "the note text was written by an untrusted leg (a confined model "
             "session, a VM): apply the draft-drain's controls — safe id, no "
             "forged host-only provenance, trust marker — before signing"
+        ),
+    )
+    sp.add_argument(
+        "--context-manifest",
+        default=None,
+        help=(
+            "path to a host JSON manifest of supplied context items to "
+            "revalidate under the writer lock before signing (requires "
+            "--untrusted-author)"
         ),
     )
     sp.add_argument("--json", action="store_true")

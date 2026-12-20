@@ -94,6 +94,11 @@ def auto_dedup_tier1(core: Any) -> dict[str, Any]:
 
 
 def _load_dedup_live_notes(core: Any) -> list[dict[str, Any]]:
+    from .. import classification as cls_mod
+    from ..runtime.tier_conflicts import effective_conflict_policy, floor_for_note
+
+    c_id, c_path, raw_floor = effective_conflict_policy(core.vault)
+    vault_prefix = str(core.vault).rstrip("/") + "/"
     rows = core.index.conn.execute(
         "SELECT id, zone, type, classification, is_latest_version, superseded_by, "
         "body, path, COALESCE(NULLIF(document_date,''), NULLIF(updated,''), created) "
@@ -103,10 +108,18 @@ def _load_dedup_live_notes(core: Any) -> list[dict[str, Any]]:
     for nid, zone, ntype, cls, ilv, sup_by, body, path, date_key in rows:
         if sup_by or str(ilv or "").strip().lower() == "false":
             continue
+        nid_s = str(nid)
+        path_s = str(path or "")
+        zone_s = str(zone or "")
+        rel = path_s[len(vault_prefix):] if path_s.startswith(vault_prefix) else path_s
+        eff_cls = str(cls or "")
+        floor = floor_for_note(nid_s, rel.lstrip("/"), zone_s, c_id, c_path, raw_floor)
+        if floor and cls_mod.rank(floor) > cls_mod.rank(eff_cls):
+            eff_cls = floor
         live.append({
-            "id": str(nid), "zone": str(zone or ""), "type": str(ntype or ""),
-            "classification": str(cls or ""), "date_key": str(date_key or ""),
-            "path": str(path or ""),
+            "id": nid_s, "zone": zone_s, "type": str(ntype or ""),
+            "classification": eff_cls, "date_key": str(date_key or ""),
+            "path": path_s,
             "body": body or "", "hash": body_sha256(body or ""),
         })
     return live

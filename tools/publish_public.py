@@ -630,6 +630,7 @@ def assert_pilot_approval(
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.modules.setdefault("tools.publish_public", sys.modules[__name__])
+sys.modules.setdefault("publish_public", sys.modules[__name__])
 # batch-2 drain: the phase families moved to siblings; every name below is
 # re-imported so its `publish_public` module path is unchanged, and each
 # sibling resolves its collaborators through THIS module at call time — a

@@ -1,6 +1,11 @@
 {
   "exceptions": [
     {
+      "file": "eval/answer_quality.py",
+      "rule": "unresolved-import",
+      "count": 2
+    },
+    {
       "file": "eval/harness.py",
       "rule": "invalid-argument-type",
       "count": 2
@@ -56,6 +61,11 @@
       "count": 1
     },
     {
+      "file": "packaging/mcpb/smoke_handshake.py",
+      "rule": "unresolved-attribute",
+      "count": 2
+    },
+    {
       "file": "scripts/brain_synthesis_codex.py",
       "rule": "invalid-argument-type",
       "count": 1
@@ -86,34 +96,24 @@
       "count": 4
     },
     {
-      "file": "scripts/register_tasks.py",
-      "rule": "invalid-argument-type",
-      "count": 1
-    },
-    {
-      "file": "src/brain/_support/workspace_release.py",
-      "rule": "invalid-argument-type",
-      "count": 1
-    },
-    {
       "file": "src/brain/alerts/render.py",
       "rule": "invalid-argument-type",
       "count": 1
     },
     {
-      "file": "src/brain/alerts/scheduled.py",
-      "rule": "invalid-argument-type",
+      "file": "src/brain/core/_retrieval.py",
+      "rule": "invalid-return-type",
       "count": 1
     },
     {
-      "file": "src/brain/core/__init__.py",
-      "rule": "unknown-argument",
+      "file": "src/brain/core/_retrieval.py",
+      "rule": "not-iterable",
       "count": 1
     },
     {
-      "file": "src/brain/core/_audit.py",
-      "rule": "unknown-argument",
-      "count": 3
+      "file": "src/brain/core/_retrieval.py",
+      "rule": "unresolved-attribute",
+      "count": 1
     },
     {
       "file": "src/brain/doctor/staging.py",
@@ -121,28 +121,43 @@
       "count": 1
     },
     {
-      "file": "src/brain/ingest/pipeline_common.py",
-      "rule": "not-subscriptable",
+      "file": "src/brain/ingest/pipeline_stages.py",
+      "rule": "unresolved-import",
       "count": 1
     },
     {
-      "file": "src/brain/mcp_tools/_skill_guide.py",
-      "rule": "invalid-return-type",
-      "count": 1
-    },
-    {
-      "file": "src/brain/retrieval/rerank.py",
-      "rule": "not-iterable",
-      "count": 1
-    },
-    {
-      "file": "src/brain/runtime/backup.py",
+      "file": "src/brain/mcp_adapter.py",
       "rule": "unresolved-attribute",
-      "count": 1
+      "count": 21
+    },
+    {
+      "file": "src/brain/mcp_tools/_elicitation.py",
+      "rule": "unresolved-attribute",
+      "count": 4
+    },
+    {
+      "file": "src/brain/mcp_tools/_tasks.py",
+      "rule": "invalid-return-type",
+      "count": 3
+    },
+    {
+      "file": "src/brain/mcp_tools/_verbs.py",
+      "rule": "unresolved-attribute",
+      "count": 3
+    },
+    {
+      "file": "src/brain/runtime/tier_conflicts.py",
+      "rule": "not-subscriptable",
+      "count": 2
     },
     {
       "file": "src/brain/update/_dep_metadata.py",
       "rule": "deprecated",
+      "count": 1
+    },
+    {
+      "file": "src/brain/update/desk.py",
+      "rule": "unresolved-attribute",
       "count": 1
     },
     {
@@ -196,6 +211,11 @@
       "count": 1
     },
     {
+      "file": "tools/mcp_acceptance_replay.py",
+      "rule": "unresolved-attribute",
+      "count": 2
+    },
+    {
       "file": "tools/migrate_corpus_steps.py",
       "rule": "unresolved-import",
       "count": 2
@@ -219,6 +239,11 @@
       "file": "tools/publish_release_steps.py",
       "rule": "call-non-callable",
       "count": 2
+    },
+    {
+      "file": "tools/publish_steps.py",
+      "rule": "unresolved-import",
+      "count": 1
     },
     {
       "file": "tools/validate.py",

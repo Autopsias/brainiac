@@ -76,16 +76,9 @@ def _variant_block(fanout: dict, allowed_ids: set[str], *, explain: bool) -> dic
     through the ranking itself. Variant TEXTS are the caller's own input, never
     vault content, so they are echoed verbatim.
     """
-    dropped = {
-        key: value
-        for key, value in fanout["dropped"].items()
-        if key == "max_variants" or value
-    }
-    block = {
-        "used": fanout["variants"],
-        "count": fanout["variant_count"],
-        "dropped": dropped,
-    }
+    from ..core._retrieval_ops import project_variant_summary
+
+    block = project_variant_summary(fanout)
     if not explain:
         return block
     block.update(
@@ -162,7 +155,7 @@ def _render_variant_block(block: dict) -> list[str]:
         f"-- fan-out: {block['count']} variant(s): "
         + "; ".join(repr(v) for v in block["used"])
     ]
-    for key in ("duplicate", "over_cap", "kill_switch"):
+    for key in ("duplicate", "over_cap", "kill_switch", "deadline"):
         dropped = block["dropped"].get(key)
         if dropped:
             lines.append(f"-- dropped ({key}): " + "; ".join(repr(v) for v in dropped))

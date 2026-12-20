@@ -296,11 +296,23 @@ def _run_promote_scan(args, ctx) -> int:
 
 
 def _run_sweep_workspace(args, ctx) -> int:
+    from ..maintenance import sweep as _sweep
+
     core = ctx.core
 
     env_dirs, env_age = maint.workspace_sweep_config()
     dirs = [Path(d).expanduser() for d in args.dirs] if args.dirs else env_dirs
-    age = args.age_days if args.age_days else env_age
+    age = args.age_days if args.age_days is not None else env_age
+    if age < 0:
+        msg = (
+            f"invalid --age-days {age}: must be >= 0 "
+            "(0 = same-day capture with 15-minute write-settle guard)"
+        )
+        _emit(
+            {"error": "invalid_age_days", "detail": msg} if args.json else msg,
+            args.json,
+        )
+        return 2
     if not dirs:
         _emit(
             {
@@ -320,22 +332,7 @@ def _run_sweep_workspace(args, ctx) -> int:
     if args.json:
         _emit(res, True)
     else:
-        _emit(
-            None,
-            False,
-            f"sweep-workspace [dry_run={res['dry_run']}] age>{res['age_days']}d: "
-            f"{len(res['swept'])} swept, {res['skipped_active']} still active, "
-            f"{len(res['missing_dirs'])} missing dir(s), "
-            f"{len(res['refused_dirs'])} refused symlinked dir(s), "
-            f"{len(res['refused_inbox'])} refused symlinked inbox, "
-            f"{len(res['errors'])} error(s)"
-            + (
-                "\nnext: `brain sync --publish` (or the nightly) drains "
-                "inbox/ into signed raw/ notes"
-                if res["swept"] and not res["dry_run"]
-                else ""
-            ),
-        )
+        _emit(None, False, _sweep.format_sweep_summary(res))
     return 0
 
 

@@ -61,14 +61,29 @@ def capability_report() -> dict[str, dict]:
     return H.capability_report()
 
 
-def run_ingest(core: Any, *, dry_run: bool = False, lane: Any) -> dict[str, Any]:
+def run_ingest(
+    core: Any,
+    *,
+    dry_run: bool = False,
+    lane: Any,
+    principal: Any = None,
+    operation: str = "ingest_dropzone",
+    provider_limits: dict[str, int] | None = None,
+) -> dict[str, Any]:
     """Drain the inbox through the ordered host-side admission stages.
 
     ``lane``: the deliverables drop lane module, passed from above
     (see ``pipeline_run.run_ingest``)."""
     from .pipeline_run import run_ingest as run
 
-    return run(core, dry_run=dry_run, lane=lane)
+    return run(
+        core,
+        dry_run=dry_run,
+        lane=lane,
+        principal=principal,
+        operation=operation,
+        provider_limits=provider_limits,
+    )
 
 
 def _process_claimed(

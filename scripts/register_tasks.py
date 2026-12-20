@@ -462,7 +462,7 @@ def register_host_leg(manifest: dict, *, apply: bool) -> dict:
         if isinstance(result, dict):
             # An install ran: only a fresh probe proves the job is loaded now.
             probe = {"Darwin": host_probe_mac, "Windows": host_probe_windows}.get(system, host_probe_linux)
-            registered = result.get("exit_code") == 0 and probe(report["label"])[0]
+            registered = bool(result.get("exit_code") == 0 and probe(report["label"])[0])
             report["registered_after_apply"] = registered
             if result.get("exit_code") == 0:
                 stamp_registration(report.get("vault"))

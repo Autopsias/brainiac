@@ -167,9 +167,9 @@ def declared_classification(markdown: str) -> str | None:
     if block is None and not text.startswith("---"):
         return None
     spelled = None if block is None else _label_count(block[0])
-    if spelled is None:
+    if block is None or spelled is None:
         # Nothing here is certain: a written label is enough to deny.
-        region = block[0] if block else _leading_region(text)
+        region = block[0] if block is not None else _leading_region(text)
         # Escapes can spell the key without the word (``"classific\\u0061tion"``): deny them too.
         return TIERS[-1] if _WRITTEN_LABEL.search(region) or "\\" in region or _label_count(region) else None
     parsed = frontmatter.parse(block[0])

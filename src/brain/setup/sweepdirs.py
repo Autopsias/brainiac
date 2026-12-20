@@ -31,6 +31,14 @@ SWEEP_AGE_DAYS = 1
 DELIVERABLES_DIRNAME = "deliverables"
 SWEEP_ENV = "BRAIN_WORKSPACE_SWEEP_DIRS"
 
+from ..ingest.local_intake import (  # noqa: E402,F401  (re-export shared intake guards)
+    AUTHORIZED_VM_INTAKE_DIRS_ENV as AUTHORIZED_VM_INTAKE_DIRS_ENV,
+    LOCAL_INTAKE_ENV as LOCAL_INTAKE_ENV,
+    authorized_vm_intake_dirs as authorized_vm_intake_dirs,
+    is_forbidden_intake_dir as is_forbidden_intake_dir,
+    validate_dedicated_intake_dir as validate_dedicated_intake_dir,
+)
+
 
 def sweep_entries(raw: str) -> list[str]:
     """The entries of a ``$BRAIN_WORKSPACE_SWEEP_DIRS`` value, verbatim.

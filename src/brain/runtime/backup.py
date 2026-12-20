@@ -557,7 +557,10 @@ def _scan(archive: Path, *, key: bytes | None = None, require_encrypted: bool = 
             for m in tar:
                 members.append(m)
                 if keep is not None and m.name == keep and m.isfile():
-                    kept = tar.extractfile(m).read()
+                    extracted = tar.extractfile(m)
+                    if extracted is None:
+                        raise tarfile.TarError(f"cannot read archive member {m.name!r} from {archive}")
+                    kept = extracted.read()
         return members, reader.drain(), encrypted, kept
 
 

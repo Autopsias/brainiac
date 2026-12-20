@@ -339,7 +339,9 @@ def _run_mcp_config(args, ctx) -> int:
     # Same entry shape `brain connect --client claude-desktop` WRITES
     # (connect.mcp_server_entry) — one builder, so print-only and
     # write-for-real can never drift apart (SUI-02 reconciliation).
-    entry = _connect.mcp_server_entry(vault, args.name, args.max_tier)
+    entry = _connect.mcp_server_entry(
+        vault, args.name, args.max_tier, profile=getattr(args, "profile", None),
+    )
     if args.json:
         _emit(entry, True)
     else:

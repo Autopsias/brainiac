@@ -284,6 +284,12 @@ class CoreCaptureService(CoreBound):
         read-only reconcile."""
         self._host._require_host("sync (mutate) the index")
         with vault_writer_lock(self._host.vault, verb="sync"):
+            pre_sync_res: dict[str, Any] | None = None
+            if drain and not self._host.index._schema_ready():
+                pre_sync_res = self._host.index.sync(
+                    self._host.vault, json_mode=json_mode,
+                    **self._host._sync_guard_facts(),
+                )
             drain_res = self._host.drain_drafts() if drain else {"promoted": 0, "skipped": 0, "drain": "off"}
             if drain:
                 try:
@@ -304,6 +310,12 @@ class CoreCaptureService(CoreBound):
                 self._host.vault, json_mode=json_mode,
                 **self._host._sync_guard_facts(),
             )
+            if (
+                pre_sync_res is not None
+                and str(pre_sync_res.get("mode") or "").startswith("rebuild(")
+                and idx_res.get("mode") == "incremental"
+            ):
+                idx_res["mode"] = pre_sync_res["mode"]
             idx_res["drain"] = drain_res
             idx_res["ingest"] = ingest_res
             from .. import supersede_declared  # SUP-01: after the reconcile, same lock
@@ -331,12 +343,28 @@ class CoreCaptureService(CoreBound):
                 for rec in audit.content_drift(self._host.vault):
                     if rec.get("disposition") is None:
                         withhold.add(rec["path"])
-            except Exception:  # noqa: BLE001 — publish proceeds, no withhold
-                withhold = set()
+            except Exception as exc:  # noqa: BLE001 — fail closed so prior good snapshot stays intact
+                raise RuntimeError(
+                    f"refusing to publish snapshot: drift assessment failed "
+                    f"({type(exc).__name__}: {exc})"
+                ) from exc
+        from ..runtime.tier_conflicts import effective_conflict_policy
         dest_dir = Path(dest) if dest else config.snapshot_dir(self._host.vault)
         with vault_writer_lock(self._host.vault, verb="snapshot"):
+            try:
+                c_id, c_path, raw_zone_floor = effective_conflict_policy(self._host.vault)
+                conflict_floors = (c_id, c_path)
+            except Exception as exc:  # noqa: BLE001 — fail closed so prior good snapshot stays intact
+                raise RuntimeError(
+                    f"refusing to publish snapshot: conflict floor assessment failed "
+                    f"({type(exc).__name__}: {exc})"
+                ) from exc
             res = _publish(
-                self._host.index.db_path, dest_dir, withhold_paths=withhold
+                self._host.index.db_path,
+                dest_dir,
+                withhold_paths=withhold,
+                conflict_floors=conflict_floors,
+                raw_zone_floor=raw_zone_floor,
             ).to_dict()
         if withhold:
             res["withheld_drift_paths"] = sorted(withhold)
@@ -367,7 +395,12 @@ class CoreCaptureService(CoreBound):
     ) -> dict[str, Any]:
         import datetime as _dt
         import shutil as _sh
-        from ..snapshot import check_signed_snapshot, stage_signed_snapshot
+        from ..index_stages.sync import save_classification_floors_ledger
+        from ..snapshot import (
+            check_signed_snapshot,
+            preserve_classification_floors_for_restore,
+            stage_signed_snapshot,
+        )
 
         idx = config.index_path(self._host.vault)
         snap = config.snapshot_db_path(self._host.vault)
@@ -405,6 +438,9 @@ class CoreCaptureService(CoreBound):
         backup = None
         try:
             stage_signed_snapshot(snap, stage)
+            restored_floors = preserve_classification_floors_for_restore(
+                idx, stage, self._host.vault
+            )
             if idx.exists():
                 stamp = _dt.datetime.now().strftime("%Y%m%dT%H%M%S")
                 backup = idx.with_name(idx.name + f".pre-restore-{stamp}.bak")
@@ -414,6 +450,8 @@ class CoreCaptureService(CoreBound):
                 if side.exists():
                     side.unlink()
             stage.replace(idx)
+            if restored_floors[0] or restored_floors[1]:
+                save_classification_floors_ledger(idx, *restored_floors)
         except BaseException:
             stage.unlink(missing_ok=True)  # never leave an index-sized stage file
             raise
@@ -484,42 +522,43 @@ class CoreCaptureService(CoreBound):
         that makes clearing the journal afterwards safe.
         """
         self._host._require_host("write notes (sign + commit)")
-        target = self._host.vault / rel_path
-        if not _contained_in(target, self._host.vault):
-            raise ValueError(f"write target escapes vault: {rel_path}")
-        if subtree is not None and not _contained_in(target, self._host.vault / subtree):
-            raise ValueError(f"write target escapes {subtree!r} subtree: {rel_path}")
-        target = target.resolve()
-        # Append the signed audit entry FIRST; if signing fails, nothing is written.
-        content_sha = sha256_text(content)
-        audit = self._host.audit
-        assert audit is not None  # _require_host: host cores carry a chain
-        try:
-            entry = audit.append(
-                verb="write", path=rel_path,
-                reason=reason or f"write_note {rel_path}",
-                content_sha256=content_sha,
-            )
-        except KeyUnavailable:
-            raise  # fail closed — no unsigned writes
-        try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            # Re-check NOW: signing took a lock and an fsync, and a directory
-            # swapped for a link in that window would carry this signed write
-            # outside the vault (F31). `target` was resolved before signing, so
-            # its parent must still resolve to itself.
-            if target.parent.resolve() != target.parent:
-                raise ValueError(f"write target moved during signing: {rel_path}")
-            self._host._write_note_durable(target, content)
-        except Exception as exc:
-            # The signed "write" entry is already in the chain; record the failure
-            # so verify-audit shows the attempt did not complete.
+        with vault_writer_lock(self._host.vault, verb="write"):
+            target = self._host.vault / rel_path
+            if not _contained_in(target, self._host.vault):
+                raise ValueError(f"write target escapes vault: {rel_path}")
+            if subtree is not None and not _contained_in(target, self._host.vault / subtree):
+                raise ValueError(f"write target escapes {subtree!r} subtree: {rel_path}")
+            target = target.resolve()
+            # Append the signed audit entry FIRST; if signing fails, nothing is written.
+            content_sha = sha256_text(content)
+            audit = self._host.audit
+            assert audit is not None  # _require_host: host cores carry a chain
             try:
-                audit.append(
-                    verb="write_failed", path=rel_path,
-                    reason=f"file write failed after signing: {type(exc).__name__}: {exc}",
+                entry = audit.append(
+                    verb="write", path=rel_path,
+                    reason=reason or f"write_note {rel_path}",
+                    content_sha256=content_sha,
                 )
             except KeyUnavailable:
-                pass  # key vanished mid-op; the original error is what matters
-            raise
-        return {"written": str(target), "audit": entry}
+                raise  # fail closed — no unsigned writes
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                # Re-check NOW: signing took a lock and an fsync, and a directory
+                # swapped for a link in that window would carry this signed write
+                # outside the vault (F31). `target` was resolved before signing, so
+                # its parent must still resolve to itself.
+                if target.parent.resolve() != target.parent:
+                    raise ValueError(f"write target moved during signing: {rel_path}")
+                self._host._write_note_durable(target, content)
+            except Exception as exc:
+                # The signed "write" entry is already in the chain; record the failure
+                # so verify-audit shows the attempt did not complete.
+                try:
+                    audit.append(
+                        verb="write_failed", path=rel_path,
+                        reason=f"file write failed after signing: {type(exc).__name__}: {exc}",
+                    )
+                except KeyUnavailable:
+                    pass  # key vanished mid-op; the original error is what matters
+                raise
+            return {"written": str(target), "audit": entry}

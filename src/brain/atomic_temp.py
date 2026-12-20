@@ -109,3 +109,31 @@ def write_bytes_durable(path: Path, data: bytes, *, mode: int = 0o600) -> None:
             pass
         raise
     _fsync_dir_strict(path.parent)
+
+
+def put_bytes_nofollow(dst: Path, data: bytes, mode: int | None = None) -> None:
+    """Write ``data`` to ``dst`` without ever writing THROUGH a link at ``dst``.
+
+    Writes to a fresh O_EXCL temp file beside ``dst`` and atomically renames it
+    over ``dst``; a rename replaces a planted link rather than following it.
+    Refuses if ``dst``'s parent directory is a symlink.
+    """
+    import tempfile
+
+    if dst.parent.is_symlink():
+        raise OSError(f"refusing to stage into a symlinked folder: {dst.parent}")
+    fd, tmp = tempfile.mkstemp(dir=dst.parent, prefix=f".{dst.name}.")
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+            if hasattr(os, "fchmod"):
+                os.fchmod(out.fileno(), 0o644 if mode is None else mode)
+        os.replace(tmp, dst)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def put_file_nofollow(src: Path, dst: Path, mode: int | None = None) -> None:
+    """:func:`put_bytes_nofollow` of ``src``'s bytes."""
+    put_bytes_nofollow(dst, Path(src).read_bytes(), mode)

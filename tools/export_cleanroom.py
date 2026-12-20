@@ -117,6 +117,9 @@ EXCLUDE_PREFIXES = (
     "eval/SECOND-BRAIN.md",
     "eval/second_brain.py",
     "eval/product_acceptance.py",
+    "eval/_acceptance_",
+    "eval/recovery_matrix.py",
+    "eval/_recovery_",
     "eval/fixtures/second-brain",
     "eval/bulk_link_control.py",
     "eval/FOLLOWUPS.md",
@@ -203,12 +206,15 @@ def tracked_files(repo_root: Path) -> list[str]:
 
 def dry_run_check(repo_root: Path) -> list[str]:
     """Enumerate clean-room paths without writing and verify zero excluded files."""
+    from check_cleanroom_dist import _path_forbidden, check_static
+
     files = tracked_files(repo_root)
-    leaked = [p for p in files if p.startswith(EXCLUDE_PREFIXES) or p.endswith(EXCLUDE_SUFFIXES)]
+    leaked = [
+        p for p in files
+        if p.startswith(EXCLUDE_PREFIXES) or p.endswith(EXCLUDE_SUFFIXES) or _path_forbidden(p)
+    ]
     if leaked:
         raise SystemExit(f"FAIL: excluded path(s) in tracked export list: {leaked[:10]}")
-    from check_cleanroom_dist import check_static
-
     static_hits = check_static(repo_root)
     if static_hits:
         raise SystemExit(f"FAIL: static clean-room check found issues: {static_hits[:10]}")

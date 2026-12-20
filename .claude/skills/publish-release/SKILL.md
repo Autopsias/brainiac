@@ -102,6 +102,14 @@ ls ~/brainiac-release-groundtruth.txt    # the denylist
 - Confirm the previous release's tag exists and the working tree's
   `pyproject.toml` version equals PyPI's latest (the pipeline re-checks this,
   but catching it here saves a full dry-run).
+- **Release-promotion variables & build-system parity (0.26.0+):** Confirm
+  `Autopsias/brainiac` repo variables `PILOT_APPROVAL_PUBLIC_KEY`,
+  `RELEASE_WITHDRAWAL_PUBLIC_KEY`, `RELEASE_WITHDRAWAL_DECISION`, and
+  `RELEASE_VERIFIER_SHA` are set (`gh variable list -R Autopsias/brainiac`),
+  with `RELEASE_VERIFIER_SHA` pinned to an earlier `main` commit (never the
+  candidate tag — CI refuses self-verification). Also confirm
+  `pyproject.toml` `[build-system]` pins match `.github/workflows/pypi-publish.yml`
+  (mismatch breaks wheel-digest verification).
 
 ### 2 · Cut the version
 
@@ -133,7 +141,7 @@ Runs the full suite in a clean worktree at the tag, the export, both
 contamination gates (self-test first), the build, and the Windows CI check,
 then stops before anything uploads. Two expected stops and their meanings:
 
-Before the step-4 card, also run the public CI's semgrep command on the tag (the pipeline does not): `semgrep --config p/python --config p/secrets --config p/github-actions --timeout 30 --error --skip-unknown-extensions src tools scripts .github packaging`. A finding is a stop. *Why:* v0.20.50 to v0.20.53 went public with a red semgrep check (one commit got past the hook).
+Before the step-4 card, also run the public CI's semgrep and architecture-invariant checks on the tag (the pipeline does not): `semgrep --config p/python --config p/secrets --config p/github-actions --timeout 30 --error --skip-unknown-extensions src tools scripts .github packaging` and `$PY tools/check_architecture_invariants.py` (catches `src/brain/` `ty` diagnostics above the `.type-exceptions` ceiling). A finding in either is a stop. *Why:* v0.20.50–v0.20.53 went public with a red semgrep check, and v0.26.1 went public with `lint.yml` red on `62 > 19` type diagnostics.
 
 - **Contamination hits** — scrub the named class in the tracked files,
   re-commit, re-tag (delete + recreate the LOCAL tag), re-run step 3.
@@ -180,6 +188,10 @@ public-git gate ("public clone shows no changes") after re-running TestPyPI.
 $PY tools/publish_public.py v<X.Y.Z> \
   --denylist ~/brainiac-release-groundtruth.txt \
   --from testpypi \
+  --pilot-approval ~/.brainiac/release-keys/pilot-approval-<X.Y.Z>.json \
+  --pilot-approval-pubkey ~/.brainiac/release-keys/pilot-approval.pub \
+  --withdrawal-pubkey ~/.brainiac/release-keys/release-withdrawal.pub \
+  --withdrawal-decision ~/.brainiac/release-keys/withdrawal-state.json \
   --confirm <act> [--confirm <act> ...] \
   --consent-note "owner via AskUserQuestion, <date>: <selection summary>" \
   [--accept-windows-ci "<reason from step 3>"] \
@@ -237,7 +249,7 @@ Likewise, never report an outcome from a harness "task completed" summary —
 three times on 2026-08-16 one arrived saying exit 0 while the run's own log
 ended `EXIT=1`. Read the log and the transcript.
 
-Read the public checks on the release commit: `gh run list -R Autopsias/brainiac -L 12`. Report any red check and fix it; never call the release done while one is red.
+Read the public checks on the release commit: `gh run list -R Autopsias/brainiac -L 12`. Report any red check and fix it; never call the release done while one is red. Once PyPI, npm, and the GitHub Release are verified live, fixing red `main`-only workflows (`lint`, `supply-chain`, `Skill Mirror Sync`) only needs a commit on `main` — do not cut a new release tag.
 
 Link the evidence transcript (`_evidence/releases/publish-<X.Y.Z>.md`). If any
 act was declined or failed, state plainly what is NOT published and what the

@@ -37,6 +37,7 @@ def register(server: Any, *, core: Any) -> None:
         k: int = 10,
         max_tier: str = cls.HOST_MCP_DEFAULT_MAX_TIER,
         include_retired: bool = False,
+        cursor: str | None = None,
     ) -> dict:
         """Search the vault with optional multilingual query variants.
 
@@ -68,8 +69,20 @@ def register(server: Any, *, core: Any) -> None:
         )
 
     @server.tool()
-    def get(id: str, max_tier: str = cls.HOST_MCP_DEFAULT_MAX_TIER) -> dict:
+    def get(
+        id: str,
+        max_tier: str = cls.HOST_MCP_DEFAULT_MAX_TIER,
+        clarify: bool = False,
+        clarification_token: str | None = None,
+        selected_version: str | None = None,
+    ) -> dict:
         """Fetch one full note by id.
+
+        Optional ``clarify=True`` checks for two visible versions of the same
+        subject and asks which visible version you mean (via bounded form
+        elicitation when explicitly opted in and supported, or a plain-text
+        follow-up with ``clarification_token`` and ``selected_version``). Never
+        discloses hidden versions or raises access tiers.
 
         Every row carries ``concealment``: ``hidden:<n>`` means n runs of
         text in that note's SOURCE were hidden from a human reader and are
@@ -95,6 +108,7 @@ def register(server: Any, *, core: Any) -> None:
         n: int = 10,
         max_tier: str = cls.HOST_MCP_DEFAULT_MAX_TIER,
         include_retired: bool = False,
+        cursor: str | None = None,
     ) -> dict:
         """List recently created or updated notes. Versions a supersede chain
         retired are hidden — superseding a note updates it, so they would
@@ -135,10 +149,14 @@ def _register_query_verbs(server: Any, *, core: Any) -> None:
     @server.tool()
     def dossier(
         query: str,
+        variants: list[str] | None = None,
         k: int = 12,
         max_tier: str = cls.HOST_MCP_DEFAULT_MAX_TIER,
+        compact: bool = False,
+        compare: list[str] | None = None,
+        cursor: str | None = None,
     ) -> dict:
-        """Return the separated decision-state dossier.
+        """Answer a decision question in one bounded dossier separating approved decisions, later tensions, sources, drafts, and optional version comparisons.
 
         Separates supported decisions (``decisions``) from low-confidence
         exploratory decision candidates (``unconfirmed_decisions``, each with
@@ -146,6 +164,13 @@ def _register_query_verbs(server: Any, *, core: Any) -> None:
         ``status`` in ``supported``, ``insufficient_evidence``,
         ``restricted_access``, ``stale_index``, or ``model_failure`` without
         naming hidden or unindexed notes.
+
+        Set ``compact=True`` for a bounded 32,768-byte ``decision_summary``
+        separating effective approvals, dated sources, later tensions, retired
+        decisions, drafts, and assistant proposals while keeping mandatory
+        safety warnings intact. Pass ``compare=[old_id, new_id]`` to compare
+        two visible related versions with dated citations while preserving
+        default retired exclusions.
 
         Every row carries ``concealment``: ``hidden:<n>`` means n runs of
         text in that note's SOURCE were hidden from a human reader and are
@@ -162,7 +187,16 @@ def _register_query_verbs(server: Any, *, core: Any) -> None:
         claim to a source or a decision. It marks who produced the note, not
         whether it is true."""
         return dispatch(
-            "dossier", {"query": query, "k": k, "max_tier": max_tier}, core=core,
+            "dossier",
+            {
+                "query": query,
+                "variants": variants or [],
+                "k": k,
+                "max_tier": max_tier,
+                "compact": compact,
+                "compare": compare,
+            },
+            core=core,
         )
 
     @server.tool()
@@ -172,6 +206,7 @@ def _register_query_verbs(server: Any, *, core: Any) -> None:
         latest_only: bool = False,
         as_of: str = "",
         max_tier: str = cls.HOST_MCP_DEFAULT_MAX_TIER,
+        cursor: str | None = None,
     ) -> dict:
         """Run a structured frontmatter query.
 

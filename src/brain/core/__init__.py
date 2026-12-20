@@ -359,8 +359,18 @@ class BrainCore:
     def bases_query(self, filters: dict[str, str] | None=None, *, k: int=50, latest_only: bool=False, as_of: str | None=None) -> list[dict[str, Any]]:
         return self._core_retrieval_svc.bases_query(filters, k=k, latest_only=latest_only, as_of=as_of)
 
-    def dossier(self, query: str, k: int=12, *, grade_support: bool=True) -> dict[str, Any]:
-        return self._core_retrieval_svc.dossier(query, k, grade_support=grade_support)
+    def dossier(
+        self,
+        query: str,
+        k: int = 12,
+        *,
+        grade_support: bool = True,
+        variants: list[str] | None = None,
+        compare_ids: list[str] | tuple[str, str] | None = None,
+    ) -> dict[str, Any]:
+        return self._core_retrieval_svc.dossier(
+            query, k, grade_support=grade_support, variants=variants, compare_ids=compare_ids,
+        )
 
     def graph_expand(self, seeds: list[str], *, depth: int=2, k: int=10, use_ppr: bool=True, use_inferred: bool=False, max_tier: str | None=None) -> dict[str, Any]:
         return self._core_retrieval_svc.graph_expand(seeds, depth=depth, k=k, use_ppr=use_ppr, use_inferred=use_inferred, max_tier=max_tier)
@@ -464,6 +474,10 @@ class BrainCore:
 
     def _unsupersede_locked(self, old_id: str, new_id: str, *, reason: str='', reindex: bool=True) -> dict[str, Any]:
         return self._supersession_transaction_svc._unsupersede_locked(old_id, new_id, reason=reason, reindex=reindex)
+
+    def open_host(self, *, vault: Path, audit_log: Path | None = None) -> BrainCore:
+        """Open a fresh host-role BrainCore for another vault (e.g. backup restore)."""
+        return BrainCore(vault=vault, audit_log=audit_log, role="host")
 
     # --- CoreAuditService (core._audit) ---
 

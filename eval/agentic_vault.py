@@ -830,10 +830,14 @@ def sync_trial_index(
         for k, v in os.environ.items()
         if not k.startswith("BRAIN_") and not k.startswith("GIT_")
     }
-    existing_py = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = (
-        f"{src_dir}{os.pathsep}{existing_py}" if existing_py else str(src_dir)
-    )
+    if brain_bin is not None:
+        env.pop("PYTHONPATH", None)
+        env.pop("PYTHONHOME", None)
+    else:
+        existing_py = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = (
+            f"{src_dir}{os.pathsep}{existing_py}" if existing_py else str(src_dir)
+        )
     env["BRAIN_VAULT"] = str(vault_root)
     env["BRAIN_INDEX_DIR"] = str(index_dir)
     env["BRAIN_APP_DATA_DIR"] = str(app_data_dir)

@@ -200,6 +200,12 @@ def _add_mcp_config(sub) -> None:
         default=None,
         help="egress ceiling for this MCP server (default: the host full-vault tier, same as the CLI — narrow it here for a capped server)",
     )
+    sp.add_argument(
+        "--profile",
+        default=None,
+        choices=["interactive", "read_only"],
+        help="host-selected MCP tool profile (default: interactive; read_only exposes read verbs only)",
+    )
     sp.add_argument("--json", action="store_true")
 
 

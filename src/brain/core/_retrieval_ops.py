@@ -10,6 +10,7 @@ from typing import Any
 
 from .. import frontmatter
 from ..index import Hit, rerank_gate_enabled
+from ..retrieval import search_deadline
 from ..retrieval.rerank import RERANK_TOP_DEFAULT
 from .._support.core_protocols import CoreBound
 
@@ -119,6 +120,7 @@ def _prepare_fanout(
             "duplicate": dropped_duplicate,
             "over_cap": dropped_over_cap,
             "kill_switch": dropped_disabled,
+            "deadline": [],
             "max_variants": cap,
         },
         "fanout_k": outer_k,
@@ -151,6 +153,63 @@ def _prepare_fanout(
     )
 
 
+def project_variant_summary(
+    fanout: dict[str, Any], *, include_mcp_compat: bool = False,
+) -> dict[str, Any]:
+    """Return only caller-supplied phrases and omission reasons from a trace.
+
+    Never copies pre-egress hit identities, per-variant orders, pins, guard
+    demotions, or ranking contributions.
+    """
+    used = list(fanout["variants"])
+    raw_dropped = fanout.get("dropped") or {}
+    dropped = {
+        key: (list(value) if isinstance(value, list) else value)
+        for key, value in raw_dropped.items()
+        if key == "max_variants" or value
+    }
+    block: dict[str, Any] = {
+        "used": used,
+        "count": len(used),
+        "dropped": dropped,
+    }
+    if include_mcp_compat:
+        block["issued"] = list(used)
+        block["fanout"] = len(used) > 1
+    return block
+
+
+def variant_coverage_limit(summary: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Return a coverage-limit notice when query variants were dropped.
+
+    Only reports coverage-losing drops (``over_cap``, ``kill_switch``,
+    ``deadline``); duplicate-phrase deduplication does not reduce coverage.
+    """
+    if not isinstance(summary, dict):
+        return None
+    dropped = summary.get("dropped") or {}
+    reasons: list[str] = []
+    phrases: list[str] = []
+    for reason in ("over_cap", "kill_switch", "deadline"):
+        items = dropped.get(reason)
+        if isinstance(items, list) and items:
+            reasons.append(reason)
+            phrases.extend(str(p) for p in items if str(p).strip())
+    if not phrases:
+        return None
+    return {
+        "limited": True,
+        "dropped_count": len(phrases),
+        "dropped_phrases": phrases,
+        "reasons": reasons,
+        "warning": (
+            f"Query coverage limited: {len(phrases)} variant phrase(s) dropped "
+            f"({', '.join(reasons)}); retry with fewer or narrower phrases if "
+            "evidence looks incomplete."
+        ),
+    }
+
+
 def _collect_variant_hits(
     core: Any,
     plan: FanoutPlan,
@@ -164,7 +223,12 @@ def _collect_variant_hits(
     """Run each prepared variant and accumulate outer-RRF contributions."""
     fused: dict[str, list[Any]] = {}
     original_top: Hit | None = None
+    executed: list[str] = []
     for variant_index, query in enumerate(plan.variants):
+        if variant_index > 0 and search_deadline.expired():
+            search_deadline.mark_hit()
+            plan.trace["dropped"]["deadline"] = list(plan.variants[variant_index:])
+            break
         started = time.perf_counter()
         hits = core.hybrid_search(
             query,
@@ -175,6 +239,7 @@ def _collect_variant_hits(
             rerank_gate=rerank_gate,
             include_retired=include_retired,
         )
+        executed.append(query)
         plan.trace["per_variant"].append(
             {
                 "index": variant_index,
@@ -198,6 +263,9 @@ def _collect_variant_hits(
                 current[0] += contribution
                 current[2] = min(current[2], rank)
                 current[3] = current[3] or variant_index == 0
+    if len(executed) != len(plan.variants):
+        plan.trace["variants"] = executed
+        plan.trace["variant_count"] = len(executed)
     return fused, original_top
 
 

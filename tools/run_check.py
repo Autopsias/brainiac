@@ -26,6 +26,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,6 +38,14 @@ BOOTSTRAP = ("python3 -m venv .venv && .venv/bin/pip install -e '.[dev,mcp,ocr,e
              " (python3 must be 3.10 or later; macOS's /usr/bin/python3 is 3.9)")
 # Staged paths that make the validator worth running.
 VALIDATE_PREFIXES = ("vault/", "templates/", "tools/validate")
+# Explicit guard controls in tests/test_egress_guard_paths.py that sit behind
+# pytestmark = pytest.mark.slow and would otherwise be omitted by `-m "not slow"`.
+GUARD_TESTS: tuple[str, ...] = (
+    "tests/test_egress_guard_paths.py::test_a_command_naming_the_guards_own_control_files_is_refused[engine_pin]",
+    "tests/test_egress_guard_paths.py::test_a_command_naming_the_guards_own_control_files_is_refused[session_dir]",
+    "tests/test_egress_guard_paths.py::test_a_command_naming_the_guards_own_control_files_is_refused[registry]",
+    "tests/test_egress_guard_paths.py::test_a_file_write_that_only_mentions_the_guards_directory_passes",
+)
 
 
 def _run(label: str, cmd: list[str], env: dict[str, str] | None = None) -> int:
@@ -116,14 +125,12 @@ def _tests(py: str, wait: str) -> int:
         return _govrun(govrun, py, wait, Path(d) / "acquired")
 
 
-def _serial(py: str, limit: int) -> int:
-    print(f"check: no govrun at {GOVRUN}; running tests serially, limit {limit} s", flush=True)
-    cmd = [py, "-B", "-m", "pytest", "-m", "not slow", "--timeout", "300", "-q", "tests"]
+def _serial_cmd(cmd: list[str], remaining: float, limit: int) -> int:
     print(f"check: step tests: {' '.join(cmd)}", flush=True)
     # Own process group, so the limit also stops pytest's children.
     proc = subprocess.Popen(cmd, cwd=ROOT, start_new_session=True)
     try:
-        rc = proc.wait(timeout=limit)
+        rc = proc.wait(timeout=max(0.001, remaining))
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
@@ -135,10 +142,24 @@ def _serial(py: str, limit: int) -> int:
     return 1 if rc == BUSY else rc  # 75 here came from pytest: a failure, never "busy"
 
 
-def _govrun(govrun: str, py: str, wait: str, marker: Path) -> int:
+def _serial(py: str, limit: int) -> int:
+    print(f"check: no govrun at {GOVRUN}; running tests serially, limit {limit} s", flush=True)
+    deadline = time.monotonic() + limit
+    commands = (
+        [py, "-B", "-m", "pytest", "-m", "not slow", "--timeout", "300", "-q", "tests"],
+        [py, "-B", "-m", "pytest", "--timeout", "300", "-q", *GUARD_TESTS],
+    )
+    for cmd in commands:
+        rc = _serial_cmd(cmd, deadline - time.monotonic(), limit)
+        if rc:
+            return rc
+    return 0
+
+
+def _govrun_cmd(govrun: str, py: str, wait: str, marker: Path, pytest_args: list[str]) -> int:
+    marker.unlink(missing_ok=True)
     env = {**os.environ, "GOVRUN_ACQUIRED_FILE": str(marker)}
-    cmd = [govrun, "--max-wait", wait, "--", py, "-B", "-m", "pytest", "-m", "not slow",
-           "-n", "auto", "--dist", "loadfile", "--timeout", "300", "-q", "tests"]
+    cmd = [govrun, "--max-wait", wait, "--", py, "-B", "-m", "pytest", *pytest_args]
     rc = _run("tests", cmd, env)
     if rc == BUSY:
         if marker.exists() and marker.stat().st_size:
@@ -146,6 +167,17 @@ def _govrun(govrun: str, py: str, wait: str, marker: Path) -> int:
         print("check: machine busy (govrun exit 75), tests did not run")
         return BUSY
     return rc
+
+
+def _govrun(govrun: str, py: str, wait: str, marker: Path) -> int:
+    for pytest_args in (
+        ["-m", "not slow", "-n", "auto", "--dist", "loadfile", "--timeout", "300", "-q", "tests"],
+        ["--timeout", "300", "-q", *GUARD_TESTS],
+    ):
+        rc = _govrun_cmd(govrun, py, wait, marker, pytest_args)
+        if rc:
+            return rc
+    return 0
 
 
 def staged_validate(py: str) -> int:

@@ -369,9 +369,24 @@ def _prepare_invocation(args: Any, config: Any) -> str:
     return role
 
 
+def _is_vm_intake_stage_only(args: Any) -> bool:
+    """True only for explicit VM staging into a dedicated intake folder (LOCAL-01)."""
+    return (
+        getattr(args, "cmd", None) == "ingest"
+        and bool(getattr(args, "stage_only", False))
+        and bool(getattr(args, "submit", None))
+        and bool(getattr(args, "intake_dir", None))
+        and not getattr(args, "file", None)
+        and getattr(args, "receipt_id", None) is None
+        and not getattr(args, "reconcile_receipts", False)
+        and not getattr(args, "expire_receipts", False)
+        and not getattr(args, "dry_run", False)
+    )
+
+
 def _refuse_vm_command(args: Any, role: str, config: Any) -> int | None:
     """Apply the single VM command gate before any BrainCore construction."""
-    if role != config.ROLE_VM or args.cmd in VM_ALLOWED:
+    if role != config.ROLE_VM or args.cmd in VM_ALLOWED or _is_vm_intake_stage_only(args):
         return None
     msg = {
         "error": "role_forbidden",
@@ -491,7 +506,7 @@ def _main(argv: list[str] | None = None) -> int:
             COMMAND_GROUPS, CORELESS_COMMANDS, hook_runtime,
         )
         core = None
-        if args.cmd not in coreless:
+        if args.cmd not in coreless and not (role == config.ROLE_VM and _is_vm_intake_stage_only(args)):
             try:
                 core = _make_core(args, role)
             except Exception as exc:  # pragma: no cover - construction is cheap/stable  # noqa: BLE001 — prints the init error and returns 3

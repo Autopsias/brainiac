@@ -100,7 +100,8 @@ from typing import Any
 #: Load order. Append, never insert: a client's tool list is ordered by
 #: registration and the Cowork skills read it top-down.
 MODULES: tuple[str, ...] = (
-    "core_read", "retrieval", "housekeeping", "capture", "supersession", "skill_guide")
+    "core_read", "retrieval", "housekeeping", "capture", "supersession",
+    "skill_guide", "intake", "view")
 
 _REGISTERING: _contextvars.ContextVar[bool] = _contextvars.ContextVar(
     "brain_mcp_seam_registering", default=False,

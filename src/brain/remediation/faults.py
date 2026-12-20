@@ -336,6 +336,111 @@ def _damage(conn: sqlite3.Connection, deep: bool) -> str | None:
     return None
 
 
+_CORRUPT_FILE_MARKERS = (
+    "file is not a database", "malformed", "database disk image is malformed",
+)
+
+_QUICK_CHECK_FILE_CORRUPT_MARKERS = (
+    "*** in database",
+    "on tree page",
+    "tree page",
+    "page ",
+    "freelist",
+    "pointer map",
+    "multiple uses for byte",
+    "unused bytes",
+    "malformed",
+    "file is not a database",
+    "corrupt",
+    "out of range",
+    "fragmentation",
+    "cell ",
+)
+
+_QUICK_CHECK_LOGICAL_MARKERS = (
+    "constraint failed",
+    "missing from index",
+    "wrong # of entries in index",
+    "non-unique entry in index",
+)
+
+
+def _quick_check_file_corruption(rows: list[tuple[object, ...]]) -> str | None:
+    """Return a reason ONLY when ``PRAGMA quick_check`` reports file/page-level
+    corruption, never for logical SQLite constraint or index mismatches."""
+    if not rows:
+        return "quick_check: empty"
+    if len(rows) == 1 and rows[0] and rows[0][0] == "ok":
+        return None
+    lines = [str(r[0]) for r in rows if r and r[0] is not None]
+    for line in lines:
+        low = line.lower()
+        if any(m in low for m in _QUICK_CHECK_LOGICAL_MARKERS):
+            continue
+        if any(m in low for m in _QUICK_CHECK_FILE_CORRUPT_MARKERS):
+            return f"quick_check: {line}"
+    return None
+
+
+def _is_corrupt_file_error(exc: BaseException) -> bool:
+    """True ONLY for I3/I4 file-level SQLite corruption (notadb / malformed)."""
+    if not isinstance(exc, sqlite3.DatabaseError):
+        return False
+    code = _primary_sqlite_code(exc)
+    if code in _OPERATIONAL_NON_DAMAGE_CODES:
+        return False
+    if code in _CORRUPT_CODES:
+        return True
+    msg = str(exc).lower()
+    if any(m in msg for m in _OPERATIONAL_NON_DAMAGE_MARKERS):
+        return False
+    return any(m in msg for m in _CORRUPT_FILE_MARKERS)
+
+
+def is_corrupt_index_file(db_path: str | os.PathLike[str]) -> str | None:
+    """Return a reason string ONLY when ``db_path`` has I3/I4 file-level SQLite
+    corruption (non-database bytes or malformed/truncated database pages).
+
+    Returns ``None`` for healthy indexes, missing/0-byte files (I1/I2),
+    operational errors (locked/busy/full), and logical/schema damage on an
+    otherwise valid SQLite file (F1 full-text mismatch, V1 missing vector
+    table, missing tables, SQLite constraint violations) so ONLY I3 and I4 are
+    eligible for automatic repair.
+    """
+    path = Path(db_path)
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    if st.st_size == 0:
+        return None
+    try:
+        conn = sqlite3.connect(
+            path.resolve().as_uri() + "?mode=ro",
+            uri=True,
+            isolation_level=None,
+        )
+        try:
+            conn.execute("BEGIN DEFERRED")
+            try:
+                conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+                checks = conn.execute("PRAGMA quick_check").fetchall()
+                return _quick_check_file_corruption(checks)
+            finally:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError as e:
+        if _is_corrupt_file_error(e):
+            return f"{type(e).__name__}: {e}"
+        return None
+
+
 def index_damage(
     db_path: str | os.PathLike[str],
     *,

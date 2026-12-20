@@ -1,13 +1,18 @@
 """Maintenance state methods for BrainCore."""
 from __future__ import annotations
 
+import threading
+
 from ._shared import (
     Any,
     Path,
     WriterLockBusy,
     config,
+    vault_writer_lock,
 )
 from .._support.core_protocols import CoreBound
+
+_INBOX_THREAD_LOCK = threading.RLock()
 
 
 class MaintenanceStateService(CoreBound):
@@ -303,10 +308,11 @@ class MaintenanceStateService(CoreBound):
         import datetime as _dt
         self._host._require_host("enqueue an owner question")
         d = today or _dt.date.today()
-        entries, appended = ibx.enqueue(
-            self._host._read_inbox(), question, created=d.isoformat(), source=source)
-        if appended:
-            self._host._write_inbox(entries)
+        with _INBOX_THREAD_LOCK, vault_writer_lock(self._host.vault, verb="inbox"):
+            entries, appended = ibx.enqueue(
+                self._host._read_inbox(), question, created=d.isoformat(), source=source)
+            if appended:
+                self._host._write_inbox(entries)
         return appended
     def answer_question(self, key: str, answer: str, *, today: Any = None,
                         answered_at: str | None = None) -> bool:
@@ -325,19 +331,22 @@ class MaintenanceStateService(CoreBound):
         import datetime as _dt
         self._host._require_host("answer an owner question")
         d = today or _dt.date.today()
-        entries, matched = ibx.record_answer(
-            self._host._read_inbox(), key, answer, answered=d.isoformat(),
-            answered_at=answered_at)
-        if matched:
-            self._host._write_inbox(entries)
-            answered_row = next(
-                (e for e in entries if e.get("key") == key), {"key": key})
-            _remstate.record_owner_answer(self._host.vault, {
-                "key": key, "answer": answer, "answered": d.isoformat(),
-                "answered_at": answered_row.get("answered_at"),
-                "question": answered_row.get("question", ""),
-                "source": answered_row.get("source", ""),
-            })
+        with _INBOX_THREAD_LOCK, vault_writer_lock(self._host.vault, verb="inbox"):
+            entries, matched = ibx.record_answer(
+                self._host._read_inbox(), key, answer, answered=d.isoformat(),
+                answered_at=answered_at)
+            if matched:
+                answered_row = next(
+                    (e for e in entries if e.get("key") == key), {"key": key})
+                recorded = _remstate.record_owner_answer(self._host.vault, {
+                    "key": key, "answer": answer, "answered": d.isoformat(),
+                    "answered_at": answered_row.get("answered_at"),
+                    "question": answered_row.get("question", ""),
+                    "source": answered_row.get("source", ""),
+                })
+                if not recorded:
+                    raise OSError(f"failed to persist authoritative owner answer for {key!r}")
+                self._host._write_inbox(entries)
         return matched
     def open_questions(self) -> list[dict[str, Any]]:
         """The open owner-decision queue (host-only read)."""

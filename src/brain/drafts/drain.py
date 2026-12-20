@@ -10,77 +10,14 @@ from pathlib import Path
 from typing import Any
 
 from ..graph import autolink
+from ..lock import vault_writer_lock
 from . import update as draft_update
-from .. import frontmatter, provenance
+from .update import UntrustedAuthorRefusal as UntrustedAuthorRefusal
+from .update import sanitize_untrusted_note as sanitize_untrusted_note
+from .. import frontmatter
 from ..audit import KeyUnavailable
 from ..notes import note_from_text, safe_slug
 from .._support.core_protocols import CoreBound
-
-
-
-class UntrustedAuthorRefusal(ValueError):
-    """Note text authored by an untrusted leg failed a host-broker control."""
-
-
-def sanitize_untrusted_note(content: str, *, path: Path, vault: Path) -> str:
-    """Apply the host-broker's untrusted-author controls to note text.
-
-    THE ONE implementation, called from both places that need it: this module's
-    draft drain, and `brain write --untrusted-author` (which the weekly
-    synthesis sign-drain uses). Two copies of this rule would be two rules; the
-    2026-08-16 finding below is exactly what happens when one path has it and
-    another does not.
-
-    What it enforces, and why each one:
-
-    * **A safe id, fail-closed.** `safe_slug` rejects an id that could escape
-      its subtree. An untrusted author picks the id.
-    * **No forged host-only provenance.** A model that read attacker-controlled
-      vault content can be steered into writing `provenance.verified` — or any
-      other key the HOST derives for itself — into frontmatter. Signing those
-      bytes turns a claim into an assertion the host made. `without_host_only_text`
-      strips the lines and raises when the key still resolves.
-    * **The trust marker.** What an untrusted leg wrote is recorded as
-      untrusted, even though the host is what signs it. Signing attests that
-      these are the bytes; it does not attest that they are trustworthy.
-
-    *Why this exists (2026-08-16, Codex cloud security round):* the weekly
-    synthesis sign-drain called `brain write` directly on every brain/ note the
-    confined session had written. That closed a real, measured hole — 24
-    unsigned notes up to MNPI, sitting indexed and retrievable — but it opened
-    another, because the drain skipped every control above. The session denies
-    Bash, runs BRAIN_ROLE=vm and holds no key precisely because it reads
-    untrusted content; signing its output unvalidated hands back the authority
-    that confinement removed.
-
-    Raises `UntrustedAuthorRefusal` rather than returning a flag: a note that
-    fails a control must not reach the signing path at all.
-    """
-    note = note_from_text(content, path, vault)
-    if note is None:
-        raise UntrustedAuthorRefusal("no frontmatter — cannot identify the note")
-    try:
-        safe_slug(note.id)
-    except ValueError as exc:
-        raise UntrustedAuthorRefusal(f"unsafe id (fail-closed): {exc}") from exc
-    if frontmatter.split(content) is None:
-        return content
-    try:
-        content = provenance.without_host_only_text(content)
-    except provenance.HostOnlyKeyResidue as exc:
-        raise UntrustedAuthorRefusal(f"host-only provenance forgery: {exc}") from exc
-    split = frontmatter.split(content)
-    if split is not None and frontmatter.uses_alias(split[0]):
-        raise UntrustedAuthorRefusal("frontmatter uses YAML anchors/aliases (fail-closed)")
-    stamped = frontmatter.set_keys(content, {"provenance.trust": "untrusted"})
-    # Fail closed: whatever the parser keeps (YAML keeps the LAST duplicate)
-    # must read untrusted, or the host would sign a forged trust marker.
-    trust = frontmatter.parse_text(stamped)[0].get("provenance.trust")
-    if trust != "untrusted":
-        raise UntrustedAuthorRefusal(
-            f"provenance.trust reads {trust!r} after stamping (fail-closed)"
-        )
-    return stamped
 
 
 @dataclass
@@ -251,11 +188,16 @@ def _validate_candidate(
     destination = run.core.vault / rel_path
     try:
         already_indexed = run.core.index.get(note_id) is not None
-    except Exception as exc:  # noqa: BLE001 — logs a warning and treats the note as not indexed
-        logging.getLogger(__name__).warning("draft_drain: index lookup failed; treating note as not indexed: %s", exc)
-        already_indexed = False
+    except Exception as exc:  # noqa: BLE001 — fail closed when index lookup errors
+        if draft_update.is_uninitialized_notes_table(run.core, exc):
+            already_indexed = False
+        else:
+            logging.getLogger(__name__).warning("draft_drain: index lookup failed (fail-closed): %s", exc)
+            run.skip(draft, f"index-lookup-failed (fail-closed): {type(exc).__name__}", source_name)
+            return None
     declared_update = str(note.meta.get("updates") or "").strip()
-    if already_indexed or destination.exists():
+    unindexed_collision = draft_update.unindexed_signed_id_exists(run.core, note_id)
+    if already_indexed or destination.exists() or unindexed_collision:
         if declared_update:
             return _validate_update(
                 run,
@@ -277,6 +219,10 @@ def _validate_candidate(
             "drop the `updates` key to create instead",
             source_name,
         )
+        return None
+    cls_err = draft_update.check_create_classification_floor(run.core, note, note_id, rel_path)
+    if cls_err:
+        run.skip(draft, cls_err, source_name)
         return None
     return DraftCandidate(
         draft=draft,
@@ -618,21 +564,22 @@ class DraftDrainService(CoreBound):
         see AGENTS.md §6's VM-draft → host-commit protocol.
         """
         self._host._require_host("drain capture drafts (sign + index)")
-        sources, initial_skips = self._host._drain_sources()
-        run = DraftDrainRun(core=self._host, skipped=initial_skips)
-        for directory, approved, pubkey in sources:
-            if not directory.is_dir():
-                continue
-            run.any_dir = True
-            source_name = "approved-queue" if approved else "capture-inbox"
-            for draft in sorted(directory.glob("*.md")):
-                _drain_candidate(
-                    run,
-                    draft,
-                    approved=approved,
-                    pubkey=pubkey,
-                    source_name=source_name,
-                )
+        with vault_writer_lock(self._host.vault, verb="drain-drafts"):
+            sources, initial_skips = self._host._drain_sources()
+            run = DraftDrainRun(core=self._host, skipped=initial_skips)
+            for directory, approved, pubkey in sources:
+                if not directory.is_dir():
+                    continue
+                run.any_dir = True
+                source_name = "approved-queue" if approved else "capture-inbox"
+                for draft in sorted(directory.glob("*.md")):
+                    _drain_candidate(
+                        run,
+                        draft,
+                        approved=approved,
+                        pubkey=pubkey,
+                        source_name=source_name,
+                    )
         result: dict[str, Any] = {
             "promoted": len(run.promoted),
             "updated": len(run.updated),

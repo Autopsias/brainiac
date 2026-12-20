@@ -48,6 +48,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 import sys
@@ -143,7 +144,9 @@ ENGINE_ASSET_DIRS = [
     "templates",
     "overlay/template",
 ]
-ENGINE_NATIVE_ASSET_FILES: list[str] = []
+ENGINE_NATIVE_ASSET_FILES: list[str] = [
+    "mcp/evidence-view.v1.html",
+]
 
 
 def _require_native_assets() -> set[Path]:
@@ -158,8 +161,13 @@ def _require_native_assets() -> set[Path]:
 def _engine_asset_pairs() -> list[tuple[Path, Path]]:
     """(source, dest) file pairs for the engine asset mirror."""
     pairs = [(REPO_ROOT / rel, ENGINE_ASSETS_DIR / rel) for rel in ENGINE_ASSET_FILES]
-    pairs.extend((CLAUDE_SKILLS_DIR / name / "SKILL.md", ENGINE_ASSETS_DIR / "skills" / name / "SKILL.md")
-                 for name in ALL_SKILLS)
+    for name in ALL_SKILLS:
+        skill_dir = CLAUDE_SKILLS_DIR / name
+        if not skill_dir.is_dir():
+            raise ValidationError(f"engine asset skill dir missing: {skill_dir}")
+        for f in sorted(skill_dir.rglob("*")):
+            if f.is_file():
+                pairs.append((f, ENGINE_ASSETS_DIR / "skills" / name / f.relative_to(skill_dir)))
     for rel in ENGINE_ASSET_DIRS:
         src_dir = REPO_ROOT / rel
         if not src_dir.is_dir():
@@ -168,6 +176,23 @@ def _engine_asset_pairs() -> list[tuple[Path, Path]]:
             if f.is_file():
                 pairs.append((f, ENGINE_ASSETS_DIR / f.relative_to(REPO_ROOT)))
     return pairs
+
+
+def _assets_target_version() -> str:
+    """Read the version from the target project's pyproject.toml when mirroring assets."""
+    candidate = ENGINE_ASSETS_DIR.parents[2] / "pyproject.toml"
+    if candidate.is_file():
+        m = re.search(r'(?m)^version\s*=\s*"([^"]+)"', candidate.read_text(encoding="utf-8"))
+        if m:
+            return m.group(1)
+    return read_source_version()
+
+
+def _skills_manifest_bytes(version: str) -> bytes:
+    from brain.mcp_tools._skill_guide import build_skills_manifest
+
+    manifest = build_skills_manifest(ENGINE_ASSETS_DIR / "skills", version, allowed_names=ALL_SKILLS)
+    return (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
 def sync_engine_assets() -> list[Path]:
@@ -182,16 +207,24 @@ def sync_engine_assets() -> list[Path]:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
         written.append(dst)
+    manifest_dst = ENGINE_ASSETS_DIR / "skills-manifest.json"
+    expected.add(manifest_dst)
     # The release publisher adds these files only to the clean export. Never
     # prune them when rebuilding client bundles there.
     expected.add(ENGINE_ASSETS_DIR / "workspace-release.json")
     expected.add(ENGINE_ASSETS_DIR / "dependency-manifest.json")
-    # prune stale mirrored files (a renamed/deleted source must not linger)
+    # Prune stale mirrored files BEFORE building the manifest so obsolete
+    # supporting files are never hashed into skills-manifest.json.
     if ENGINE_ASSETS_DIR.is_dir():
         for f in sorted(ENGINE_ASSETS_DIR.rglob("*")):
             if f.is_file() and f not in expected:
                 f.unlink()
                 written.append(f)
+    manifest_raw = _skills_manifest_bytes(_assets_target_version())
+    if not manifest_dst.exists() or manifest_dst.read_bytes() != manifest_raw:
+        manifest_dst.parent.mkdir(parents=True, exist_ok=True)
+        manifest_dst.write_bytes(manifest_raw)
+        written.append(manifest_dst)
     return written
 
 
@@ -207,6 +240,13 @@ def validate_engine_assets() -> None:
         if dst.read_bytes() != src.read_bytes():
             raise ValidationError(
                 f"engine asset mirror stale: {dst} != {src} — run tools/package_clients.py")
+    manifest_dst = ENGINE_ASSETS_DIR / "skills-manifest.json"
+    if not manifest_dst.is_file():
+        raise ValidationError(
+            f"engine asset mirror missing: {manifest_dst} — run tools/package_clients.py")
+    if manifest_dst.read_bytes() != _skills_manifest_bytes(_assets_target_version()):
+        raise ValidationError(
+            f"engine asset mirror stale: {manifest_dst} — run tools/package_clients.py")
 
 
 # ---------------------------------------------------------------------------

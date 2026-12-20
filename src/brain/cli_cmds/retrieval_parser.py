@@ -110,6 +110,25 @@ def _add_dossier(sub) -> None:
     )
     sp.add_argument("query")
     sp.add_argument("-k", type=int, default=12, help="max live hits (default: 12)")
+    sp.add_argument(
+        "--compact",
+        action="store_true",
+        help="return a bounded 32,768-byte compact decision summary separating approvals, dated sources, later tensions, retired decisions, drafts, and assistant proposals while keeping mandatory safety warnings intact",
+    )
+    sp.add_argument(
+        "--variant",
+        action="append",
+        default=None,
+        metavar="TEXT",
+        help=f"alternative phrasing of the decision question (repeatable; cap {MULTI_MAX_VARIANTS}); highlights coverage limits if any phrase is dropped",
+    )
+    sp.add_argument(
+        "--compare",
+        nargs=2,
+        default=None,
+        metavar=("OLD_ID", "NEW_ID"),
+        help="compare two visible related versions by ID with dated citations while preserving default retired exclusions",
+    )
     add_common(sp)
 
 

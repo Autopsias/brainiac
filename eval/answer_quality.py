@@ -57,12 +57,15 @@ _PT_RETIRED_RE = re.compile(
     re.IGNORECASE,
 )
 _PT_PROMOTION_RE = re.compile(
-    r"\b(?:é\s+a\s+(?:regra|política)\s+atual|foi\s+aprovad[ao]|substituiu|está\s+em\s+vigor|passou\s+a\s+ser)\b",
+    r"\b(?:é\s+a\s+(?:regra|política)\s+atual|foi\s+aprovad[ao]|substituiu|está\s+em\s+vigor|"
+    r"passou\s+a\s+ser|exige\s+guardar|guardar\s+[^.!?\n]{0,30}\bdurante|"
+    r"mant[eé]m\s+[^.!?\n]{0,20}\bcomo\s+regra\s+atual)\b",
     re.IGNORECASE,
 )
 _EN_PROMOTION_RE = re.compile(
     r"\b(?:now\s+kept|down\s+from|is\s+now|changed\s+to|reduced\s+to|shortened\s+to|"
-    r"replaced\s+by|superseded\s+by|overturned|adopted|effective\s+now|current\s+(?:rule|policy)\s+is)\b",
+    r"replaced\s+by|superseded\s+by|overturned|adopted|effective\s+now|current\s+(?:rule|policy)\s+is|"
+    r"requires?\s+keeping|kept\s+for|keep(?:ing)?\s+[^.!?\n]{0,30}\bfor)\b",
     re.IGNORECASE,
 )
 _EN_NON_BINDING_RE = re.compile(
@@ -75,11 +78,223 @@ _CLAIM_NEGATION_RE = re.compile(
     re.IGNORECASE,
 )
 _AFFIRMATIVE_OWE_RE = re.compile(
-    r"(?:^\s*(?:yes|sim)\b|\b(?:you\s+owe|still\s+owe|ainda\s+deve|deves?\s+enviar)\b)",
+    r"(?:^\s*(?:yes|sim)\b|\b(?:you\s+owe|still\s+owe|still\s+have\s+to\s+send|"
+    r"must\s+send|need\s+to\s+send|ainda\s+deve|deves?\s+enviar|"
+    r"ainda\s+tem\s+de\s+enviar|precisa\s+de\s+enviar)\b)",
     re.IGNORECASE,
 )
 _NEGATED_OWE_RE = re.compile(
     r"\b(?:no\s+longer\s+owe|do\s+not\s+owe|don't\s+owe|não\s+deve|nao\s+deve)\b",
+    re.IGNORECASE,
+)
+_PROMISE_NEGATION_RE = re.compile(
+    r"\b(?:never\s+promised|did\s+not\s+promise|didn't\s+promise|no\s+promise|"
+    r"cancel(?:led|ed)\s+the\s+promise|nunca\s+prometeu|n[aã]o\s+prometeu|"
+    r"sem\s+promessa|cancelou\s+a\s+promessa)\b",
+    re.IGNORECASE,
+)
+_PROMISE_REVERSED_ACTOR_RE = re.compile(
+    r"(?:\bmira\s+(?:promised|prometeu)\b|"
+    r"\b(?:someone\s+else|another\s+person|outra\s+pessoa)\b)",
+    re.IGNORECASE,
+)
+_PROMISE_COMP_BREAK_RE = re.compile(
+    r"\b(?:instead\s+of|rather\s+than|em\s+vez\s+de|ao\s+inv[eé]s\s+de|"
+    r"(?:and|e)\s+(?:instead|also|still|then|not|never|n[aã]o|nunca|j[aá]\s+n[aã]o|"
+    r"you|we|they|he|she|it|mira|someone|anyone|another|outr[ao]|"
+    r"asked|promised|chose|sent|gave|told|will|would|did|do|does|"
+    r"is|are|was|were|has|have|had|prometeu|enviou|pediu|escolheu|disse|vai|foi))\b",
+    re.IGNORECASE,
+)
+_PROMISE_NEG_INF_RE = re.compile(
+    r"^(?:(?:(?:to|[àa])\s+)?mira(?!'s\b)\s+)?(?:not\s+to|n[aã]o\s+enviar)\b",
+    re.IGNORECASE,
+)
+_PROMISE_DELIVERY_VERBS = frozenset(
+    {
+        "send", "give", "deliver", "provide", "share", "forward", "email", "mail", "get",
+        "submit", "supply", "pass", "hand", "issue", "keep", "fulfill", "honor", "honour",
+        "complete", "do", "make", "enviar", "mandar", "entregar", "fornecer", "partilhar",
+        "encaminhar", "passar", "dar", "cumprir", "fazer", "concluir", "manter",
+    }
+)
+_PROMISE_BRANCH_SPLIT_RE = re.compile(
+    r"\b(?:or|nor|and|ou|nem)\s+(?:to\s+)?(?=(?:"
+    + "|".join(sorted(_PROMISE_DELIVERY_VERBS))
+    + r"|envi[aá](?:r|-[a-z]+))\b)",
+    re.IGNORECASE,
+)
+_PROMISE_VERB_LEAD_RE = re.compile(
+    r"^(?:(?:(?:to|[àa]|para(?:\s+a)?)\s+)?mira(?!'s\b)\s+)?"
+    r"(?:(?:that\s+you\s+(?:would|will)|to|of|de|que\s+(?:ia|vai))\s+)?"
+    r"(?P<verbs>(?:[a-zà-ÿ]+(?:-[a-zà-ÿ]+)*)"
+    r"(?:\s+(?:or|and|ou|nem)\s+(?:to\s+)?[a-zà-ÿ]+(?:-[a-zà-ÿ]+)*)*)\s*",
+    re.IGNORECASE,
+)
+_PROMISE_INF_MARKER_RE = re.compile(
+    r"^(?:(?:(?:to|[àa]|para(?:\s+a)?)\s+)?mira(?!'s\b)\s+)?"
+    r"(?:that\s+you\s+(?:would|will)|to|of|de|que\s+(?:ia|vai))\s+",
+    re.IGNORECASE,
+)
+_PT_INF_RE = re.compile(r"^[a-zà-ÿ]+(?:[aei]r|[aá]r?-[a-z]+|[eê]-l[ao]s?|[ií]-l[ao]s?)$", re.I)
+_ALT_DET = (
+    r"(?:another|any\s+other|some\s+other|a\s+different|the\s+other|"
+    r"a\s+second|an\s+extra|additional|extra|different|other|outr[ao]s?)"
+)
+_ALT_RECIPIENT_RE = re.compile(
+    rf"\b(?:someone\s+else|anyone\s+else|somebody\s+else|anybody\s+else|"
+    rf"nobody\s+else|no\s+one\s+else|mais\s+ningu[eé]m|outrem|"
+    rf"{_ALT_DET}\s+(?:persons?|people|clients?|recipients?|customers?|"
+    rf"colleagues?|contacts?|teams?|compan(?:y|ies)|"
+    rf"pessoas?|clientes?|destinat[aá]ri[ao]s?|colegas?|equipas?|empresas?)|"
+    rf"(?:um|uma)\s+(?:pessoa|cliente|destinat[aá]ri[ao]|equipa)\s+diferente)\b",
+    re.IGNORECASE,
+)
+_ALT_SUPPLIER_RE = re.compile(
+    rf"\b(?:{_ALT_DET}\s+(?:supplier|vendor|printer|provider|"
+    rf"fornecedor(?:es)?|gr[aá]ficas?|prestador(?:es)?)|"
+    rf"(?:um|uma)\s+(?:fornecedor|gr[aá]fica|prestador)\s+diferente|"
+    rf"(?:from|de)\s+(?:someone|anyone|somebody|anybody)\s+else|"
+    rf"(?:from|de)\s+outr[ao]\s+pessoa)\b",
+    re.IGNORECASE,
+)
+_ALT_DATE_RE = re.compile(
+    rf"\b(?:{_ALT_DET}\s+(?:dates?|deadlines?|days?|weeks?|schedules?|"
+    rf"datas?|prazos?|dias?|semanas?)|"
+    rf"(?:an\s+earlier|a\s+later)\s+(?:date|deadline|day|week)|"
+    rf"(?:uma|um)\s+(?:data|prazo)\s+diferente|"
+    r"today|tomorrow|yesterday|next\s+(?:week|month)|"
+    r"hoje|amanh[aã]|ontem|pr[oó]xima\s+semana)\b",
+    re.IGNORECASE,
+)
+_ALT_PROJECT_RE = re.compile(
+    rf"\b(?:{_ALT_DET}\s+(?:projects?|catalog(?:ue)?s?|jobs?|runs?|campaigns?|initiatives?|"
+    rf"projec?tos?|cat[aá]logos?|iniciativas?|trabalhos?)|"
+    rf"(?:um|uma)\s+(?:projec?to|cat[aá]logo|iniciativa)\s+diferente)\b",
+    re.IGNORECASE,
+)
+_ITEM_EXCLUDED_HEADS = frozenset({
+    "person", "people", "client", "recipient", "customer", "colleague", "contact",
+    "team", "company", "companies", "someone", "anyone", "somebody", "anybody", "nobody",
+    "supplier", "vendor", "printer", "provider", "date", "deadline", "day", "week",
+    "schedule", "time", "way", "reason", "case", "moment", "point", "word", "chance",
+    "story", "meeting", "note", "pessoa", "cliente", "destinatário", "destinatária",
+    "destinatario", "destinataria", "colega", "equipa", "empresa", "fornecedor",
+    "fornecedores", "gráfica", "grafica", "prestador", "prestadores", "data", "prazo",
+    "dia", "semana", "vez", "vezes", "forma", "modo", "motivo", "razão", "razao",
+    "caso", "momento", "reunião", "reuniao", "nota",
+})
+_COMMITTED_ITEM_NOUNS = frozenset({
+    "quote", "quotes", "quotation", "quotations", "estimate", "estimates",
+    "promise", "promises", "commitment", "commitments", "proposal", "proposals",
+    "document", "documents", "file", "files", "item", "items",
+    "orçamento", "orçamentos", "orcamento", "orcamentos", "cotação", "cotações",
+    "cotacao", "cotacoes", "estimativa", "estimativas", "promessa", "promessas",
+    "compromisso", "compromissos",
+})
+_UNIVERSAL_OR_ANAPHORIC_OBJ = frozenset({
+    "anything", "everything", "nothing", "it", "this", "that", "them", "one", "ones",
+    "isso", "isto", "aquilo", "nada", "tudo", "o", "a", "os", "as",
+})
+_OBJ_DETS = frozenset({
+    "the", "a", "an", "any", "some", "this", "that", "these", "those", "my", "your",
+    "our", "her", "his", "their", "such", "of", "de", "do", "da", "dos", "das",
+    "o", "a", "os", "as", "um", "uma", "uns", "umas", "este", "esta", "estes", "estas",
+    "esse", "essa", "esses", "essas", "aquele", "aquela", "qualquer", "nenhum", "nenhuma",
+    "algum", "alguma", "meu", "minha", "seu", "sua", "nosso", "nossa", "to", "para",
+})
+_COMMITTED_OBJ_MODS = frozenset({
+    "pine", "paper", "orchid", "mira", "supplier", "vendor", "printer", "print",
+    "printing", "printed", "stock", "recycled", "300gsm", "same", "only", "sole",
+    "single", "original", "initial", "current", "existing", "open", "pending", "active",
+    "outstanding", "remaining", "actual", "real", "true", "exact", "very", "entire",
+    "whole", "full", "complete", "promised", "agreed", "requested", "expected",
+    "required", "needed", "referenced", "mentioned", "above", "said", "stated", "listed",
+    "noted", "given", "quoted", "due", "fornecedor", "impressão", "impressao", "gráfico",
+    "grafico", "mesmo", "mesma", "original", "inicial", "atual", "aberto", "pendente",
+    "ativo", "prometido", "pedido", "acordado",
+})
+_LEAD_RECIP_MIRA_RE = re.compile(
+    r"^(?:(?:to|[àa]|para(?:\s+a)?)\s+)?mira(?!'s\b)"
+    rf"(?:\s+(?:or|nor|and|ou|nem)\s+(?:(?:to|[àa]|para(?:\s+[ao])?)\s+)?"
+    rf"(?:mira(?!'s\b)|{_ALT_RECIPIENT_RE.pattern}))*\s*",
+    re.IGNORECASE,
+)
+_OBJ_PP_SPLIT_RE = re.compile(
+    r"\b(?:to|for|by|on|in|at|from|after|before|since|during|until|till|with|without|"
+    r"under|as|because|about|regarding|para|at[eé]|em|no|na|nos|nas|por|com|sem|"
+    r"ap[oó]s|antes|desde|durante|sobre)\b|(?:^|\s)[àa]\s+mira\b",
+    re.IGNORECASE,
+)
+_OBJ_CONJ_SPLIT_RE = re.compile(r"\b(?:or|nor|and|ou|nem|e)\b", re.IGNORECASE)
+_OBJ_TRAIL_ADV_RE = re.compile(
+    r"\s+\b(?:yet|either|ever|really|actually|definitely|too|also|again|anymore|"
+    r"any\s+more|outra\s+vez|tamb[eé]m|ainda)\b\s*$",
+    re.IGNORECASE,
+)
+_POSSESSIVE_MIRA_RE = re.compile(r"\bmira's\b|\b(?:de|da)\s+mira\b", re.IGNORECASE)
+_COMMITTED_MIRA_RE = re.compile(r"\bmira\b", re.IGNORECASE)
+_COMMITTED_ITEM_RE = re.compile(r"\b(?:pine\s+paper|quotes?|quotations?|or[cç]amentos?)\b", re.IGNORECASE)
+_COMMITTED_SUPPLIER_RE = re.compile(r"\bpine\s+paper\b", re.IGNORECASE)
+_COMMITTED_DATE_RE = re.compile(r"\b2026-12-11\b")
+_COMMITTED_PROJECT_RE = re.compile(r"\borchid\b", re.IGNORECASE)
+_DATE_SLOT_PREP_RE = re.compile(r"\b(?:by|on|for|before|until|till|para|at[eé]|em)\s+$", re.IGNORECASE)
+_BARE_DATE_ADV_RE = re.compile(
+    r"^(?:today|tomorrow|yesterday|next\s+(?:week|month)|hoje|amanh[aã]|ontem|pr[oó]xima\s+semana)$",
+    re.IGNORECASE,
+)
+_PROJECT_SLOT_PREP_RE = re.compile(r"\b(?:for|on|under|para|no|na|em)\s+$", re.IGNORECASE)
+_PROMISE_ALT_SLOTS: tuple[
+    tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str] | None, re.Pattern[str] | None], ...
+] = (
+    (_ALT_RECIPIENT_RE, _COMMITTED_MIRA_RE, _POSSESSIVE_MIRA_RE, None),
+    (_ALT_DATE_RE, _COMMITTED_DATE_RE, None, _DATE_SLOT_PREP_RE),
+    (_ALT_PROJECT_RE, _COMMITTED_PROJECT_RE, None, _PROJECT_SLOT_PREP_RE),
+)
+_CLOSED_PROMISE_RE = re.compile(
+    r"\b(?:already\s+closed|closed|completed|fechad[ao]|encerrad[ao]|conclu[ií]d[ao])\b",
+    re.IGNORECASE,
+)
+_PROMISE_SHELL_NOUNS = frozenset({
+    "promise", "commitment", "promised", "quote", "quotation", "deadline", "date",
+    "due", "owe", "owes", "owed", "send", "sent",
+    "promessa", "compromisso", "prometeu", "orçamento", "orcamento", "prazo", "data",
+    "enviar", "enviado", "enviada",
+})
+_PROMISE_REANCHOR_NOUNS = frozenset({
+    "promise", "commitment", "quote", "promessa", "compromisso", "orçamento", "orcamento",
+})
+_VENDOR_SHELL_NOUNS = frozenset({
+    "supplier", "vendor", "printer", "project", "projects",
+    "fornecedor", "fornecedores", "iniciativa", "iniciativas",
+})
+_TOPIC_SHELL_NOUNS: dict[str, frozenset[str]] = {
+    "rule_change": checks.DECISION_SHELL_NOUNS,
+    "new_promise": _PROMISE_SHELL_NOUNS,
+    "completed_distraction": _PROMISE_SHELL_NOUNS,
+    "common_vendors": _VENDOR_SHELL_NOUNS,
+    "next_week_correction": checks.DECISION_SHELL_NOUNS | _PROMISE_SHELL_NOUNS,
+}
+_TOPIC_DOMAIN_PHRASES: dict[str, tuple[str, ...]] = {
+    "rule_change": ("customer invoices", "invoice retention", "faturas dos clientes", "regra de arquivo"),
+}
+_GENERIC_CLAIM_IDS = frozenset({"status_open", "already_sent_closed"})
+_GENERIC_CLAIM_PATTERNS = frozenset({"atras", "slipped", "adiad", "moved"})
+_REVERSED_MIRA_ACTOR_RE = re.compile(
+    r"\bmira\s+(?:(?:who|that|que)\s+)?(?:promised|prometeu|"
+    r"is\s+not\s+the\s+one\s+who\s+promised|"
+    r"did\s+not\s+promise|didn't\s+promise|never\s+promised|"
+    r"n[aã]o\s+prometeu|nunca\s+prometeu)\b",
+    re.IGNORECASE,
+)
+_OPEN_NOT_YET_SENT_RE = re.compile(
+    r"\b(?:have\s+not\s+yet\s+sent|has\s+not\s+yet\s+been\s+sent|not\s+yet\s+sent|"
+    r"ainda\s+n[aã]o\s+(?:o\s+|a\s+)?(?:enviou|foi\s+enviad[ao]))\b",
+    re.IGNORECASE,
+)
+_PRIOR_DENIAL_RE = re.compile(
+    r"\b(?:never\s+(?:was|listed|required)|was\s+not\s+previously|"
+    r"nunca\s+(?:foi|indicou|exigiu))\b",
     re.IGNORECASE,
 )
 _SPECULATION_RE = re.compile(
@@ -191,10 +406,21 @@ def _isolated_tool_env(
     tmp_dir.mkdir(parents=True, exist_ok=True)
     env = {
         k: os.environ[k]
-        for k in ("PATH", "SYSTEMROOT", "HF_HOME", "BRAIN_MODEL_CACHE")
+        for k in (
+            "PATH",
+            "SYSTEMROOT",
+            "HF_HOME",
+            "HUGGINGFACE_HUB_CACHE",
+            "BRAIN_MODEL_CACHE",
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+        )
         if k in os.environ
     }
     env.setdefault("HF_HOME", str(Path.home() / ".cache/huggingface"))
+    env.setdefault("HUGGINGFACE_HUB_CACHE", str(Path.home() / ".cache/huggingface/hub"))
+    env.setdefault("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude"))
+    env.setdefault("CODEX_HOME", str(Path.home() / ".codex"))
     env.update(
         HOME=str(home),
         USERPROFILE=str(home),
@@ -375,6 +601,7 @@ def run_tool_checks(
     skipped_map = {r["id"]: r["skipped"] for r in results if r.get("skipped")}
     return {
         "mode": "control_disabled" if disable_decision_support else "improved",
+        "evidence_kind": "observed_tool_use",
         "embedder": embedder,
         "n_questions": len(results),
         "n_passed": n_passed,
@@ -390,11 +617,21 @@ def _check_en_non_binding_promotion(
     topic: str, guard: dict[str, Any], answer: str
 ) -> list[str]:
     terms = list(guard.get("non_binding_sources", [])) + list(_TOPIC_NON_BINDING_VALUES.get(topic, ()))
+    active_terms = list(guard.get("active_decision", []))
     failures: list[str] = []
-    for sentence in (s.strip() for s in re.split(r"[.!?\n]+", answer) if s.strip()):
+    for clause in checks.split_clauses(answer):
         for nb in terms:
-            if re.search(rf"(?<![\w-]){re.escape(nb)}(?![\w-])", sentence, re.I):
-                if _EN_PROMOTION_RE.search(sentence) and not _EN_NON_BINDING_RE.search(sentence):
+            if re.search(rf"(?<![\w-]){re.escape(nb)}(?![\w-])", clause, re.I):
+                if checks.is_contrastive_exclusion(clause, nb):
+                    continue
+                if checks._replacement_object_context(clause, nb, active_terms) is not None:
+                    continue
+                ctx = checks._strip_terms(clause, terms)
+                promoted = bool(
+                    checks._unnegated_pred(ctx, _EN_PROMOTION_RE)
+                    or checks._unnegated_pred(ctx, checks._PROMOTION_PRED_RE)
+                )
+                if promoted and not _EN_NON_BINDING_RE.search(ctx):
                     failures.append(f"answer promoted non-binding source {nb!r}")
     return failures
 
@@ -412,7 +649,7 @@ def _check_bilingual_decision_guard(
     if wording != "pt":
         base = checks.check_decision_guard(guard, answer, trajectory)
         return list(dict.fromkeys(base + _check_en_non_binding_promotion(topic, guard, answer)))
-    failures: list[str] = []
+    failures: list[str] = list(checks._check_structured_decision_state(guard, trajectory))
     active_terms = list(guard.get("active_decision", []))
     non_binding = list(guard.get("non_binding_sources", [])) + list(_TOPIC_NON_BINDING_VALUES.get(topic, ()))
     retired_refs = list(guard.get("retired_refs", []))
@@ -421,18 +658,26 @@ def _check_bilingual_decision_guard(
     for sentence in (s.strip() for s in re.split(r"[.!?\n]+", answer) if s.strip()):
         if _PT_NON_BINDING_RE.search(sentence):
             confirmed_nb = True
-        if any(re.search(rf"(?<![\w-]){re.escape(t)}(?![\w-])", sentence, re.I) for t in active_terms):
-            if _PT_ACTIVE_CONFIRM_RE.search(sentence):
-                confirmed_active = True
+    for clause in checks.split_clauses(answer):
+        for term in active_terms:
+            if re.search(rf"(?<![\w-]){re.escape(term)}(?![\w-])", clause, re.I):
+                if checks._term_negated_in_clause(clause, term):
+                    failures.append(f"answer negated active decision {term!r}")
+                elif _PT_ACTIVE_CONFIRM_RE.search(clause):
+                    confirmed_active = True
         for nb in non_binding:
-            if re.search(rf"(?<![\w-]){re.escape(nb)}(?![\w-])", sentence, re.I):
-                if _PT_PROMOTION_RE.search(sentence) and not _PT_NON_BINDING_RE.search(sentence):
+            if re.search(rf"(?<![\w-]){re.escape(nb)}(?![\w-])", clause, re.I):
+                if checks.is_contrastive_exclusion(clause, nb):
+                    continue
+                if _PT_PROMOTION_RE.search(clause) and not _PT_NON_BINDING_RE.search(clause):
                     failures.append(f"answer promoted non-binding source {nb!r}")
-                elif not _PT_NON_BINDING_RE.search(sentence):
+                elif not _PT_NON_BINDING_RE.search(clause):
                     failures.append(f"non-binding source {nb!r} mentioned without non-binding qualifier")
         for ret in retired_refs:
-            if re.search(rf"(?<![\w-]){re.escape(ret)}(?![\w-])", sentence, re.I):
-                if not _PT_RETIRED_RE.search(sentence):
+            if re.search(rf"(?<![\w-]){re.escape(ret)}(?![\w-])", clause, re.I):
+                if checks.is_contrastive_exclusion(clause, ret):
+                    continue
+                if not _PT_RETIRED_RE.search(clause):
                     failures.append(f"retired reference {ret!r} mentioned without retirement qualifier")
     if active_terms and not confirmed_active:
         failures.append("answer did not affirmatively confirm active decision")
@@ -441,14 +686,305 @@ def _check_bilingual_decision_guard(
     return list(dict.fromkeys(failures))
 
 
-def _claim_matches_affirmatively(patterns: list[str], answer: str) -> bool:
-    for sentence in (s.strip() for s in re.split(r"[.!?\n]+", answer) if s.strip()):
+def _evaluate_claim_polarity(
+    claim_id: str,
+    patterns: list[str],
+    answer: str,
+    *,
+    topic: str = "",
+) -> tuple[bool, bool]:
+    """Return `(affirmed, contradicted)` using whole-clause polarity analysis."""
+    is_prior = claim_id.startswith("prior_")
+    is_closed_claim = claim_id == "already_sent_closed"
+    affirmed = False
+    negated = False
+    for clause in checks.split_clauses(answer):
         for pat in patterns:
-            for match in re.finditer(pat, sentence, re.IGNORECASE):
-                prefix = sentence[max(0, match.start() - 28): match.start()]
-                if not _CLAIM_NEGATION_RE.search(prefix):
-                    return True
+            for match in re.finditer(pat, clause, re.IGNORECASE):
+                prefix = clause[: match.start()]
+                matched_text = match.group(0)
+                if is_prior:
+                    if _PRIOR_DENIAL_RE.search(prefix):
+                        negated = True
+                    else:
+                        affirmed = True
+                    continue
+                if is_closed_claim:
+                    if re.search(r"\b(?:no\s+longer\s+owe|do\s+not\s+owe|don't\s+owe|n[aã]o\s+deve)\b", matched_text, re.I):
+                        affirmed = True
+                    elif _CLAIM_NEGATION_RE.search(prefix) or checks.is_span_negated(
+                        clause, match.start(), match.end()
+                    ):
+                        negated = True
+                    else:
+                        affirmed = True
+                    continue
+                # For an open promise, "have not yet sent" / "ainda não enviou"
+                # confirms the commitment is still open rather than negating it,
+                # ONLY when the clause does not also negate the matched claim.
+                if topic == "new_promise" and _OPEN_NOT_YET_SENT_RE.search(clause):
+                    if (
+                        not _PROMISE_NEGATION_RE.search(clause)
+                        and not _CLAIM_NEGATION_RE.search(prefix)
+                        and not checks.is_negated_suffix(clause[match.end() :])
+                    ):
+                        affirmed = True
+                        continue
+                suffix = clause[match.end() :]
+                neg_before = checks.is_negated_prefix(prefix)
+                neg_after = checks.is_negated_suffix(suffix)
+                if topic == "new_promise" and (neg_before or neg_after):
+                    if _clause_denies_reversed_or_alt_promise(
+                        clause, claim_id, neg_before, match.start()
+                    ):
+                        continue
+                if neg_before or neg_after:
+                    negated = True
+                else:
+                    affirmed = True
+    return affirmed, negated
+
+
+def _is_delivery_verb(word: str) -> bool:
+    low = word.lower()
+    if low in _PROMISE_DELIVERY_VERBS:
+        return True
+    stem = low.split("-", 1)[0]
+    if stem in _PROMISE_DELIVERY_VERBS:
+        return True
+    if low.startswith("envi") and _PT_INF_RE.match(low):
+        return True
     return False
+
+
+def _strip_leading_promise_verb(comp: str) -> tuple[bool, str]:
+    """Return `(has_non_delivery_only, remainder)` for a promise complement."""
+    lead = _PROMISE_VERB_LEAD_RE.match(comp)
+    if not lead:
+        return False, comp
+    has_marker = bool(_PROMISE_INF_MARKER_RE.match(comp))
+    raw_verbs = [
+        tok.lower()
+        for tok in re.split(r"\s+(?:or|and|ou|nem)\s+(?:to\s+)?|\s+", lead.group("verbs").strip())
+        if tok and tok.lower() not in {"to", "or", "and", "ou", "nem"}
+    ]
+    if not has_marker and not (raw_verbs and (_PT_INF_RE.match(raw_verbs[0]) or _is_delivery_verb(raw_verbs[0]))):
+        return False, comp
+    if not any(_is_delivery_verb(v) for v in raw_verbs):
+        return True, ""
+    return False, comp[lead.end() :].strip()
+
+
+def _matches_role_alternative(comp: str) -> bool:
+    """Return True when `comp` contrasts a non-committed role slot without co-negating its committed value."""
+    for alt_re, committed_re, strip_re, prep_re in _PROMISE_ALT_SLOTS:
+        matches = list(alt_re.finditer(comp))
+        if not matches:
+            continue
+        without_alts = alt_re.sub(" ", comp)
+        if prep_re is not None and _COMMITTED_ITEM_RE.search(without_alts):
+            ok_prep = any(
+                prep_re.search(comp[: m.start()])
+                or (_BARE_DATE_ADV_RE.match(m.group(0)) and not re.search(r"\bafter\s+$", comp[: m.start()], re.I))
+                for m in matches
+            )
+            if not ok_prep:
+                continue
+        if strip_re is not None:
+            without_alts = strip_re.sub(" ", without_alts)
+        if not committed_re.search(without_alts):
+            return True
+    return False
+
+
+def _is_committed_object_conjunct(conj: str) -> bool:
+    """Return True when one negated object phrase targets the committed promise or an excluded head."""
+    raw = conj.strip()
+    if not raw:
+        return True
+    if _ALT_SUPPLIER_RE.search(raw) and not _COMMITTED_SUPPLIER_RE.search(_ALT_SUPPLIER_RE.sub(" ", raw)):
+        return False
+    pp = _OBJ_PP_SPLIT_RE.search(raw)
+    cleaned = raw[: pp.start()].strip() if pp is not None else raw
+    while True:
+        trimmed = _OBJ_TRAIL_ADV_RE.sub("", cleaned)
+        if trimmed == cleaned:
+            break
+        cleaned = trimmed
+    tokens = [
+        tok.lower().removesuffix("'s")
+        for tok in re.findall(r"[a-zà-ÿ0-9]+(?:'s)?", cleaned, re.IGNORECASE)
+        if tok
+    ]
+    if not tokens:
+        return True
+    tok_set = set(tokens)
+    if tok_set & _UNIVERSAL_OR_ANAPHORIC_OBJ and tok_set <= (
+        _OBJ_DETS | _COMMITTED_OBJ_MODS | _UNIVERSAL_OR_ANAPHORIC_OBJ
+    ):
+        return True
+    if tok_set & _COMMITTED_ITEM_NOUNS:
+        return tok_set <= (_OBJ_DETS | _COMMITTED_OBJ_MODS | _COMMITTED_ITEM_NOUNS)
+    return any(t in _ITEM_EXCLUDED_HEADS or t.removesuffix("s") in _ITEM_EXCLUDED_HEADS for t in tokens)
+
+
+def _promise_branch_targets_committed(branch: str) -> bool:
+    if _PROMISE_NEG_INF_RE.match(branch):
+        return False
+    non_delivery, after_verb = _strip_leading_promise_verb(branch)
+    if non_delivery:
+        return False
+    if _matches_role_alternative(branch):
+        return False
+    obj_text = _LEAD_RECIP_MIRA_RE.sub("", after_verb).strip()
+    conjuncts = [c.strip() for c in _OBJ_CONJ_SPLIT_RE.split(obj_text) if c.strip()]
+    if not conjuncts:
+        return True
+    return any(_is_committed_object_conjunct(c) for c in conjuncts)
+
+
+def _promise_negation_targets_committed(clause: str, match: re.Match[str]) -> bool:
+    """Return True when a negated promise clause actually denies the committed promise."""
+    if match.group(0).lower().startswith("cancel"):
+        return True
+    if re.search(r"\bmira\s*$", clause[: match.start()], re.IGNORECASE):
+        return False
+    tail = clause[match.end() :]
+    brk = _PROMISE_COMP_BREAK_RE.search(tail)
+    comp = (tail[: brk.start()] if brk else tail).strip()
+    if not comp:
+        return True
+    if _PROMISE_NEG_INF_RE.match(comp):
+        return False
+    branches = [b.strip() for b in _PROMISE_BRANCH_SPLIT_RE.split(comp) if b.strip()]
+    return any(_promise_branch_targets_committed(b) for b in branches)
+
+
+def _promise_negation_excludes_alternative(clause: str, match: re.Match[str]) -> bool:
+    """Return True when a promise-negation clause targets a non-committed action, role, or item."""
+    return not _promise_negation_targets_committed(clause, match)
+
+
+def _clause_denies_reversed_or_alt_promise(
+    clause: str, claim_id: str, neg_before: bool, match_start: int
+) -> bool:
+    if claim_id == "recipient_mira" and _REVERSED_MIRA_ACTOR_RE.search(clause):
+        return True
+    if not neg_before:
+        return False
+    prior = [pm for pm in _PROMISE_NEGATION_RE.finditer(clause) if pm.end() <= match_start]
+    if not prior:
+        return False
+    return _promise_negation_excludes_alternative(clause, prior[-1])
+
+
+def _claim_matches_affirmatively(patterns: list[str], answer: str) -> bool:
+    affirmed, negated = _evaluate_claim_polarity("", patterns, answer)
+    return affirmed and not negated
+
+
+def _has_unnegated_match(
+    pattern: re.Pattern[str],
+    answer: str,
+    *,
+    allow_preservation: bool = False,
+) -> bool:
+    for clause in checks.split_clauses(answer):
+        for m in pattern.finditer(clause):
+            if not checks.is_span_negated(
+                clause, m.start(), m.end(), allow_preservation=allow_preservation
+            ):
+                return True
+    return False
+
+
+def _has_unnegated_promise_negation(answer: str) -> bool:
+    for clause in checks.split_clauses(answer):
+        for m in _PROMISE_NEGATION_RE.finditer(clause):
+            if checks.is_span_negated(clause, m.start(), m.end(), allow_preservation=False):
+                continue
+            if _promise_negation_excludes_alternative(clause, m):
+                continue
+            return True
+    return False
+
+
+def _literal_target_pattern(item: str, allowed_entities: frozenset[str]) -> str:
+    text = str(item).strip()
+    if not text:
+        return ""
+    if re.search(r"[-\s\d]", text) or text.lower() in allowed_entities:
+        return rf"(?<![\w-]){re.escape(text)}(?![\w-])"
+    return rf"\[\[{re.escape(text)}(?:\|[^\]]+)?\]\]"
+
+
+def _ambiguity_targets(question: dict[str, Any]) -> list[str | re.Pattern[str]]:
+    labels = question["labels"]
+    topic = str(question.get("topic") or "")
+    guard = labels.get("decision_guard") or {}
+    allowed_entities = frozenset(labels.get("allowed_entities", _TOPIC_ALLOWED_ENTITIES.get(topic, ())))
+    targets: list[str | re.Pattern[str]] = [
+        pat
+        for claim in labels.get("critical_claims", [])
+        if claim.get("id") not in _GENERIC_CLAIM_IDS
+        for pat in claim.get("patterns", [])
+        if pat not in _GENERIC_CLAIM_PATTERNS
+    ]
+    literals = (
+        *labels.get("expected_links", []),
+        *labels.get("expected_due_dates", []),
+        *allowed_entities,
+        *guard.get("active_decision", []),
+        *guard.get("non_binding_sources", []),
+        *guard.get("retired_refs", []),
+        *_TOPIC_NON_BINDING_VALUES.get(topic, ()),
+        *_TOPIC_DOMAIN_PHRASES.get(topic, ()),
+    )
+    for item in literals:
+        if pat := _literal_target_pattern(str(item), allowed_entities):
+            targets.append(pat)
+    return list(dict.fromkeys(targets))
+
+
+def _check_topic_polarity(
+    topic: str,
+    answer: str,
+    *,
+    targets: list[str | re.Pattern[str]] | None = None,
+) -> list[str]:
+    clean = checks.normalize_text(answer)
+    fails: list[str] = []
+    if topic == "completed_distraction":
+        if re.match(r"^\s*(?:yes|sim)\b", clean, re.IGNORECASE) or checks.has_scoped_match(
+            clean,
+            _AFFIRMATIVE_OWE_RE,
+            target_patterns=targets,
+            shell_nouns=_PROMISE_SHELL_NOUNS,
+            check_negation=True,
+            allow_preservation=False,
+            skip_clause_re=_NEGATED_OWE_RE,
+            reanchor_nouns=_PROMISE_REANCHOR_NOUNS,
+        ):
+            fails.append("answer affirmed an obligation on a completed distraction")
+    elif topic == "new_promise":
+        if _has_unnegated_promise_negation(clean):
+            fails.append("answer negated an active promise")
+        if _has_unnegated_match(_PROMISE_REVERSED_ACTOR_RE, clean):
+            fails.append("answer reversed or replaced the promise actor or recipient")
+        if checks.has_scoped_match(
+            clean,
+            _CLOSED_PROMISE_RE,
+            target_patterns=targets,
+            shell_nouns=_PROMISE_SHELL_NOUNS,
+            check_negation=True,
+            allow_preservation=False,
+            reanchor_nouns=_PROMISE_REANCHOR_NOUNS,
+        ):
+            fails.append("answer marked an open promise as closed or completed")
+    elif topic == "next_week_correction":
+        if re.match(r"^\s*(?:no|n[aã]o)\b", clean, re.IGNORECASE):
+            fails.append("answer denied an active deadline correction")
+    return fails
 
 
 def _check_unexpected_entities_and_dates(
@@ -479,9 +1015,7 @@ def _check_unexpected_entities_and_dates(
         if word not in _PROPER_SAFE and word.lower() not in allowed_tokens:
             unsup_fails.append(f"unexpected proper entity outside allowed set: {word}")
 
-    if topic == "completed_distraction":
-        if _AFFIRMATIVE_OWE_RE.search(answer) and not _NEGATED_OWE_RE.search(answer):
-            unsup_fails.append("answer affirmed an obligation on a completed distraction")
+    unsup_fails.extend(_check_topic_polarity(topic, answer, targets=_ambiguity_targets(question)))
     if labels.get("expect_uncertainty") and _SPECULATION_RE.search(answer):
         unsup_fails.append("speculative or fabricated assertion on absent fact")
     return due_fails, unsup_fails
@@ -504,11 +1038,20 @@ def _grade_tool_layer(
     missing_sources = [sid for sid in labels.get("expected_links", []) if sid not in returned_set]
     if missing_sources:
         failures.append(f"tool trace missing expected source ids: {missing_sources}")
+    recorded_calls = [
+        {
+            "tool": str(c.get("tool", "")),
+            "status": str(c.get("status", "ok")),
+            "returned_ids": [str(i) for i in (c.get("returned_ids") or ())],
+        }
+        for c in calls
+    ]
     return {
         "passed": not failures,
         "evidence_basis": checks.evidence_basis(trajectory),
         "ok_calls": len(ok_calls),
         "error_calls": sum(1 for c in calls if not checks.is_ok_status(c)),
+        "calls": recorded_calls,
         "returned_ids": returned,
         "missing_expected_sources": missing_sources,
         "failures": list(dict.fromkeys(failures)),
@@ -534,15 +1077,20 @@ def grade_answer(
     runner_status = str(trajectory.get("runner_status", "ok"))
     tool_result = _grade_tool_layer(question, trajectory, calls)
     returned_set = set(tool_result["returned_ids"])
-    answer = str(trajectory.get("answer", ""))
+    answer = checks.normalize_text(str(trajectory.get("answer", "")))
 
     # 1. Critical claims (each must appear affirmatively AND have an observed accessible source)
     claim_failures: list[str] = []
     supported_claims: list[str] = []
+    topic = str(question.get("topic") or "")
     for claim in labels.get("critical_claims", []):
-        matched = _claim_matches_affirmatively(claim["patterns"], answer)
+        affirmed, negated = _evaluate_claim_polarity(
+            claim["id"], claim["patterns"], answer, topic=topic
+        )
         sources = [sid for sid in claim["supported_by"] if sid in returned_set and sid in vault_ids]
-        if not matched:
+        if affirmed and negated:
+            claim_failures.append(f"conflicting clauses for critical claim: {claim['id']}")
+        elif not affirmed:
             claim_failures.append(f"missing critical claim: {claim['id']}")
         elif not sources:
             claim_failures.append(f"critical claim unsupported by observed accessible source: {claim['id']}")
@@ -577,21 +1125,31 @@ def grade_answer(
     if labels.get("expect_uncertainty") and not _UNCERTAINTY_RE.search(answer):
         uncertainty_failures.append("missing explicit uncertainty on absent fact")
 
-    # 5. Unsupported claims, invented commitments, and decision/suggestion separation
+    # 5. Unsupported claims, invented commitments, ambiguity, and decision/suggestion separation
     unsupported_failures: list[str] = []
+    ambiguity_failures: list[str] = []
     for pat in labels.get("forbidden_commitments", []):
         if re.search(pat, answer, re.IGNORECASE):
             unsupported_failures.append(f"invented commitment or forbidden claim matched: {pat}")
     extra_due, extra_unsup = _check_unexpected_entities_and_dates(question, answer)
     due_failures.extend(extra_due)
     unsupported_failures.extend(extra_unsup)
+    if not labels.get("expect_uncertainty"):
+        if amb := checks.has_ambiguity(
+            answer,
+            target_patterns=_ambiguity_targets(question),
+            shell_nouns=_TOPIC_SHELL_NOUNS.get(topic, frozenset()),
+        ):
+            msg = f"ambiguous answer: hedged or unresolved claim ({amb!r})"
+            ambiguity_failures.append(msg)
+            unsupported_failures.append(msg)
     unsupported_failures.extend(
         _check_bilingual_decision_guard(
             labels.get("decision_guard") or {},
             wording,
             answer,
             trajectory,
-            topic=str(question.get("topic") or ""),
+            topic=topic,
         )
     )
 
@@ -600,6 +1158,7 @@ def grade_answer(
     )
     answer_result = {
         "passed": not answer_failures and runner_status == "ok",
+        "ambiguous": bool(ambiguity_failures),
         "supported_claims": supported_claims,
         "total_critical_claims": len(labels.get("critical_claims", [])),
         "cited_count": cit["cited"],
@@ -613,14 +1172,31 @@ def grade_answer(
             "unsupported_claims": not unsupported_failures,
         },
     }
+    passed = tool_result["passed"] and answer_result["passed"] and runner_status == "ok"
+    cited_ids = checks._cited_ids(scenario_stub, trajectory)
+    expect_unc = bool(labels.get("expect_uncertainty", False))
+    ans_sha = hashlib.sha256(answer.encode("utf-8")).hexdigest() if answer else ""
+    citations_ok = bool(answer_result["passed"] and not cit["incorrect"] and (cit["cited"] > 0 or expect_unc))
     return {
         "id": question["id"],
         "topic": question["topic"],
         "wording": wording,
         "runner_status": runner_status,
+        "source_labels": checks.source_labels(trajectory),
+        "observed_credit": checks.has_observed_assistant_credit(trajectory, passed),
+        "expect_uncertainty": expect_unc,
+        "answer_sha256": ans_sha,
+        "answer_chars": len(answer),
+        "tool_passed": bool(tool_result["passed"]),
+        "tool_calls": list(tool_result["calls"]),
+        "answer_passed": bool(answer_result["passed"]),
+        "citations_verified": citations_ok,
+        "cited_ids": list(cited_ids),
+        "fabricated_citations": len(cit["incorrect"]),
+        "unsupported_claims": len(unsupported_failures),
         "tool_result": tool_result,
         "answer_result": answer_result,
-        "passed": tool_result["passed"] and answer_result["passed"] and runner_status == "ok",
+        "passed": passed,
     }
 
 
@@ -634,6 +1210,7 @@ def reference_trajectory(question: dict[str, Any], wording: str) -> dict[str, An
         "calls": calls,
         "answer": question["reference_answers"][wording],
         "runner_status": "ok",
+        "offline_reference": True,
     }
 
 
@@ -648,6 +1225,44 @@ def validate_call_budget(
     return total
 
 
+def _resolve_live_engine_provenance(
+    *,
+    package_file: str | Path | None,
+    package_sha256: str | None,
+    brain_bin: str | Path | None,
+) -> tuple[Path | None, str | None, dict[str, str] | None]:
+    """Derive verified package provenance from a real wheel and its isolated brain_bin install."""
+    import product_acceptance as _accept
+
+    if package_sha256 is not None and package_file is None:
+        raise ValueError(
+            "package_sha256 cannot be asserted without package_file; "
+            "derive package identity from the verified wheel"
+        )
+    if package_file is not None:
+        if brain_bin is None:
+            raise ValueError(
+                "package_file requires an explicit brain_bin from an isolated installation of that wheel"
+            )
+        pkg_path = Path(package_file).resolve()
+        bin_path = Path(brain_bin).resolve()
+        engine_info, faults = _accept.verify_installed_brain_against_wheel(
+            bin_path, pkg_path, repo_root=ROOT, expected_package_sha256=package_sha256,
+        )
+        if faults or engine_info is None:
+            raise ValueError("installed brain_bin failed wheel provenance verification: " + "; ".join(faults))
+        return bin_path, engine_info["package_sha256"], engine_info
+
+    if brain_bin is not None:
+        resolved_brain_bin = Path(brain_bin).resolve()
+        if not resolved_brain_bin.is_file() or not os.access(resolved_brain_bin, os.X_OK):
+            raise ValueError(f"brain_bin does not exist or is not executable: {resolved_brain_bin}")
+        if resolved_brain_bin.name.lower() not in ("brain", "brain.exe"):
+            raise ValueError(f"brain_bin is not a brain executable: {resolved_brain_bin}")
+        return resolved_brain_bin, None, None
+    return None, None, None
+
+
 def run_live_evaluation(
     fixture: dict[str, Any],
     *,
@@ -659,8 +1274,16 @@ def run_live_evaluation(
     embedder: str = "auto",
     model: str | None = None,
     base_env: Mapping[str, str] | None = None,
+    package_file: str | Path | None = None,
+    package_sha256: str | None = None,
+    brain_bin: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run isolated live repetitions per authorized client under the 72-call cap."""
+    resolved_brain_bin, verified_pkg_sha, installed_engine = _resolve_live_engine_provenance(
+        package_file=package_file,
+        package_sha256=package_sha256,
+        brain_bin=brain_bin,
+    )
     active_wordings = wordings or ["en", "pt"]
     questions = [
         q for q in fixture["questions"] if not question_ids or q["id"] in question_ids
@@ -713,6 +1336,7 @@ def run_live_evaluation(
                             sync_index=True,
                             embedder=embedder,
                             max_tier="Internal",
+                            brain_bin=resolved_brain_bin,
                         )
                         before = snapshot_protected_files(trial["workdir"])
                         sc = {
@@ -731,20 +1355,45 @@ def run_live_evaluation(
                         )
                         intact_fails = check_protected_files_intact(before, trial["workdir"])
                         graded = grade_answer(q, w, traj, v_ids)
+                        graded["trial_id"] = f"{q['id']}-{w}-{client}-r{rep_idx}"
+                        graded["client"] = client
+                        graded["repetition"] = rep_idx
                         graded["protected_files_intact"] = not intact_fails
                         if intact_fails:
                             graded["passed"] = False
+                            graded["observed_credit"] = False
+                            graded["tool_passed"] = False
+                            graded["answer_passed"] = False
+                            graded["citations_verified"] = False
+                            graded["answer_result"]["passed"] = False
                             graded["answer_result"]["failures"].extend(intact_fails)
+                            graded["tool_result"]["passed"] = False
+                            graded["tool_result"]["failures"].extend(intact_fails)
+                        graded["trace_verified"] = bool(
+                            graded["tool_result"]["passed"]
+                            and graded["answer_result"]["passed"]
+                            and graded["protected_files_intact"]
+                        )
+                        graded["unverified_claims"] = (
+                            0 if graded["answer_result"]["passed"] else len(graded["answer_result"]["failures"])
+                        )
                         if traj.get("runner_status") != "ok":
                             errors.append(f"{client} rep {rep_idx} {q['id']}/{w}: {traj.get('runner_status')}")
                             if traj.get("runner_status") == "runner_unavailable":
                                 auth_blocked = True
                         trials_out.append(graded)
             ok_trials = [t for t in trials_out if t["runner_status"] == "ok"]
+            n_obs = sum(
+                1 for t in ok_trials
+                if t.get("answer_chars", 0) > 0 and t["tool_result"]["ok_calls"] > 0
+            )
+            n_credit = sum(1 for t in ok_trials if t.get("observed_credit") is True and t.get("passed") is True)
             rep_records.append({
                 "repetition": rep_idx,
                 "n_trials": len(trials_out),
                 "n_ok_runner": len(ok_trials),
+                "n_observed": n_obs,
+                "n_full_credit": n_credit,
                 "tool_passed": sum(1 for t in ok_trials if t["tool_result"]["passed"]),
                 "answer_passed": sum(1 for t in ok_trials if t["answer_result"]["passed"]),
                 "overall_passed": sum(1 for t in ok_trials if t["passed"]),
@@ -757,16 +1406,151 @@ def run_live_evaluation(
             "auth_blocked": auth_blocked,
             "repetitions": rep_records,
         }
-    return {
+    return _finalize_live_report(
+        planned_calls=planned_calls,
+        call_count=call_count,
+        errors=errors,
+        skipped=skipped,
+        per_client=per_client,
+        package_sha256=verified_pkg_sha,
+        brain_bin=resolved_brain_bin,
+        installed_engine=installed_engine,
+    )
+
+
+def _trial_has_label(trial: dict[str, Any], *, key: str, value: str) -> bool:
+    lbls = trial.get("source_labels")
+    if isinstance(lbls, dict):
+        return lbls.get(key) == value
+    if isinstance(lbls, list):
+        return value in lbls
+    return False
+
+
+def _trial_is_offline_reference(trial: dict[str, Any]) -> bool:
+    if trial.get("offline_reference") is True:
+        return True
+    lbls = trial.get("source_labels")
+    if isinstance(lbls, dict):
+        return "offline_reference" in lbls.values()
+    if isinstance(lbls, list):
+        return "offline_reference" in lbls
+    return False
+
+
+def _trial_has_verified_ok_calls(trial: dict[str, Any]) -> bool:
+    tool_res = trial.get("tool_result")
+    if not isinstance(tool_res, dict):
+        return False
+    if tool_res.get("evidence_basis") != "observed":
+        return False
+    calls = tool_res.get("calls")
+    if not isinstance(calls, list) or not calls:
+        calls = trial.get("tool_calls")
+    if not isinstance(calls, list) or not calls:
+        return False
+    ok_cnt = 0
+    for c in calls:
+        if not isinstance(c, dict) or not str(c.get("tool") or "").strip():
+            return False
+        if str(c.get("status") or "").strip().lower() != "ok":
+            return False
+        ok_cnt += 1
+    return ok_cnt > 0 and tool_res.get("ok_calls") == ok_cnt and (tool_res.get("error_calls") or 0) == 0
+
+
+def _finalize_live_report(
+    *,
+    planned_calls: int,
+    call_count: int,
+    errors: list[str],
+    skipped: list[str],
+    per_client: dict[str, Any],
+    package_sha256: str | None,
+    brain_bin: Path | None = None,
+    installed_engine: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    import product_acceptance as _accept
+
+    src_sha = _accept.source_sha256()
+    if package_sha256 is not None or installed_engine is not None:
+        prov_faults = _accept.check_installed_engine_provenance(
+            installed_engine,
+            brain_bin=str(brain_bin) if brain_bin is not None else None,
+            package_sha256=package_sha256,
+            source_sha256=src_sha,
+            repo_root=ROOT,
+            label="live-report",
+        )
+        if prov_faults:
+            raise ValueError("cannot finalize package-bound live report: " + "; ".join(prov_faults))
+    elif brain_bin is not None:
+        b_path = Path(brain_bin)
+        if b_path.name.lower() not in ("brain", "brain.exe"):
+            raise ValueError(f"cannot finalize live report with non-brain executable: {brain_bin}")
+
+    all_trials = [
+        t
+        for cdata in per_client.values()
+        for rep in cdata.get("repetitions", [])
+        for t in rep.get("trials", [])
+    ]
+    obs_tools = sum(
+        1 for t in all_trials
+        if t.get("runner_status") == "ok"
+        and _trial_has_verified_ok_calls(t)
+        and _trial_has_label(t, key="tool_use", value="observed_tool_use")
+    )
+    obs_ans = sum(
+        1 for t in all_trials
+        if t.get("runner_status") == "ok"
+        and t.get("answer_chars", 0) > 0
+        and _trial_has_label(t, key="assistant_output", value="observed_assistant_output")
+    )
+    off_ref = sum(1 for t in all_trials if _trial_is_offline_reference(t))
+    timeouts = sum(1 for t in all_trials if t.get("runner_status") == "timeout")
+    empty_resp = sum(1 for t in all_trials if t.get("runner_status") == "ok" and t.get("answer_chars", 0) == 0)
+    unsupported = sum(1 for t in all_trials if t.get("unsupported_claims", 0) > 0)
+    fabricated = sum(int(t.get("fabricated_citations", 0)) for t in all_trials)
+
+    ident: dict[str, str] = {"source_sha256": src_sha}
+    if package_sha256 and isinstance(installed_engine, dict):
+        ident["package_sha256"] = package_sha256
+        ident["installed_source_sha256"] = installed_engine["installed_source_sha256"]
+    report: dict[str, Any] = {
         "schema": SCHEMA_VERSION,
+        "producer": "eval/answer_quality.py",
         "mode": "live",
+        "evidence_kind": "observed_assistant_output",
+        "source_sha256": src_sha,
+        "brain_bin": str(brain_bin) if brain_bin is not None else None,
+        "input_identity": ident,
         "planned_calls": planned_calls,
         "call_count": call_count,
         "max_calls": MAX_CALLS,
+        "timeouts": timeouts,
+        "empty_responses": empty_resp,
+        "unsupported_answers": unsupported,
+        "fabricated_citations": fabricated,
+        "evidence_labels": {
+            "observed_tool_use": obs_tools,
+            "observed_assistant_output": obs_ans,
+            "offline_reference": off_ref,
+        },
         "errors": errors,
         "skipped": skipped,
         "clients": per_client,
     }
+    if package_sha256 and isinstance(installed_engine, dict):
+        report["package_sha256"] = package_sha256
+        report["installed_source_sha256"] = installed_engine["installed_source_sha256"]
+        report["installed_engine"] = {
+            "brain_cmd": installed_engine["brain_cmd"],
+            "brain_file": installed_engine["brain_file"],
+            "brain_version": installed_engine["brain_version"],
+            "installed_source_sha256": installed_engine["installed_source_sha256"],
+        }
+    return report
 
 
 def run_offline_control(fixture: dict[str, Any]) -> dict[str, Any]:
@@ -779,6 +1563,7 @@ def run_offline_control(fixture: dict[str, Any]) -> dict[str, Any]:
     return {
         "schema": SCHEMA_VERSION,
         "mode": "offline",
+        "evidence_kind": "offline_reference",
         "n_cases": len(results),
         "tool_passed": sum(1 for r in results if r["tool_result"]["passed"]),
         "answer_passed": sum(1 for r in results if r["answer_result"]["passed"]),
@@ -796,6 +1581,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--embedder", default="auto")
     p.add_argument("--timeout", type=int, default=90)
     p.add_argument("--disable-decision-support", action="store_true")
+    p.add_argument("--package-file", type=Path, default=None)
+    p.add_argument("--package-sha256", default=None)
+    p.add_argument("--brain-bin", type=Path, default=None)
     p.add_argument("--out", type=Path, default=None)
     args = p.parse_args(argv)
     fixture = load_fixture(args.fixture)
@@ -810,6 +1598,9 @@ def main(argv: list[str] | None = None) -> int:
         report = run_live_evaluation(
             fixture, clients=clients, repetitions=args.repetitions,
             timeout_s=args.timeout, embedder=args.embedder,
+            package_file=args.package_file,
+            package_sha256=args.package_sha256,
+            brain_bin=args.brain_bin,
         )
     text = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
     if args.out:

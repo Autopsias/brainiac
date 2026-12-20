@@ -186,6 +186,7 @@ def collect_exceptions_data(core: Any, today: datetime.date | None = None) -> di
             "options": list(q.get("options") or []),
             "default": q.get("default"),
             "source": str(q.get("source") or ""),
+            "classification": q.get("classification"),
             "batch": pending_by_key.get(key),
         })
     return {

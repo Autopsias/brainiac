@@ -1,0 +1,1509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; font-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';">
+<title>Brainiac Evidence &amp; Receipt View</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #f9f9f7;
+    --surface: #ffffff;
+    --surface-subtle: #f2f1ec;
+    --ink-1: #141413;
+    --ink-2: #4a4946;
+    --ink-muted: #595854;
+    --border: #d5d3ca;
+    --border-strong: #9e9b90;
+    --accent: #1d5bbf;
+    --accent-hover: #174999;
+    --accent-ink: #ffffff;
+    --accent-soft: #e8f0fc;
+    --good-bg: #e7f5ea;
+    --good-ink: #0f5c24;
+    --good-border: #8ec99c;
+    --warn-bg: #fef4dd;
+    --warn-ink: #7a4b00;
+    --warn-border: #e0b45c;
+    --danger-bg: #fdebec;
+    --danger-ink: #8f1d22;
+    --danger-border: #e39a9e;
+    --neutral-bg: #ecebe5;
+    --neutral-ink: #3a3936;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --page: #111110;
+      --surface: #1b1b19;
+      --surface-subtle: #242421;
+      --ink-1: #f5f5f2;
+      --ink-2: #c9c8c0;
+      --ink-muted: #a6a49b;
+      --border: #363631;
+      --border-strong: #5c5b53;
+      --accent: #6ea8fe;
+      --accent-hover: #8bb9fe;
+      --accent-ink: #0b192c;
+      --accent-soft: #172740;
+      --good-bg: #122d1a;
+      --good-ink: #8ce0a0;
+      --good-border: #2c6e3f;
+      --warn-bg: #33260b;
+      --warn-ink: #f5c969;
+      --warn-border: #7a5c1d;
+      --danger-bg: #381518;
+      --danger-ink: #f59ea2;
+      --danger-border: #8c353a;
+      --neutral-bg: #2a2a26;
+      --neutral-ink: #d4d3cb;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --page: #111110;
+    --surface: #1b1b19;
+    --surface-subtle: #242421;
+    --ink-1: #f5f5f2;
+    --ink-2: #c9c8c0;
+    --ink-muted: #a6a49b;
+    --border: #363631;
+    --border-strong: #5c5b53;
+    --accent: #6ea8fe;
+    --accent-hover: #8bb9fe;
+    --accent-ink: #0b192c;
+    --accent-soft: #172740;
+    --good-bg: #122d1a;
+    --good-ink: #8ce0a0;
+    --good-border: #2c6e3f;
+    --warn-bg: #33260b;
+    --warn-ink: #f5c969;
+    --warn-border: #7a5c1d;
+    --danger-bg: #381518;
+    --danger-ink: #f59ea2;
+    --danger-border: #8c353a;
+    --neutral-bg: #2a2a26;
+    --neutral-ink: #d4d3cb;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--page);
+    color: var(--ink-1);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .skip-link {
+    position: absolute;
+    left: 12px;
+    top: -48px;
+    z-index: 100;
+    padding: 8px 12px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-radius: var(--radius-sm);
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .skip-link:focus {
+    top: 12px;
+    outline: 2px solid var(--ink-1);
+    outline-offset: 2px;
+  }
+
+  .shell {
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 16px;
+  }
+
+  .shell[data-display-mode="fullscreen"] {
+    max-width: 1240px;
+    padding: 20px 24px;
+  }
+
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 16px;
+  }
+
+  .title-group {
+    min-width: 0;
+    flex: 1 1 240px;
+  }
+
+  .eyebrow {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--ink-muted);
+    margin: 0 0 2px;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 20px;
+    line-height: 1.3;
+    font-weight: 650;
+    color: var(--ink-1);
+    overflow-wrap: anywhere;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  button {
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.3;
+    font-weight: 500;
+    min-height: 36px;
+    padding: 7px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--ink-1);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  button:hover:not(:disabled) {
+    background: var(--surface-subtle);
+  }
+
+  button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  button.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+
+  button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    margin-bottom: 14px;
+  }
+
+  .banner.good {
+    background: var(--good-bg);
+    border-color: var(--good-border);
+    color: var(--good-ink);
+  }
+
+  .banner.warn {
+    background: var(--warn-bg);
+    border-color: var(--warn-border);
+    color: var(--warn-ink);
+  }
+
+  .banner.danger {
+    background: var(--danger-bg);
+    border-color: var(--danger-border);
+    color: var(--danger-ink);
+  }
+
+  .banner-copy {
+    min-width: 0;
+    flex: 1 1 220px;
+  }
+
+  .banner-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 650;
+  }
+
+  .banner-body {
+    margin: 2px 0 0;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .shell[data-display-mode="fullscreen"] .layout.has-detail {
+    grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr);
+    align-items: start;
+  }
+
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+
+  .section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 16px;
+    min-width: 0;
+  }
+
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .section-head h2 {
+    flex: 1 1 180px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .section-head button {
+    flex: 0 0 auto;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.35;
+    font-weight: 650;
+    color: var(--ink-1);
+  }
+
+  h3 {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.35;
+    font-weight: 600;
+    color: var(--ink-1);
+    overflow-wrap: anywhere;
+  }
+
+  .section-note {
+    margin: 0;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+
+  .pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    line-height: 1.4;
+    font-weight: 600;
+    background: var(--neutral-bg);
+    color: var(--neutral-ink);
+    border: 1px solid transparent;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .pill.good {
+    background: var(--good-bg);
+    color: var(--good-ink);
+    border-color: var(--good-border);
+  }
+
+  .pill.warn {
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+    border-color: var(--warn-border);
+  }
+
+  .pill.danger {
+    background: var(--danger-bg);
+    color: var(--danger-ink);
+    border-color: var(--danger-border);
+  }
+
+  .pill.mono {
+    font-family: var(--font-mono);
+    font-weight: 500;
+  }
+
+  .item-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .item-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 12px 14px;
+    background: var(--page);
+    min-width: 0;
+  }
+
+  .item-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px 12px;
+  }
+
+  .item-top h3 {
+    flex: 1 1 220px;
+    min-width: 0;
+  }
+
+  .item-top button {
+    flex: 0 0 auto;
+  }
+
+  .item-meta {
+    margin: 6px 0 0;
+    font-size: 13px;
+    color: var(--ink-2);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+  }
+
+  .snippet {
+    margin: 8px 0 0;
+    font-size: 14px;
+    color: var(--ink-1);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .tension-box {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-border);
+    color: var(--warn-ink);
+  }
+
+  .tension-title {
+    margin: 0 0 4px;
+    font-size: 13px;
+    font-weight: 650;
+  }
+
+  .tension-list {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 13px;
+  }
+
+  .tension-list li {
+    margin-top: 4px;
+    overflow-wrap: anywhere;
+  }
+
+  .kv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 10px 14px;
+    margin: 0;
+  }
+
+  .kv-item {
+    min-width: 0;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--page);
+    border: 1px solid var(--border);
+  }
+
+  .kv-item dt {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-muted);
+    margin: 0 0 2px;
+  }
+
+  .kv-item dd {
+    margin: 0;
+    font-size: 14px;
+    color: var(--ink-1);
+    overflow-wrap: anywhere;
+  }
+
+  .detail-panel {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    padding: 16px;
+    min-width: 0;
+  }
+
+  .detail-body {
+    margin: 12px 0 0;
+    padding: 12px;
+    border-radius: var(--radius-sm);
+    background: var(--page);
+    border: 1px solid var(--border);
+    font-size: 14px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 440px;
+    overflow-y: auto;
+  }
+
+  .empty-state {
+    padding: 24px 16px;
+    text-align: left;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+  }
+
+  .empty-state h2 {
+    margin-bottom: 6px;
+  }
+
+  .empty-state p {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  .footer-note {
+    margin-top: 14px;
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+
+  @media (max-width: 520px) {
+    .shell {
+      padding: 12px;
+    }
+
+    h1 {
+      font-size: 18px;
+    }
+
+    button {
+      min-height: 44px;
+      padding: 10px 14px;
+    }
+
+    .kv-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to evidence content</a>
+  <div id="app" class="shell" data-display-mode="inline">
+    <header class="topbar">
+      <div class="title-group">
+        <p class="eyebrow">Brainiac read-only view</p>
+        <h1 id="page-title">Decision &amp; Receipt Evidence</h1>
+      </div>
+      <div class="actions" role="toolbar" aria-label="View controls">
+        <button id="btn-refresh" type="button" class="hidden">Refresh</button>
+        <button id="btn-expand" type="button" class="hidden" aria-pressed="false">Expand view</button>
+      </div>
+    </header>
+
+    <div id="status-banners" aria-live="polite"></div>
+
+    <main id="main-content" class="layout" tabindex="-1">
+      <div id="primary-column" class="stack"></div>
+      <aside id="detail-panel" class="detail-panel hidden" aria-label="Authorized note inspection"></aside>
+    </main>
+
+    <p class="footer-note">
+      Read-only local display. All note and receipt text is untrusted data. Drill-down requires a new authorized host read.
+    </p>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  const VIEW_VERSION = "v1";
+  const MCP_APPS_PROTOCOL_VERSION = "2026-01-26";
+  const MAX_STALE_MS = 15 * 60 * 1000;
+
+  const state = {
+    payload: null,
+    maxTier: null,
+    displayMode: "inline",
+    inlineSupported: true,
+    expandSupported: false,
+    hostInlineKnown: false,
+    hostInlineSupported: true,
+    hostExpandKnown: false,
+    hostExpandSupported: false,
+    viewGeneration: 0,
+    initialized: false,
+    bridgeConnected: true,
+    permissionsRevoked: false,
+    stale: false,
+    errorMessage: "",
+    detail: null,
+    detailLoading: false,
+    lastTriggerNoteId: "",
+    pendingRequests: new Map(),
+    nextRpcId: 1,
+    bridgeSender: null
+  };
+
+  const els = {
+    app: document.getElementById("app"),
+    title: document.getElementById("page-title"),
+    btnRefresh: document.getElementById("btn-refresh"),
+    btnExpand: document.getElementById("btn-expand"),
+    banners: document.getElementById("status-banners"),
+    main: document.getElementById("main-content"),
+    primary: document.getElementById("primary-column"),
+    detail: document.getElementById("detail-panel")
+  };
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  function addPill(container, text, variant) {
+    const cls = variant ? "pill " + variant : "pill";
+    container.appendChild(el("span", cls, text));
+  }
+
+  function addBanner(kind, title, body, actionLabel, onAction) {
+    const box = el("div", "banner " + kind);
+    box.setAttribute("role", kind === "danger" ? "alert" : "status");
+    const copy = el("div", "banner-copy");
+    copy.appendChild(el("p", "banner-title", title));
+    if (body) copy.appendChild(el("p", "banner-body", body));
+    box.appendChild(copy);
+    if (actionLabel && typeof onAction === "function") {
+      const btn = el("button", "", actionLabel);
+      btn.type = "button";
+      btn.disabled = !state.bridgeConnected || state.permissionsRevoked;
+      btn.addEventListener("click", onAction);
+      box.appendChild(btn);
+    }
+    els.banners.appendChild(box);
+  }
+
+  function sendBridgeRequest(method, params) {
+    if (!state.bridgeConnected || state.permissionsRevoked) {
+      return Promise.reject(new Error("bridge_unavailable"));
+    }
+    const id = state.nextRpcId++;
+    const message = { jsonrpc: "2.0", id: id, method: method, params: params || {} };
+    return new Promise(function (resolve, reject) {
+      const timer = setTimeout(function () {
+        state.pendingRequests.delete(id);
+        reject(new Error("bridge_timeout"));
+      }, 15000);
+      state.pendingRequests.set(id, {
+        resolve: function (val) { clearTimeout(timer); resolve(val); },
+        reject: function (err) { clearTimeout(timer); reject(err); }
+      });
+      try {
+        if (typeof state.bridgeSender === "function") {
+          state.bridgeSender(message);
+        } else if (window.parent && window.parent !== window) {
+          window.parent.postMessage(message, "*");
+        } else {
+          state.pendingRequests.delete(id);
+          clearTimeout(timer);
+          reject(new Error("bridge_disconnected"));
+        }
+      } catch (_err) {
+        state.pendingRequests.delete(id);
+        clearTimeout(timer);
+        reject(new Error("bridge_error"));
+      }
+    });
+  }
+
+  function sendBridgeNotification(method, params) {
+    if (!state.bridgeConnected || state.permissionsRevoked) return;
+    const message = { jsonrpc: "2.0", method: method, params: params || {} };
+    try {
+      if (typeof state.bridgeSender === "function") {
+        state.bridgeSender(message);
+      } else if (window.parent && window.parent !== window) {
+        window.parent.postMessage(message, "*");
+      }
+    } catch (_err) {
+      // Ignore notification delivery errors; subsequent requests handle disconnection.
+    }
+  }
+
+  function extractMaxTier(payload) {
+    if (!payload || typeof payload !== "object") return null;
+    if (payload.egress && typeof payload.egress.max_tier === "string" && payload.egress.max_tier) {
+      return payload.egress.max_tier;
+    }
+    if (
+      payload.decision &&
+      payload.decision.egress &&
+      typeof payload.decision.egress.max_tier === "string" &&
+      payload.decision.egress.max_tier
+    ) {
+      return payload.decision.egress.max_tier;
+    }
+    return null;
+  }
+
+  function activeMaxTier() {
+    return extractMaxTier(state.payload) || state.maxTier;
+  }
+
+  function isTrustedMessageSource(event) {
+    if (!event) return false;
+    if (window.parent && window.parent !== window) {
+      return event.source === window.parent;
+    }
+    return false;
+  }
+
+  function restoreTriggerFocus() {
+    if (!state.lastTriggerNoteId) return;
+    const buttons = els.primary.querySelectorAll("button[data-inspect-id]");
+    for (let i = 0; i < buttons.length; i++) {
+      if (buttons[i].getAttribute("data-inspect-id") === state.lastTriggerNoteId) {
+        buttons[i].focus();
+        return;
+      }
+    }
+  }
+
+  function requestAuthorizedRead(noteId) {
+    if (!noteId || typeof noteId !== "string") return;
+    state.lastTriggerNoteId = noteId;
+    if (state.permissionsRevoked) {
+      state.detail = null;
+      state.errorMessage = "Permissions were revoked. Request a new authorized read from the host.";
+      render();
+      return;
+    }
+    if (!state.bridgeConnected) {
+      state.errorMessage = "Host bridge is disconnected. Drill-down requires a live authorized read.";
+      render();
+      return;
+    }
+    state.detailLoading = true;
+    state.errorMessage = "";
+    render();
+    const readArgs = { id: noteId };
+    const tier = activeMaxTier();
+    if (tier) {
+      readArgs.max_tier = tier;
+    }
+    const gen = state.viewGeneration;
+    sendBridgeRequest("tools/call", {
+      name: "get",
+      arguments: readArgs
+    }).then(function (resp) {
+      if (gen !== state.viewGeneration) return;
+      state.detailLoading = false;
+      const data = extractStructuredPayload(resp);
+      if (!data || !data.result) {
+        state.detail = {
+          restricted: true,
+          title: "Note unavailable under current access",
+          body: "The host did not return this note. It may be above your access tier or removed."
+        };
+      } else {
+        state.detail = {
+          restricted: false,
+          id: data.result.id || noteId,
+          title: data.result.title || noteId,
+          type: data.result.type || "note",
+          classification: data.result.classification || "unknown",
+          concealment: data.result.concealment || "unknown",
+          updated: data.result.updated || data.result.created || "",
+          body: data.result.body || "(empty note body)"
+        };
+      }
+      render();
+      els.detail.focus();
+    }).catch(function () {
+      if (gen !== state.viewGeneration) return;
+      state.detailLoading = false;
+      state.detail = null;
+      state.errorMessage = "Authorized read failed. The bridge may be disconnected or access revoked.";
+      render();
+    });
+  }
+
+  function requestRefresh() {
+    if (!state.payload || !state.bridgeConnected || state.permissionsRevoked) return;
+    const args = {};
+    if (state.payload.decision && state.payload.decision.query) {
+      args.query = state.payload.decision.query;
+    }
+    if (state.payload.receipt && state.payload.receipt.receipt_id) {
+      args.receipt_id = state.payload.receipt.receipt_id;
+    }
+    if (!args.query && !args.receipt_id) return;
+    if (state.payload.neighbors) {
+      args.include_neighbors = true;
+    }
+    const tier = activeMaxTier();
+    if (tier) {
+      args.max_tier = tier;
+    }
+    state.errorMessage = "";
+    const gen = state.viewGeneration;
+    sendBridgeRequest("tools/call", {
+      name: "evidence_view",
+      arguments: args
+    }).then(function (resp) {
+      if (gen !== state.viewGeneration) return;
+      const next = extractStructuredPayload(resp);
+      if (next) {
+        applyPayload(next);
+      }
+    }).catch(function () {
+      if (gen !== state.viewGeneration) return;
+      state.errorMessage = "Refresh failed. Re-run the check from the host chat.";
+      render();
+    });
+  }
+
+  function extractStructuredPayload(resp) {
+    if (!resp || typeof resp !== "object") return null;
+    if (resp.structuredContent && typeof resp.structuredContent === "object") {
+      return resp.structuredContent;
+    }
+    if (Array.isArray(resp.content) && resp.content.length > 0 && typeof resp.content[0].text === "string") {
+      try {
+        return JSON.parse(resp.content[0].text);
+      } catch (_e) {
+        return null;
+      }
+    }
+    if (resp.decision || resp.receipt || resp.result !== undefined) {
+      return resp;
+    }
+    return null;
+  }
+
+  function isPayloadStale(payload) {
+    if (!payload || !payload.display || !payload.display.freshness_token) return false;
+    const parsed = Date.parse(payload.display.freshness_token);
+    if (Number.isNaN(parsed)) return false;
+    return (Date.now() - parsed) > MAX_STALE_MS;
+  }
+
+  function applyPayload(payload) {
+    state.viewGeneration += 1;
+    state.payload = payload;
+    state.maxTier = extractMaxTier(payload);
+    state.errorMessage = "";
+    state.detail = null;
+    state.detailLoading = false;
+    if (payload && payload.display) {
+      const payloadInline = payload.display.inline_supported !== false;
+      const payloadExpand = Boolean(payload.display.expand_supported);
+      state.inlineSupported = state.hostInlineKnown
+        ? (state.hostInlineSupported && payloadInline)
+        : payloadInline;
+      state.expandSupported = state.hostExpandKnown
+        ? (state.hostExpandSupported && payloadExpand)
+        : payloadExpand;
+      if (!state.expandSupported && state.displayMode === "fullscreen") {
+        state.displayMode = "inline";
+      }
+    } else if (state.hostExpandKnown && !state.hostExpandSupported) {
+      state.expandSupported = false;
+      if (state.displayMode === "fullscreen") {
+        state.displayMode = "inline";
+      }
+    }
+    state.stale = isPayloadStale(payload);
+    render();
+  }
+
+  function applyHostContext(ctx) {
+    if (!ctx || typeof ctx !== "object") return;
+    if (ctx.theme === "light" || ctx.theme === "dark") {
+      document.documentElement.setAttribute("data-theme", ctx.theme);
+    }
+    if (Array.isArray(ctx.availableDisplayModes)) {
+      state.hostInlineKnown = true;
+      state.hostInlineSupported = ctx.availableDisplayModes.indexOf("inline") !== -1;
+      state.hostExpandKnown = true;
+      state.hostExpandSupported = ctx.availableDisplayModes.indexOf("fullscreen") !== -1;
+      state.inlineSupported = state.hostInlineSupported;
+      state.expandSupported = state.hostExpandSupported;
+    }
+    if (typeof ctx.inlineSupported === "boolean") {
+      state.hostInlineKnown = true;
+      state.hostInlineSupported = ctx.inlineSupported;
+      state.inlineSupported = ctx.inlineSupported;
+    }
+    if (typeof ctx.expandSupported === "boolean") {
+      state.hostExpandKnown = true;
+      state.hostExpandSupported = ctx.expandSupported;
+      state.expandSupported = ctx.expandSupported;
+    }
+    if (!state.expandSupported && state.displayMode === "fullscreen") {
+      state.displayMode = "inline";
+    }
+    if (ctx.displayMode === "fullscreen" && state.expandSupported) {
+      state.displayMode = "fullscreen";
+    } else if (ctx.displayMode === "inline") {
+      state.displayMode = "inline";
+    }
+    render();
+  }
+
+  function outcomeMeta(status) {
+    switch (status) {
+      case "supported":
+        return { kind: "good", label: "Supported decision" };
+      case "restricted_access":
+        return { kind: "danger", label: "Restricted access" };
+      case "stale_index":
+        return { kind: "warn", label: "Stale index caution" };
+      case "model_failure":
+        return { kind: "danger", label: "Model unavailable" };
+      default:
+        return { kind: "warn", label: "Insufficient evidence" };
+    }
+  }
+
+  function receiptTone(status) {
+    if (status === "indexed" || status === "retrievable" || status === "completed") return "good";
+    if (status === "quarantined" || status === "failed" || status === "rejected" || status === "not_found") return "danger";
+    return "warn";
+  }
+
+  function renderDecisionSection(decision) {
+    const sec = el("section", "section");
+    sec.setAttribute("aria-labelledby", "heading-decision");
+
+    const head = el("div", "section-head");
+    const h2 = el("h2", "", "Decision Position");
+    h2.id = "heading-decision";
+    head.appendChild(h2);
+
+    const pills = el("div", "pill-row");
+    const outcome = decision.outcome || { status: "insufficient_evidence" };
+    const meta = outcomeMeta(outcome.status);
+    addPill(pills, meta.label, meta.kind);
+    if (decision.egress && decision.egress.max_tier) {
+      addPill(pills, "Ceiling: " + decision.egress.max_tier, "");
+    }
+    head.appendChild(pills);
+    sec.appendChild(head);
+
+    if (outcome.reason || outcome.next_action) {
+      const box = el("div", "banner " + meta.kind);
+      const copy = el("div", "banner-copy");
+      if (outcome.reason) copy.appendChild(el("p", "banner-title", outcome.reason));
+      if (outcome.next_action) copy.appendChild(el("p", "banner-body", outcome.next_action));
+      box.appendChild(copy);
+      sec.appendChild(box);
+    }
+
+    if (decision.care_warning) {
+      const cw = el("div", "banner warn");
+      const copy = el("div", "banner-copy");
+      copy.appendChild(el("p", "banner-title", "Caution"));
+      copy.appendChild(el("p", "banner-body", String(decision.care_warning)));
+      cw.appendChild(copy);
+      sec.appendChild(cw);
+    }
+
+    if (decision.freshness && decision.freshness.hint) {
+      const fw = el("div", "banner warn");
+      const copy = el("div", "banner-copy");
+      copy.appendChild(el("p", "banner-title", "Freshness notice"));
+      copy.appendChild(el("p", "banner-body", String(decision.freshness.hint)));
+      fw.appendChild(copy);
+      sec.appendChild(fw);
+    }
+
+    const decisions = Array.isArray(decision.decisions) ? decision.decisions : [];
+    if (decisions.length === 0) {
+      sec.appendChild(el("p", "section-note", "No approved decision matched under the current access ceiling."));
+    } else {
+      const list = el("ul", "item-list");
+      decisions.forEach(function (d) {
+        const li = el("li", "item-card");
+        const top = el("div", "item-top");
+        top.appendChild(el("h3", "", d.title || d.id || "Untitled decision"));
+
+        const btn = el("button", "", "Inspect note");
+        btn.type = "button";
+        btn.setAttribute("data-inspect-id", String(d.id || ""));
+        btn.disabled = !state.bridgeConnected || state.permissionsRevoked;
+        btn.addEventListener("click", function () {
+          requestAuthorizedRead(d.id);
+        });
+        top.appendChild(btn);
+        li.appendChild(top);
+
+        const row = el("div", "item-meta");
+        if (d.id) row.appendChild(el("span", "mono", "ID: " + d.id));
+        if (d.effective_date) row.appendChild(el("span", "", "Effective: " + d.effective_date));
+        if (d.updated || d.date) row.appendChild(el("span", "", "Updated: " + (d.updated || d.date)));
+        if (d.classification) row.appendChild(el("span", "", "Tier: " + d.classification));
+        li.appendChild(row);
+
+        const badges = el("div", "pill-row");
+        badges.style.marginTop = "8px";
+        if (d.is_latest_version === false) {
+          addPill(badges, "Retired version", "warn");
+        } else {
+          addPill(badges, "Approved position", "good");
+        }
+        if (d.concealment && String(d.concealment).indexOf("hidden:") === 0) {
+          addPill(badges, "Hidden text caution: " + d.concealment, "danger");
+        }
+        if (d.own_output === true) {
+          addPill(badges, "Prior proposal — not independent evidence", "warn");
+        }
+        li.appendChild(badges);
+
+        if (d.snippet) {
+          li.appendChild(el("p", "snippet", d.snippet));
+        }
+
+        if (Array.isArray(d.tensions) && d.tensions.length > 0) {
+          const tbox = el("div", "tension-box");
+          tbox.appendChild(el("p", "tension-title", "Later source tensions (do not overturn the decision)"));
+          const tlist = el("ul", "tension-list");
+          d.tensions.forEach(function (t) {
+            const label = (t.title || t.id || "Later source") + (t.date ? " (" + t.date + ")" : "");
+            tlist.appendChild(el("li", "", label));
+          });
+          tbox.appendChild(tlist);
+          li.appendChild(tbox);
+        }
+
+        list.appendChild(li);
+      });
+      sec.appendChild(list);
+    }
+
+    const unconfirmed = Array.isArray(decision.unconfirmed_decisions) ? decision.unconfirmed_decisions : [];
+    if (unconfirmed.length > 0) {
+      const uh = el("h3", "", "Unconfirmed candidates");
+      uh.style.marginTop = "16px";
+      uh.style.marginBottom = "8px";
+      sec.appendChild(uh);
+      const ulist = el("ul", "item-list");
+      unconfirmed.forEach(function (u) {
+        const li = el("li", "item-card");
+        li.appendChild(el("h3", "", u.title || u.id || "Candidate"));
+        const metaLine = el("div", "item-meta");
+        if (u.id) metaLine.appendChild(el("span", "mono", "ID: " + u.id));
+        if (u.support_reason) metaLine.appendChild(el("span", "", "Reason: " + u.support_reason));
+        li.appendChild(metaLine);
+        ulist.appendChild(li);
+      });
+      sec.appendChild(ulist);
+    }
+
+    const sources = Array.isArray(decision.sources) ? decision.sources : [];
+    if (sources.length > 0) {
+      const sh = el("h3", "", "Supporting sources");
+      sh.style.marginTop = "16px";
+      sh.style.marginBottom = "8px";
+      sec.appendChild(sh);
+      const slist = el("ul", "item-list");
+      sources.forEach(function (s) {
+        const li = el("li", "item-card");
+        const top = el("div", "item-top");
+        top.appendChild(el("h3", "", s.title || s.id || "Source note"));
+        const btn = el("button", "", "Open source");
+        btn.type = "button";
+        btn.setAttribute("data-inspect-id", String(s.id || ""));
+        btn.disabled = !state.bridgeConnected || state.permissionsRevoked;
+        btn.addEventListener("click", function () {
+          requestAuthorizedRead(s.id);
+        });
+        top.appendChild(btn);
+        li.appendChild(top);
+
+        const metaLine = el("div", "item-meta");
+        if (s.id) metaLine.appendChild(el("span", "mono", "ID: " + s.id));
+        if (s.updated || s.date) metaLine.appendChild(el("span", "", "Date: " + (s.updated || s.date)));
+        if (s.classification) metaLine.appendChild(el("span", "", "Tier: " + s.classification));
+        if (s.concealment && String(s.concealment).indexOf("hidden:") === 0) {
+          metaLine.appendChild(el("span", "", "Caution: " + s.concealment));
+        }
+        li.appendChild(metaLine);
+        if (s.snippet) li.appendChild(el("p", "snippet", s.snippet));
+        slist.appendChild(li);
+      });
+      sec.appendChild(slist);
+    }
+
+    els.primary.appendChild(sec);
+  }
+
+  function renderReceiptSection(receiptWrap) {
+    const sec = el("section", "section");
+    sec.setAttribute("aria-labelledby", "heading-receipt");
+
+    const head = el("div", "section-head");
+    const h2 = el("h2", "", "File Import Receipt");
+    h2.id = "heading-receipt";
+    head.appendChild(h2);
+
+    const pills = el("div", "pill-row");
+    const rec = receiptWrap.receipt || null;
+    const statusText = receiptWrap.found && rec ? (rec.status || "unknown") : "not_found";
+    addPill(pills, "Status: " + statusText, receiptTone(statusText));
+    head.appendChild(pills);
+    sec.appendChild(head);
+
+    if (!receiptWrap.found || !rec) {
+      sec.appendChild(el(
+        "p",
+        "section-note",
+        "Receipt not found, expired, or unavailable under your current access."
+      ));
+      els.primary.appendChild(sec);
+      return;
+    }
+
+    const grid = el("dl", "kv-grid");
+    const pairs = [
+      ["Receipt ID", rec.receipt_id || receiptWrap.receipt_id || "—"],
+      ["Stage", rec.stage || "—"],
+      ["File", rec.safe_origin || "—"],
+      ["Verified type", rec.verified_type || "—"],
+      ["Classification", rec.classification || "—"],
+      ["Indexed / Retrievable", (rec.indexed ? "Yes" : "No") + " / " + (rec.retrievable ? "Yes" : "No")],
+      ["Signed", rec.signed ? "Yes" : "No"],
+      ["Destination", rec.destination || "—"],
+      ["Updated", rec.updated_at || rec.received_at || "—"],
+      ["Expires", rec.expires_at || "—"]
+    ];
+    pairs.forEach(function (pair) {
+      const box = el("div", "kv-item");
+      box.appendChild(el("dt", "", pair[0]));
+      const dd = el("dd", pair[0] === "Receipt ID" ? "mono" : "", pair[1]);
+      box.appendChild(dd);
+      grid.appendChild(box);
+    });
+    sec.appendChild(grid);
+
+    if (rec.note_id) {
+      const row = el("div", "actions");
+      row.style.marginTop = "12px";
+      const btn = el("button", "", "Inspect indexed note");
+      btn.type = "button";
+      btn.setAttribute("data-inspect-id", String(rec.note_id || ""));
+      btn.disabled = !state.bridgeConnected || state.permissionsRevoked;
+      btn.addEventListener("click", function () {
+        requestAuthorizedRead(rec.note_id);
+      });
+      row.appendChild(btn);
+      sec.appendChild(row);
+    }
+
+    els.primary.appendChild(sec);
+  }
+
+  function renderNeighborsSection(neighbors) {
+    const items = Array.isArray(neighbors.results) ? neighbors.results : [];
+    if (items.length === 0) return;
+    const sec = el("section", "section");
+    sec.setAttribute("aria-labelledby", "heading-neighbors");
+
+    const head = el("div", "section-head");
+    const h2 = el("h2", "", "Related Graph Neighbors");
+    h2.id = "heading-neighbors";
+    head.appendChild(h2);
+
+    const pills = el("div", "pill-row");
+    addPill(pills, "Discovery hints only — not authoritative", "warn");
+    head.appendChild(pills);
+    sec.appendChild(head);
+
+    sec.appendChild(el(
+      "p",
+      "section-note",
+      "These links suggest nearby notes from the derived graph. Open a note to confirm it with an authorized read."
+    ));
+
+    const list = el("ul", "item-list");
+    list.style.marginTop = "10px";
+    items.forEach(function (n) {
+      const li = el("li", "item-card");
+      const top = el("div", "item-top");
+      top.appendChild(el("h3", "", n.title || n.id || "Candidate neighbor"));
+      const btn = el("button", "", "Confirm with read");
+      btn.type = "button";
+      btn.setAttribute("data-inspect-id", String(n.id || ""));
+      btn.disabled = !state.bridgeConnected || state.permissionsRevoked;
+      btn.addEventListener("click", function () {
+        requestAuthorizedRead(n.id);
+      });
+      top.appendChild(btn);
+      li.appendChild(top);
+
+      const metaLine = el("div", "item-meta");
+      if (n.id) metaLine.appendChild(el("span", "mono", "ID: " + n.id));
+      if (n.hops !== undefined) metaLine.appendChild(el("span", "", "Hops: " + n.hops));
+      li.appendChild(metaLine);
+      list.appendChild(li);
+    });
+    sec.appendChild(list);
+    els.primary.appendChild(sec);
+  }
+
+  function renderDetailPanel() {
+    clearNode(els.detail);
+    if (!state.detail && !state.detailLoading) {
+      els.detail.classList.add("hidden");
+      els.main.classList.remove("has-detail");
+      return;
+    }
+
+    els.detail.classList.remove("hidden");
+    els.detail.setAttribute("tabindex", "-1");
+    els.main.classList.add("has-detail");
+
+    const head = el("div", "section-head");
+    head.appendChild(el("h2", "", state.detailLoading ? "Loading authorized read..." : (state.detail.title || "Note inspection")));
+    const closeBtn = el("button", "", "Close");
+    closeBtn.type = "button";
+    closeBtn.addEventListener("click", function () {
+      state.detail = null;
+      state.detailLoading = false;
+      render();
+      restoreTriggerFocus();
+    });
+    head.appendChild(closeBtn);
+    els.detail.appendChild(head);
+
+    if (state.detailLoading) {
+      els.detail.appendChild(el("p", "section-note", "Requesting a fresh read from the host broker..."));
+      return;
+    }
+
+    const pills = el("div", "pill-row");
+    addPill(pills, "Untrusted note text", "warn");
+    if (!state.detail.restricted) {
+      if (state.detail.classification) addPill(pills, "Tier: " + state.detail.classification, "");
+      if (state.detail.concealment && String(state.detail.concealment).indexOf("hidden:") === 0) {
+        addPill(pills, "Hidden text: " + state.detail.concealment, "danger");
+      }
+    }
+    els.detail.appendChild(pills);
+    els.detail.appendChild(el("div", "detail-body", state.detail.body || ""));
+  }
+
+  function render() {
+    els.app.setAttribute("data-display-mode", state.displayMode);
+
+    if (state.expandSupported && state.inlineSupported && !state.permissionsRevoked) {
+      els.btnExpand.classList.remove("hidden");
+      els.btnExpand.textContent = state.displayMode === "fullscreen" ? "Return to inline" : "Expand view";
+      els.btnExpand.setAttribute("aria-pressed", state.displayMode === "fullscreen" ? "true" : "false");
+    } else {
+      els.btnExpand.classList.add("hidden");
+    }
+
+    const canRefresh = Boolean(
+      state.payload &&
+      ((state.payload.decision && state.payload.decision.query) ||
+       (state.payload.receipt && state.payload.receipt.receipt_id))
+    );
+    if (canRefresh) {
+      els.btnRefresh.classList.remove("hidden");
+      els.btnRefresh.disabled = !state.bridgeConnected || state.permissionsRevoked;
+    } else {
+      els.btnRefresh.classList.add("hidden");
+    }
+
+    clearNode(els.banners);
+    if (state.permissionsRevoked) {
+      addBanner(
+        "danger",
+        "Access revoked",
+        "Host permissions changed. Protected details were cleared. Re-authorize in chat to read again."
+      );
+    } else if (!state.bridgeConnected) {
+      addBanner(
+        "warn",
+        "Bridge disconnected",
+        "Showing the last received snapshot only. Drill-down and refresh require an active host connection."
+      );
+    }
+    if (state.stale && !state.permissionsRevoked) {
+      addBanner(
+        "warn",
+        "Display state may be stale",
+        "This view is older than 15 minutes. Refresh to verify current decision and receipt status.",
+        "Refresh now",
+        requestRefresh
+      );
+    }
+    if (state.errorMessage) {
+      addBanner("danger", "Action unavailable", state.errorMessage);
+    }
+
+    clearNode(els.primary);
+    if (state.permissionsRevoked) {
+      const restricted = el("section", "empty-state");
+      restricted.appendChild(el("h2", "", "Protected content hidden"));
+      restricted.appendChild(el(
+        "p",
+        "",
+        "Access was revoked for this view. Run a fresh authorized query in chat to inspect decisions or receipts."
+      ));
+      els.primary.appendChild(restricted);
+      state.detail = null;
+      renderDetailPanel();
+      return;
+    }
+
+    if (!state.payload || (!state.payload.decision && !state.payload.receipt)) {
+      const empty = el("section", "empty-state");
+      empty.appendChild(el("h2", "", "No decision or receipt loaded"));
+      empty.appendChild(el(
+        "p",
+        "",
+        "Ask for a decision dossier or check an opaque receipt ID to inspect evidence here."
+      ));
+      els.primary.appendChild(empty);
+      renderDetailPanel();
+      return;
+    }
+
+    if (state.payload.decision && state.payload.receipt) {
+      els.title.textContent = "Decision & Receipt Evidence";
+    } else if (state.payload.decision) {
+      els.title.textContent = "Decision Evidence";
+    } else {
+      els.title.textContent = "Import Receipt Status";
+    }
+
+    if (state.payload.decision) {
+      renderDecisionSection(state.payload.decision);
+    }
+    if (state.payload.receipt) {
+      renderReceiptSection(state.payload.receipt);
+    }
+    if (state.payload.neighbors) {
+      renderNeighborsSection(state.payload.neighbors);
+    }
+    renderDetailPanel();
+  }
+
+  els.btnExpand.addEventListener("click", function () {
+    if (!state.expandSupported) return;
+    const nextMode = state.displayMode === "fullscreen" ? "inline" : "fullscreen";
+    state.displayMode = nextMode;
+    render();
+    if (state.bridgeConnected && !state.permissionsRevoked) {
+      sendBridgeRequest("ui/request-display-mode", { mode: nextMode }).then(function (resp) {
+        if (resp && typeof resp === "object" && (resp.mode === "fullscreen" || resp.mode === "inline")) {
+          state.displayMode = resp.mode === "fullscreen" && state.expandSupported ? "fullscreen" : "inline";
+          render();
+        }
+      }).catch(function () {});
+    }
+  });
+
+  els.btnRefresh.addEventListener("click", requestRefresh);
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && (state.detail || state.detailLoading)) {
+      state.detail = null;
+      state.detailLoading = false;
+      render();
+      restoreTriggerFocus();
+    }
+  });
+
+  window.addEventListener("message", function (event) {
+    if (!isTrustedMessageSource(event)) return;
+    const msg = event && event.data;
+    if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+
+    if (msg.id !== undefined && state.pendingRequests.has(msg.id)) {
+      const pending = state.pendingRequests.get(msg.id);
+      state.pendingRequests.delete(msg.id);
+      if (msg.error) {
+        pending.reject(new Error("rpc_error"));
+      } else {
+        pending.resolve(msg.result);
+      }
+      return;
+    }
+
+    if (msg.method === "ui/notifications/tool-result") {
+      const payload = extractStructuredPayload(msg.params);
+      if (payload) applyPayload(payload);
+    } else if (msg.method === "ui/notifications/host-context-changed") {
+      applyHostContext(msg.params);
+    } else if (msg.method === "ui/notifications/bridge-disconnected") {
+      state.bridgeConnected = false;
+      render();
+    } else if (msg.method === "ui/notifications/permissions-revoked") {
+      state.permissionsRevoked = true;
+      state.detail = null;
+      state.payload = null;
+      state.maxTier = null;
+      state.errorMessage = "";
+      render();
+    } else if (msg.method === "ui/notifications/display-stale") {
+      state.stale = true;
+      render();
+    }
+  });
+
+  function initializeBridge() {
+    const hasBridge = typeof state.bridgeSender === "function" || (window.parent && window.parent !== window);
+    if (!hasBridge) return;
+    sendBridgeRequest("ui/initialize", {
+      protocolVersion: MCP_APPS_PROTOCOL_VERSION,
+      appInfo: { name: "brainiac-evidence-view", version: VIEW_VERSION },
+      appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] }
+    }).then(function (resp) {
+      state.initialized = true;
+      if (resp && typeof resp === "object" && resp.hostContext) {
+        applyHostContext(resp.hostContext);
+      }
+      sendBridgeNotification("ui/notifications/initialized", {});
+    }).catch(function () {
+      state.initialized = false;
+    });
+  }
+
+  window.__BRAINIAC_VIEW__ = Object.freeze({
+    version: VIEW_VERSION,
+    initialize: initializeBridge,
+    setPayload: applyPayload,
+    setHostContext: applyHostContext,
+    setBridgeConnected: function (connected) {
+      state.bridgeConnected = Boolean(connected);
+      render();
+    },
+    revokePermissions: function () {
+      state.permissionsRevoked = true;
+      state.detail = null;
+      state.payload = null;
+      state.maxTier = null;
+      state.errorMessage = "";
+      render();
+    },
+    markStale: function () {
+      state.stale = true;
+      render();
+    },
+    setError: function (msg) {
+      state.errorMessage = typeof msg === "string" ? msg : "Unable to load view data.";
+      render();
+    },
+    setBridgeSender: function (fn) {
+      state.bridgeSender = typeof fn === "function" ? fn : null;
+    },
+    getState: function () {
+      return {
+        version: VIEW_VERSION,
+        initialized: state.initialized,
+        maxTier: activeMaxTier(),
+        displayMode: state.displayMode,
+        inlineSupported: state.inlineSupported,
+        expandSupported: state.expandSupported,
+        bridgeConnected: state.bridgeConnected,
+        permissionsRevoked: state.permissionsRevoked,
+        stale: state.stale,
+        hasDetail: Boolean(state.detail)
+      };
+    }
+  });
+
+  render();
+  initializeBridge();
+})();
+</script>
+</body>
+</html>

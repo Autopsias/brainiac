@@ -30,7 +30,16 @@ from pathlib import Path
 from . import parse_wikilinks
 from ..notes import scan_vault
 
+_DEFAULT_SCAN_VAULT = scan_vault
 AUTOLINK_ENV = "BRAIN_AUTOLINK"
+
+
+def _scan_brain_notes(vault: Path) -> list:
+    """Scan only ``brain/`` notes when using the real scanner, while keeping a
+    1-argument monkeypatched ``autolink.scan_vault`` test seam compatible."""
+    if scan_vault is _DEFAULT_SCAN_VAULT:
+        return list(scan_vault(vault, zones=("brain",)))
+    return list(scan_vault(vault))
 
 
 def enabled() -> bool:
@@ -50,7 +59,7 @@ def _typed_notes(vault: Path, types: tuple[str, ...], notes=None) -> list[tuple[
 
     ``notes`` is an already-scanned vault (one scan shared by both finders)."""
     out: list[tuple[str, str]] = []
-    for note in (scan_vault(vault) if notes is None else notes):
+    for note in (_scan_brain_notes(vault) if notes is None else notes):
         if note.zone == "brain" and note.type in types:
             out.append((note.id, _fold(note.title)))
     return out
@@ -111,7 +120,7 @@ def apply_autolinks(
         return body, []
     try:
         search_text = "\n".join(t for t in (title, body) if t)
-        notes = list(scan_vault(vault))  # one scan per record; no cross-record cache
+        notes = _scan_brain_notes(vault)  # one brain/-only scan per record; no cross-record cache
         candidates = list(find_person_links(search_text, vault, notes))
         candidates.extend(find_project_link("\n".join(t for t in (title, origin) if t), vault, notes))
         existing = set(parse_wikilinks(body))

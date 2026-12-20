@@ -30,6 +30,10 @@ class DrainRecord:
     #: to ``run_ingest``; ``None`` means the ``_deliverables/`` subfolder is not
     #: scanned, so no claim is ever ``deliverable`` and no stage reaches for it.
     lane: Any = None
+    #: RECEIPT-01 — canonical local principal, operation name, and effective transfer limits.
+    principal: dict[str, Any] | None = None
+    operation: str = "ingest_dropzone"
+    transfer_limits: Any = None
 
 
 @dataclass
@@ -68,10 +72,40 @@ class ClaimRecord:
     requested_classification: str = ""
     #: F13 — a nested member is admitted at no less than its parent's tier.
     tier_floor: str = ""
+    #: Authority that supplied ``tier_floor`` (never silently promote untrusted claims).
+    tier_floor_authority: str = "trusted_parent"
+    #: False if this claim or any nested container beneath it failed expansion.
+    lineage_complete: bool = True
+    #: RECEIPT-01 — private opaque host receipt id, optional parent id, and bound principal.
+    receipt_id: str | None = None
+    parent_receipt_id: str | None = None
+    receipt_principal: dict[str, Any] | None = None
 
     def append(self, bucket: str, entry: dict[str, Any]) -> None:
+        from .. import classification as cls
+        from . import receipt_hooks
+
         if self.parent is not None:
             entry["parent"] = self.parent
+        known_tiers = [
+            t.strip()
+            for t in (self.classification, self.requested_classification, self.tier_floor)
+            if isinstance(t, str) and t.strip() in cls.RANK
+        ]
+        min_tier = max(known_tiers, key=cls.rank) if known_tiers else None
+        cand_rid = (
+            entry.get("receipt_id")
+            if "receipt_id" in entry
+            else (None if bucket == "renditions" else self.receipt_id)
+        )
+        if cand_rid is not None:
+            vis = receipt_hooks.visible_receipt_id(
+                self.drain, str(cand_rid), min_classification=min_tier,
+            )
+            if vis is not None:
+                entry["receipt_id"] = vis
+            else:
+                entry.pop("receipt_id", None)
         self.drain.report[bucket].append(entry)
 
 
@@ -80,8 +114,18 @@ def _quarantine_handler_failure(
     reason: str,
     warnings: list[str],
 ) -> ClaimRecord:
+    from . import receipt_hooks
+
     assert record.claimed is not None
     files.quarantine_claim(record.claimed, record.drain.quarantine_dir, reason, warnings)
+    receipt_hooks.record_claim_outcome(
+        record,
+        "quarantined",
+        reason=reason,
+        warnings=warnings,
+        classification=record.classification or None,
+    )
     record.append("quarantined", {"file": record.claimed.name, "reason": reason})
+    record.lineage_complete = False
     record.terminal = True
     return record

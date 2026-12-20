@@ -154,6 +154,36 @@ def _prune_duplicate(p: Path, vault: Path, manifest: Any, dup_dir: Path,
     report["pruned"].append(entry)
 
 
+def _prune_expired_mcp_tasks(vault: Path, *, dry_run: bool = False) -> int:
+    """Prune expired host-private MCP task records (JOBS-01) under ``index_dir/mcp-tasks``."""
+    from .. import config
+
+    state_dir = config.index_dir(vault) / "mcp-tasks"
+    if not state_dir.is_dir():
+        return 0
+    now = time.time()
+    removed = 0
+    for path in list(state_dir.glob("tsk_*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        try:
+            expired = now >= float(data.get("expires_at", 0.0))
+        except (TypeError, ValueError):
+            continue
+        if expired:
+            if not dry_run:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    continue
+            removed += 1
+    return removed
+
+
 def retention_fold(vault: Path, today: datetime.date, *, dry_run: bool = False) -> dict[str, Any]:
     """CUT-02: prune ``inbox/_duplicate/`` entries older than
     ``BRAIN_DUPLICATE_RETENTION_DAYS`` (default 30, mtime-based). Safe by
@@ -167,6 +197,7 @@ def retention_fold(vault: Path, today: datetime.date, *, dry_run: bool = False) 
     import time
 
     from ..ingest.pipeline import _load_manifest as _load_ingest_manifest
+    from ..ingest.receipt_store import expire_receipts_and_temp, receipt_store_dir
 
     # Review finding [1]: a non-integer $BRAIN_DUPLICATE_RETENTION_DAYS must not
     # raise (which would block the whole fold and silently disable pruning) —
@@ -181,6 +212,20 @@ def retention_fold(vault: Path, today: datetime.date, *, dry_run: bool = False) 
         "retention_days": retention_days, "dry_run": dry_run,
         "considered": 0, "not_due": 0, "pruned": [], "skipped": [],
     }
+    if receipt_store_dir(vault, create=False).is_dir():
+        utc_now = datetime.datetime.now(datetime.timezone.utc)
+        if today == utc_now.date():
+            receipt_now = utc_now
+        else:
+            receipt_now = datetime.datetime(
+                today.year, today.month, today.day, 0, 0, 0, tzinfo=datetime.timezone.utc,
+            )
+        report["receipts"] = expire_receipts_and_temp(
+            vault, now=receipt_now, dry_run=dry_run,
+        )
+    task_prune = _prune_expired_mcp_tasks(vault, dry_run=dry_run)
+    if task_prune:
+        report["mcp_tasks_pruned"] = task_prune
     if not dup_dir.is_dir():
         return report
 

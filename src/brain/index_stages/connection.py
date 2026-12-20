@@ -61,14 +61,24 @@ def open_connection(index: Any) -> sqlite3.Connection:
         index._conn = _open_read_only(index)
         return index._conn
     is_file_backed = index.db_path != Path(":memory:")
-    if is_file_backed:
-        index.db_path.parent.mkdir(parents=True, exist_ok=True)
-    index._conn = sqlite3.connect(str(index.db_path))
-    if is_file_backed and index.db_path.exists():
-        # The index contains bodies up to MNPI; filesystem posture is owner-only.
-        config.secure_file_permissions(index.db_path)
-    _load_vector_backend(index, index._conn)
-    _configure_writable_connection(index._conn, is_file_backed=is_file_backed)
-    if is_file_backed:
+    if not is_file_backed:
+        index._conn = sqlite3.connect(str(index.db_path))
+        _load_vector_backend(index, index._conn)
+        _configure_writable_connection(index._conn, is_file_backed=False)
+        return index._conn
+    from .activation import (
+        activation_lock,
+        reconcile_interrupted_activation_locked,
+    )
+
+    index.db_path.parent.mkdir(parents=True, exist_ok=True)
+    with activation_lock(index.db_path):
+        reconcile_interrupted_activation_locked(index.db_path)
+        index._conn = sqlite3.connect(str(index.db_path))
+        if index.db_path.exists():
+            # The index contains bodies up to MNPI; filesystem posture is owner-only.
+            config.secure_file_permissions(index.db_path)
+        _load_vector_backend(index, index._conn)
+        _configure_writable_connection(index._conn, is_file_backed=True)
         _secure_sidecars(index.db_path)
     return index._conn

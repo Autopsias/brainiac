@@ -3,8 +3,8 @@
   "name": "brainiac",
   "display_name": "Brainiac",
   "version": "0.20.11",
-  "description": "Search over your Brainiac vault for the Claude Desktop Chat tab, plus one draft-capture verb. Requires the `brain` engine already installed on this machine (npx brainiac-install) \u2014 this bundle never installs or vendors the engine itself, it only spawns it.",
-  "long_description": "Brainiac is a local, any-LLM second brain (plain Markdown + YAML). This extension is a thin Node.js stdio shim: it locates your HOST-installed `brain-mcp` engine (the same one `pip install brainiac-cli[mcp]` / `uv tool install brainiac-cli[mcp]` puts on PATH) and spawns it, piping stdio through unchanged. It exposes the same read verbs and classification egress gate as the CLI's `brain search`/`get`/`recent`/`dossier`/`bases-query`, plus ONE quasi-write, `capture`, which stages a draft through the host's draft lane (an existing id is refused as `duplicate-id`; the note lands marked `status: draft`, `provenance.trust: untrusted`). No other write or host-broker verb (`write`, `rebuild`, `ingest`, `sync`, `snapshot`) is exposed. If the engine isn't installed yet, the extension fails to start with an actionable error: install it with `npx brainiac-install`, then reopen this extension.\n\nDo not also run `brain connect --client claude-desktop` for the same vault \u2014 pick ONE registration path (this extension, or the CLI-managed claude_desktop_config.json stanza), never both. `brain doctor` flags it if both are present.",
+  "description": "Search and read your Brainiac vault from Claude Desktop, with guarded draft capture and version supersession. Requires the host `brain` engine already installed on this machine (npx brainiac-install) — this bundle never installs or vendors the engine itself, it only spawns it.",
+  "long_description": "Brainiac is a local, any-LLM second brain (plain Markdown + YAML). This extension is a thin Node.js stdio shim: it locates your HOST-installed `brain-mcp` engine (the same one `pip install brainiac-cli[mcp]` / `uv tool install brainiac-cli[mcp]` puts on PATH) and spawns it, piping stdio through unchanged. It exposes the read and housekeeping verbs with the same classification egress gate as the CLI, plus three guarded mutation verbs: `capture` (stages a draft through the untrusted-author lane — validated, signed, and indexed on host, or unsigned draft on VM; existing ids refused as `duplicate-id`), `supersede` (host-only; retires `old_id` only when the vault itself relates the pair, otherwise stages a proposal or refuses drop-lane successors), and `unsupersede` (host-only; always refused on the broker with the `brain unsupersede` CLI command). Hosts may also launch `brain-mcp` with `BRAIN_MCP_PROFILE=read_only` to hide all three mutation verbs. No other write or host-broker verb (`write`, `rebuild`, `ingest`, `sync`, `snapshot`) is exposed. If the engine isn't installed yet, the extension fails to start with an actionable error: install it with `npx brainiac-install`, then reopen this extension.\n\nDo not also run `brain connect --client claude-desktop` for the same vault — pick ONE registration path (this extension, or the CLI-managed claude_desktop_config.json stanza), never both. `brain doctor` flags it if both are present.",
   "author": {
     "name": "Brainiac",
     "url": "https://github.com/Autopsias/brainiac"
@@ -39,75 +39,83 @@
   "tools": [
     {
       "name": "search",
-      "description": "Hybrid BM25+dense retrieval over the vault, egress-filtered."
-    },
-    {
-      "name": "hybrid_search",
-      "description": "Alias of search; fused BM25 + dense + exact-identity ranking, egress-filtered."
+      "description": "Search the vault with hybrid BM25, dense vector, and exact-title ranking plus optional multilingual query variants."
     },
     {
       "name": "get",
-      "description": "Fetch one full note by id, egress-filtered."
-    },
-    {
-      "name": "read",
-      "description": "Alias of get; fetch one full note by id, egress-filtered."
+      "description": "Fetch one full note and its indexed frontmatter by note ID, filtered by your classification ceiling."
     },
     {
       "name": "recent",
-      "description": "List the most recently created/updated notes, egress-filtered."
+      "description": "List the most recently created or updated notes in the vault, filtered by your classification ceiling."
     },
     {
       "name": "bases_query",
-      "description": "Structured frontmatter query (latest-only / as-of), egress-filtered."
+      "description": "Run a structured exact-match frontmatter query with optional latest-only or point-in-time filtering."
     },
     {
       "name": "dossier",
-      "description": "One-call decision-state sweep: decision layer + sources, separated, egress-filtered."
+      "description": "Answer a decision question in one bounded dossier separating approved decisions, later tensions, sources, drafts, and optional version comparisons."
     },
     {
       "name": "vault_languages",
-      "description": "Derived language census for this vault (no note bodies)."
+      "description": "Return the derived language census counted over notes admitted under your classification ceiling (no note bodies)."
     },
     {
       "name": "grep",
-      "description": "Lexical exact/regex scan over note bodies; above-ceiling notes dropped pre-match."
+      "description": "Run a lexical exact or regular-expression scan over note bodies without loading embeddings."
     },
     {
       "name": "graph_expand",
-      "description": "Wikilink-BFS + PPR from seed ids, DISCOVERY-ONLY; above-ceiling notes dropped pre-traversal."
+      "description": "Discover candidate related note IDs via wikilink breadth-first search and Personalized PageRank (discovery-only)."
     },
     {
       "name": "diagnose",
-      "description": "Trace why a target note did or did not surface for a query (ADR-0008), egress-filtered."
+      "description": "Trace why one target note did or did not surface for a search query (ADR-0008)."
     },
     {
       "name": "alerts",
-      "description": "The degradation digest: what needs the owner, right now. On the VM leg, unreachable host-home sources are named, never skipped."
+      "description": "Return the current vault health and degradation digest without reading note bodies."
     },
     {
       "name": "exceptions",
-      "description": "The exceptions banner: a count of open owner questions and where to read them, from a verified signed summary."
-    },
-    {
-      "name": "inbox",
-      "description": "Alias of exceptions — the signed summary, never the raw owner-decision queue file."
+      "description": "Return the verified count and summary of open owner exceptions without reading raw inbox files."
     },
     {
       "name": "skill_guide",
-      "description": "Read skill instructions from the installed Brainiac engine only."
+      "description": "Return a named skill guide from packaged engine files only, never vault content."
+    },
+    {
+      "name": "receipt_status",
+      "description": "Check the status of one opaque host import receipt bound to your caller context (read-only; never stages or imports files)."
+    },
+    {
+      "name": "evidence_view",
+      "description": "Render a read-only decision and/or import receipt view for compatible chats while returning the same plain-text and structured data for all clients."
+    },
+    {
+      "name": "hybrid_search",
+      "description": "Alias of `search` — prefer `search` for new calls; runs the same hybrid BM25, dense, and exact-title ranking."
+    },
+    {
+      "name": "read",
+      "description": "Alias of `get` — prefer `get` for new calls; fetches one full note and its indexed frontmatter by ID."
+    },
+    {
+      "name": "inbox",
+      "description": "Alias of `exceptions` — prefer `exceptions` for new calls; returns the same verified signed exceptions summary, never raw inbox files."
     },
     {
       "name": "capture",
-      "description": "Save content as a draft note. Host-side staging: the caller sends content, the broker stages it — signed+indexed immediately on the host, unsigned and untrusted pending host drain on the VM leg."
+      "description": "MUTATION: Save content as a draft note through the host broker's untrusted-author lane."
     },
     {
       "name": "supersede",
-      "description": "Retire note old_id in favour of new_id (a new version). Host-only. Applied only when the vault itself relates the pair (a trusted replaces:, or a shared document name); otherwise staged as a proposal for the owner's nightly question. reason is required."
+      "description": "MUTATION (host-only): Retire old_id in favour of new_id when the vault relates the pair, or stage a proposal for owner review."
     },
     {
       "name": "unsupersede",
-      "description": "Undo one supersession link, both sides, through the same audited path. Host-only. reason is required."
+      "description": "MUTATION (host-only, refused on broker): Request to undo a supersession link; the broker always refuses and directs the owner to run `brain unsupersede` on the host."
     }
   ],
   "user_config": {

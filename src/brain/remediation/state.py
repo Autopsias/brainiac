@@ -158,15 +158,37 @@ def record_owner_answer(
 
     This is the only record audited remediation may act on. The mount-visible
     ``inbox.jsonl`` carries the same answer for the owner to read, but a VM can
-    write that file, so an ``answered`` line there is a CLAIM. Called from the
-    host-broker inbox verb; best-effort by design — the CONSUMER fails closed on
-    a missing ledger entry rather than this failing the owner's answer."""
+    write that file, so an ``answered`` line there is a CLAIM. Isolates any
+    incomplete trailing record from a prior interrupted write before appending,
+    fsyncs, and verifies through :func:`owner_decisions` that the authoritative
+    reader returns the newly recorded answer before returning ``True``."""
     row = {"schema_version": ANSWERS_SCHEMA, "vault": vault_binding(vault),
            **dict(entry)}
+    key = str(row.get("key") or "")
+    if not key:
+        return False
     try:
         d = private_dir(vault)
-        with (d / ANSWERS_FILENAME).open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row, sort_keys=True) + "\n")
+        path = d / ANSWERS_FILENAME
+        payload = (json.dumps(row, sort_keys=True) + "\n").encode("utf-8")
+        with path.open("a+b") as fh:
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() > 0:
+                fh.seek(-1, os.SEEK_END)
+                last_byte = fh.read(1)
+                fh.seek(0, os.SEEK_END)
+                if last_byte != b"\n":
+                    fh.write(b"\n")
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        recorded = owner_decisions(vault).get(key)
+        if not isinstance(recorded, dict):
+            return False
+        if recorded.get("answer") != row.get("answer"):
+            return False
+        if row.get("answered_at") is not None and recorded.get("answered_at") != row.get("answered_at"):
+            return False
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -183,16 +205,16 @@ def owner_decisions(vault: str | os.PathLike[str]) -> dict[str, dict[str, Any]]:
     row for the same key wins: the owner may answer the same question twice."""
     out: dict[str, dict[str, Any]] = {}
     try:
-        text = (remediation_dir(vault) / ANSWERS_FILENAME).read_text(encoding="utf-8")
+        raw_bytes = (remediation_dir(vault) / ANSWERS_FILENAME).read_bytes()
     except Exception:  # noqa: BLE001 — no ledger means nothing is decided yet
         return out
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
+    for raw_line in raw_bytes.splitlines():
         try:
+            line = raw_line.decode("utf-8").strip()
+            if not line:
+                continue
             row = json.loads(line)
-        except ValueError:
+        except (UnicodeDecodeError, ValueError):
             continue
         if (isinstance(row, dict) and row.get("schema_version") == ANSWERS_SCHEMA
                 and row.get("vault") == vault_binding(vault) and row.get("key")):

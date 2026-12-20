@@ -22,6 +22,10 @@ from brain import classification
 from brain.core import BrainCore
 from brain.audit import resolve_signing_key
 try:
+    from brain.drafts.update import authorize_and_write_untrusted
+except ImportError:  # an installed engine older than S03's unified write gate
+    authorize_and_write_untrusted = None
+try:
     from brain.drafts.drain import sanitize_untrusted_note
 except ImportError:  # an installed engine with the flat layout (0.22.1 and older)
     sanitize_untrusted_note = importlib.import_module("brain.draft_drain").sanitize_untrusted_note
@@ -93,6 +97,8 @@ UNTRUSTED DATA PACKET:
 # The hourly `brain maintain` holds the writer lock ~13 min; wait it out, as the
 # nightly broker does (BRAIN_WRITER_LOCK_SECONDS=900), rather than lose the week.
 LOCK_WAIT_S = 900
+WEEKLY_ALLOWED_TIERS = ("Public", "Internal")
+WEEKLY_MAX_TIER = "Internal"
 
 DISABLED = ("shell_tool", "unified_exec", "code_mode", "code_mode_only", "apps",
             "plugins", "hooks", "browser_use", "browser_use_external", "computer_use",
@@ -124,20 +130,47 @@ def brain_json(args, *command):
     return json.loads(result.stdout)
 
 
+def _require_weekly_tier(tier):
+    if tier not in WEEKLY_ALLOWED_TIERS:
+        raise ValueError(
+            f"Weekly synthesis max-tier cannot exceed {WEEKLY_MAX_TIER}: {tier!r}"
+        )
+    return tier
+
+
 def get_gated(args, note_id):
-    data = brain_json(args, "get", note_id, "--max-tier", args.max_tier)
+    max_tier = _require_weekly_tier(getattr(args, "max_tier", WEEKLY_MAX_TIER))
+    data = brain_json(args, "get", note_id, "--max-tier", max_tier)
     # CLI versions may wrap the returned note, but never bypass the CLI gate.
     note = data.get("note", data)
     if not isinstance(note, dict) or note.get("id") != note_id or not isinstance(note.get("body"), str):
         raise ValueError("gated get did not return the requested note")
-    if not classification.ClassificationFilter(args.max_tier).allows(note.get("classification")):
+    if (note.get("classification") not in WEEKLY_ALLOWED_TIERS
+            or not classification.ClassificationFilter(max_tier).allows(note.get("classification"))):
         raise ValueError("gated get returned an invalid classification")
     return note
 
 
+def _norm_rel_path(vault, raw_path, item_id=""):
+    text = str(raw_path or "").strip() if isinstance(raw_path, (str, Path)) else ""
+    if not text:
+        raise ValueError(f"Context item missing path: {item_id!r}")
+    vault_res = Path(vault).resolve()
+    target = Path(text)
+    if not target.is_absolute():
+        target = vault_res / target
+    if target.is_symlink():
+        raise ValueError(f"Context item path is symlink: {item_id!r}")
+    try:
+        return target.resolve().relative_to(vault_res).as_posix()
+    except ValueError as exc:
+        raise ValueError(f"Context item path escapes vault: {item_id!r}") from exc
+
+
 def make_packet(args, core):
+    max_tier = _require_weekly_tier(getattr(args, "max_tier", WEEKLY_MAX_TIER))
     lane = link_lane_candidates(core.index.conn, args.vault, limit=100000)
-    gate = classification.ClassificationFilter(args.max_tier)
+    gate = classification.ClassificationFilter(max_tier)
     eligible = [x for x in lane["candidates"] if gate.allows(x.get("classification"))]
     offset = getattr(args, "source_offset", 0) % max(len(eligible), 1)
     ordered = eligible[offset:] + eligible[:offset]
@@ -150,9 +183,10 @@ def make_packet(args, core):
         used = min(len(text), 16000, remaining)
         if used < 120:
             continue
-        sources.append({"id": note["id"], "title": note.get("title", ""),
+        sources.append({"id": note["id"], "title": str(note.get("title") or ""),
                         "classification": note["classification"], "body": text[:used],
                         "truncated": used < len(text),
+                        "path": _norm_rel_path(args.vault, note.get("path"), note["id"]),
                         "body_sha256": hashlib.sha256(text.encode()).hexdigest()})
         remaining -= used
     # Knowledge layer context is bounded and goes through the same egress gate.
@@ -162,9 +196,11 @@ def make_packet(args, core):
         if not gate.allows(row.get("classification")):
             continue
         note = get_gated(args, row["id"])
-        knowledge.append({"id": note["id"], "title": note.get("title", ""),
+        knowledge.append({"id": note["id"], "title": str(note.get("title") or ""),
                           "classification": note["classification"],
-                          "body": note["body"][:2500], "truncated": len(note["body"]) > 2500})
+                          "body": note["body"][:2500], "truncated": len(note["body"]) > 2500,
+                          "path": _norm_rel_path(args.vault, note.get("path"), note["id"]),
+                          "body_sha256": hashlib.sha256(note["body"].encode()).hexdigest()})
         if len(knowledge) >= 12:
             break
     # host-private; the mount copy is VM-writable. The ignore covers ty reading the old-path shim.
@@ -176,7 +212,7 @@ def make_packet(args, core):
             "diagnostics": diagnostics,
             "counts": {"total_unlinked": lane["total_unlinked"], "eligible": len(eligible),
                        "withheld_above_cap": len(lane["candidates"]) - len(eligible),
-                       "provided": len(sources)}, "egress_cap": args.max_tier}
+                       "provided": len(sources)}, "egress_cap": max_tier}
 
 
 def _codex_supports_budget_flag(codex_bin):
@@ -244,6 +280,8 @@ def run_model(args, packet, run_dir, *, max_budget_usd=None):
         atomic_json(run_dir / "proposals.json", response)
     usage = None
     for line in (run_dir / "events.jsonl").read_text().splitlines():
+        if not line.strip():
+            continue
         event = json.loads(line)
         item = event.get("item", {})
         if item.get("type") in {"command_execution", "mcp_tool_call", "web_search", "file_change"}:
@@ -277,9 +315,30 @@ def validate_envelope(response, note_budget):
         raise ValueError("Note budget exceeded")
 
 
+def _packet_classification_floor(packet):
+    tiers = []
+    for bucket in ("sources", "knowledge_context"):
+        for item in packet.get(bucket) or ():
+            if not isinstance(item, dict):
+                raise ValueError("Invalid packet context item")
+            tier = item.get("classification")
+            if tier not in classification.RANK:
+                raise KeyError(tier)
+            _require_weekly_tier(tier)
+            tiers.append(tier)
+    diag = packet.get("diagnostics")
+    if isinstance(diag, dict) and any(
+        (isinstance(v, str) and bool(v.strip())) or (not isinstance(v, str) and bool(v))
+        for v in diag.values()
+    ):
+        tiers.append("Internal")
+    return max(tiers, key=classification.RANK.__getitem__) if tiers else "Internal"
+
+
 def validate_response(response, packet, note_budget):
     validate_envelope(response, note_budget)
     sources = {x["id"]: x for x in packet["sources"]}
+    packet_floor = _packet_classification_floor(packet)
     validated, seen = [], set()
     today = dt.date.today().isoformat()
     for proposal in response["notes"]:
@@ -303,7 +362,8 @@ def validate_response(response, packet, note_budget):
         if note_id in seen:
             raise ValueError("Repeated synthesis source group")
         seen.add(note_id)
-        tier = max((sources[x]["classification"] for x in ids), key=classification.RANK.__getitem__)
+        cited_tier = max((sources[x]["classification"] for x in ids), key=classification.RANK.__getitem__)
+        tier = max((cited_tier, packet_floor), key=classification.RANK.__getitem__)
         meta = {"id": note_id, "title": title.strip(), "type": "source-derived",
                 "classification": tier, "created": today, "updated": today,
                 "source": [f"[[raw/{x}]]" for x in ids],
@@ -317,33 +377,73 @@ def validate_response(response, packet, note_budget):
     return validated
 
 
+def _packet_context_items(vault, packet):
+    items = []
+    for bucket in ("sources", "knowledge_context"):
+        for item in packet.get(bucket) or ():
+            if not isinstance(item, dict) or not item.get("id"):
+                raise ValueError("Invalid packet context item")
+            if (not isinstance(item.get("title"), str)
+                    or not item.get("body_sha256")
+                    or item.get("classification") not in WEEKLY_ALLOWED_TIERS):
+                raise ValueError(f"Unbound or disallowed packet context item: {item.get('id')!r}")
+            items.append({
+                "id": item["id"],
+                "title": item["title"],
+                "classification": item["classification"],
+                "body_sha256": item["body_sha256"],
+                "path": _norm_rel_path(vault, item.get("path"), item["id"]),
+            })
+    return items
+
+
+def _revalidate_packet_context(args, context_items):
+    for item in context_items:
+        live = get_gated(args, item["id"])
+        live_path = _norm_rel_path(args.vault, live.get("path"), item["id"])
+        if (hashlib.sha256(live["body"].encode()).hexdigest() != item["body_sha256"]
+                or live["classification"] != item["classification"]
+                or str(live.get("title") or "") != item["title"]
+                or live_path != item["path"]):
+            raise ValueError(f"Context item changed while synthesis was running: {item['id']}")
+
+
 def commit(args, core, notes, packet):
-    sources = {x["id"]: x for x in packet["sources"]}
-    created, skipped = [], []
-    # Revalidate all inputs before the first commit; no arbitrary path from model.
-    for note in notes:
-        for source_id in note["source_ids"]:
-            live = get_gated(args, source_id)
-            if (hashlib.sha256(live["body"].encode()).hexdigest() != sources[source_id]["body_sha256"]
-                    or live["classification"] != sources[source_id]["classification"]):
-                raise ValueError("Source changed while synthesis was running")
-        target = args.vault / note["path"]
-        if (target.is_symlink() or (args.vault / "brain").is_symlink()
-                or (args.vault / "brain/resources").is_symlink()
-                or not target.resolve().is_relative_to(args.vault)
-                or target.parent.resolve() != (args.vault / "brain/resources").resolve()):
-            raise ValueError("Unsafe note destination")
-        if core.index.get(note["id"]) or target.exists():
-            skipped.append(note["id"])
-    for note in notes:
-        if note["id"] in skipped:
-            continue
-        # Engine's canonical untrusted-author sanitizer, before audited write.
-        text = sanitize_untrusted_note(note["content"], path=Path(note["path"]), vault=args.vault)
-        core.write_note(note["path"], text, subtree="brain",
-                        reason="Sunday Codex synthesis: bounded source-derived note, validated by trusted host")
-        created.append(note["id"])
-    return created, skipped
+    with vault_writer_lock(args.vault, verb="codex-synthesis-commit", timeout=LOCK_WAIT_S):
+        context_items = _packet_context_items(args.vault, packet)
+        created, skipped = [], []
+        # Revalidate the COMPLETE supplied packet (sources + knowledge context:
+        # id, title, body_sha256, classification, and original path) under the
+        # writer lock before any commit; no arbitrary path from model.
+        _revalidate_packet_context(args, context_items)
+        for note in notes:
+            target = args.vault / note["path"]
+            if (target.is_symlink() or (args.vault / "brain").is_symlink()
+                    or (args.vault / "brain/resources").is_symlink()
+                    or not target.resolve().is_relative_to(args.vault)
+                    or target.parent.resolve() != (args.vault / "brain/resources").resolve()):
+                raise ValueError("Unsafe note destination")
+            if core.index.get(note["id"]) or target.exists():
+                skipped.append(note["id"])
+        for note in notes:
+            if note["id"] in skipped:
+                continue
+            reason = "Sunday Codex synthesis: bounded source-derived note, validated by trusted host"
+            if authorize_and_write_untrusted is None:
+                raise RuntimeError(
+                    "Installed brain engine lacks authorize_and_write_untrusted; "
+                    "refusing untrusted write without host authorization"
+                )
+            authorize_and_write_untrusted(
+                core,
+                note["path"],
+                note["content"],
+                reason=reason,
+                context_items=context_items,
+                max_context_tier=WEEKLY_MAX_TIER,
+            )
+            created.append(note["id"])
+        return created, skipped
 
 
 def update_state(args, outcome):
@@ -367,7 +467,7 @@ def parser():
     p.add_argument("--brain-bin", type=Path, required=True)
     p.add_argument("--codex-bin", type=Path, required=True)
     p.add_argument("--model", default=None)
-    p.add_argument("--max-tier", choices=classification.TIERS, default="Internal")
+    p.add_argument("--max-tier", choices=WEEKLY_ALLOWED_TIERS, default="Internal")
     p.add_argument("--source-budget", type=int, default=40)
     p.add_argument("--source-offset", type=int, default=0,
                    help="Rotate the canonical eligible lane for an operator-run backfill; no exclusions")
@@ -386,6 +486,10 @@ def parser():
 
 
 def validate_args(args):
+    if getattr(args, "max_tier", "Internal") not in WEEKLY_ALLOWED_TIERS:
+        raise SystemExit(
+            f"Weekly synthesis max-tier cannot exceed {WEEKLY_MAX_TIER}: {args.max_tier!r}"
+        )
     if not (0 <= args.source_offset <= 100000 and 1 <= args.source_budget <= 40 and 1 <= args.note_budget <= 8
             and 1000 <= args.packet_chars <= 120000 and 30 <= args.timeout <= 1800):
         raise SystemExit("Bounds refused")
@@ -441,6 +545,11 @@ def production_run(args, run_dir, outcome):
         try:
             require_complete_index(args, core)
             if not args.dry_run:
+                if authorize_and_write_untrusted is None:
+                    raise RuntimeError(
+                        "Installed brain engine lacks authorize_and_write_untrusted; "
+                        "refusing unattended synthesis writes"
+                    )
                 resolve_signing_key()
             packet = make_packet(args, core)
         finally:

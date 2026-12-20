@@ -210,6 +210,8 @@ class CrossTierGuard:
         for nid, rk, toks in self._pending:
             docs.append((nid, rk, _ct_sketch(toks)))
             self._tokens[nid] = toks
+            self._words.pop(nid, None)
+            self._shingles.pop(nid, None)
         self._pending.clear()
         return docs
 
@@ -381,13 +383,19 @@ class CrossTierGuard:
         other = self._tokens_for(note_id)
         if other is None:
             return None
-        self._words.setdefault(note_id, set(other))
-        word_jaccard = _jaccard(words, self._words[note_id])
+        other_words = self._words.get(note_id)
+        if other_words is None:
+            other_words = set(other)
+            self._words[note_id] = other_words
+        word_jaccard = _jaccard(words, other_words)
         if word_jaccard < CROSS_TIER_CANDIDATE:
             return None
         self.counts.shared_substance += 1
-        self._shingles.setdefault(note_id, _ct_shingles(other))
-        shingle_jaccard = _jaccard(shingles, self._shingles[note_id])
+        other_shingles = self._shingles.get(note_id)
+        if other_shingles is None:
+            other_shingles = _ct_shingles(other)
+            self._shingles[note_id] = other_shingles
+        shingle_jaccard = _jaccard(shingles, other_shingles)
         if shingle_jaccard >= CROSS_TIER_SAME_DOC:
             self.counts.same_document += 1
             return "same_document", shingle_jaccard
@@ -463,6 +471,8 @@ class CrossTierGuard:
             return
         self._docs.append((note_id, tier_rank(tier), _ct_sketch(tokens)))
         self._tokens[note_id] = tokens
+        self._words.pop(note_id, None)
+        self._shingles.pop(note_id, None)
 
 
 def guard_for(core: Any) -> CrossTierGuard:

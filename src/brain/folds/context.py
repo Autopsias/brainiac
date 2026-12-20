@@ -28,6 +28,11 @@ class MaintenanceRun:
     auto_fixed: list[dict[str, Any]] = field(default_factory=list)
     action_required: list[dict[str, Any]] = field(default_factory=list)
     blocked: list[dict[str, Any]] = field(default_factory=list)
+    # Track whether the initial sync finished and whether any intermediate fold
+    # mutated indexed notes on disk so publish_daily_fold can skip a redundant
+    # second full-vault sync on no-op hourly runs.
+    sync_completed: bool = False
+    vault_mutated: bool = False
 
     def mark(self, branch: str, ok: bool, error: str | None = None) -> None:
         """Persist one branch attempt without conflating failure and busy skips."""

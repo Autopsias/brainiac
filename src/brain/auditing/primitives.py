@@ -135,15 +135,54 @@ def _public_pem_of(key) -> bytes:
     )
 
 
+_TAIL_CHUNK_BYTES = 4096
+
+
+def _extract_tail_candidates(
+    chunk: bytes, tail_parts: list[bytes], *, at_start: bool,
+) -> list[bytes]:
+    """Split ``chunk`` on LF in O(len(chunk)) time without recopying ``tail_parts``."""
+    if b"\n" not in chunk:
+        tail_parts.append(chunk)
+        if not at_start:
+            return []
+        joined = b"".join(reversed(tail_parts))
+        tail_parts.clear()
+        return [joined]
+    parts = chunk.split(b"\n")
+    if tail_parts:
+        tail_parts.append(parts[-1])
+        parts[-1] = b"".join(reversed(tail_parts))
+        tail_parts.clear()
+    if at_start:
+        return parts
+    tail_parts.append(parts[0])
+    return parts[1:]
+
+
 def _last_entry_of(log_path: Path) -> Optional[str]:
     """The last record line of a log (split strictly on LF), or None."""
-    if not log_path.exists():
+    try:
+        fh = log_path.open("rb")
+    except FileNotFoundError:
         return None
-    for chunk in reversed(log_path.read_bytes().split(b"\n")):
-        line = chunk.decode("utf-8", "surrogateescape")
-        if line.lstrip().startswith("{"):
-            return line
-    return None
+    with fh:
+        fh.seek(0, os.SEEK_END)
+        pos = fh.tell()
+        if pos == 0:
+            return None
+        tail_parts: list[bytes] = []
+        while pos > 0:
+            step = min(_TAIL_CHUNK_BYTES, pos)
+            pos -= step
+            fh.seek(pos, os.SEEK_SET)
+            chunk = fh.read(step)
+            candidates = _extract_tail_candidates(chunk, tail_parts, at_start=(pos == 0))
+            for raw_line in reversed(candidates):
+                line = raw_line.decode("utf-8", "surrogateescape")
+                if line.lstrip().startswith("{"):
+                    return line
+        return None
 
 
 def _write_entry(log_path: Path, key, verb: str, path: str, reason: str,

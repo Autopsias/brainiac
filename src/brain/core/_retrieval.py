@@ -94,6 +94,35 @@ class CoreRetrievalService(CoreBound):
             depth=depth, graph_weight=graph_weight, seed_flat_top=seed_flat_top,
             flat_pool=flat_pool, return_trace=return_trace,
         )
+    def _host_conflict_policy(self) -> tuple[dict[str, str], dict[str, str], str | None]:
+        if getattr(self._host, "role", config.ROLE_HOST) != config.ROLE_HOST:
+            return {}, {}, None
+        from ..runtime.tier_conflicts import effective_conflict_policy
+
+        return effective_conflict_policy(self._host.vault)
+
+    def _raise_row_tiers(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        from .. import classification as cls_mod
+        from ..runtime.tier_conflicts import floor_for_note
+
+        c_id, c_path, raw_floor = self._host_conflict_policy()
+        if not c_id and not c_path and not raw_floor:
+            return rows
+        vault_prefix = str(self._host.vault).rstrip("/") + "/"
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            nid = str(row.get("id") or "")
+            rel = str(row.get("vault_path") or row.get("path") or "").replace("\\", "/")
+            if rel.startswith(vault_prefix):
+                rel = rel[len(vault_prefix):]
+            rel = rel.lstrip("/")
+            zone = str(row.get("zone") or "")
+            floor = floor_for_note(nid, rel, zone, c_id, c_path, raw_floor)
+            if floor and cls_mod.rank(floor) > cls_mod.rank(row.get("classification")):
+                row["classification"] = floor
+        return rows
+
     def grep(
         self, pattern: str, *, k: int = 20, regex: bool = False,
         max_tier: str | None = None, include_retired: bool = False,
@@ -105,16 +134,66 @@ class CoreRetrievalService(CoreBound):
         ``max_tier`` drops above-ceiling notes BEFORE matching, so hit counts
         and ranking cannot be used as an oracle over content the caller may not
         read — see :meth:`brain.index._tools._ToolMixin.grep`."""
-        return self._host.index.grep(pattern, k=k, regex=regex, max_tier=max_tier,
-                               include_retired=include_retired)
+        rows = self._raise_row_tiers(
+            self._host.index.grep(pattern, k=k, regex=regex, max_tier=max_tier,
+                                  include_retired=include_retired)
+        )
+        if max_tier is not None:
+            from .. import classification as cls_mod
+
+            flt = cls_mod.ClassificationFilter(max_tier=max_tier)
+            rows = flt.filter(rows)
+        return rows
     def bases_query(
         self, filters: dict[str, str] | None = None, *, k: int = 50,
         latest_only: bool = False, as_of: str | None = None,
     ) -> list[dict[str, Any]]:
         """Structured frontmatter view over indexed columns — no embedding (RET-04).
         TMP-02: ``latest_only``/``as_of`` are temporal views (Latest Only / As Of)."""
-        return self._host.index.bases_query(filters, k=k, latest_only=latest_only, as_of=as_of)
-    def dossier(self, query: str, k: int = 12, *, grade_support: bool = True) -> dict[str, Any]:
+        return self._raise_row_tiers(
+            self._host.index.bases_query(filters, k=k, latest_only=latest_only, as_of=as_of)
+        )
+    def _normalize_compare_ids(
+        self, compare_ids: list[str] | tuple[str, str] | None,
+    ) -> tuple[str, str] | None:
+        if compare_ids is None:
+            return None
+        if not isinstance(compare_ids, (list, tuple)) or len(compare_ids) != 2:
+            raise ValueError("compare requires exactly two note IDs")
+        left_id = str(compare_ids[0] or "").strip()
+        right_id = str(compare_ids[1] or "").strip()
+        if not left_id or not right_id:
+            raise ValueError("compare requires two non-empty note IDs")
+        return left_id, right_id
+
+    def _dossier_pool(
+        self, query: str, *, k: int, variants: list[str] | None,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any] | None, list[str]]:
+        extra = [str(v).strip() for v in (variants or []) if str(v or "").strip()]
+        pool_k = max(k * 2, 60)
+        if extra:
+            fan_hits, fanout = self._host.search_multi(
+                [query, *extra], k=pool_k, include_retired=True, return_trace=True,
+            )
+            pool = self._raise_row_tiers([h.to_dict() for h in fan_hits])
+            probe_queries = list(fanout.get("variants") or [query])
+            return pool, fanout, probe_queries
+        pool = self._raise_row_tiers([
+            h.to_dict() for h in self._host.hybrid_search(
+                query, k=pool_k, include_retired=True,
+            )
+        ])
+        return pool, None, [query]
+
+    def dossier(
+        self,
+        query: str,
+        k: int = 12,
+        *,
+        grade_support: bool = True,
+        variants: list[str] | None = None,
+        compare_ids: list[str] | tuple[str, str] | None = None,
+    ) -> dict[str, Any]:
         """RET-10: the ONE-CALL retrieval sweep — what a careful agent
         orchestrates by hand (decision layer + corroborating sources +
         contradiction check + version noise handling), composed engine-side
@@ -139,18 +218,15 @@ class CoreRetrievalService(CoreBound):
           retired them — either explicitly, or because they are deliverable
           markers whose payload was retired. Version noise the sweep already
           handled.
+        - Optional ``_fanout`` (when ``variants`` supplied) and
+          ``_compare_candidates`` (when explicit ``compare_ids`` supplied;
+          default retired exclusions on ``decisions`` and ``sources`` stay
+          unchanged).
         """
-        # A DEEP candidate pool: decision notes are scarce and often rank
-        # below big source documents on broad queries — the decision layer
-        # must never come back empty just because the top-k was crowded
-        # (measured on the live corpus: decisions at rank ~30 on a broad
-        # decision-state query). Scanning deeper is one indexed query.
-        # The sweep asks for retired hits ON PURPOSE: it excludes them itself
-        # and reports the count, which is the caller's signal that version
-        # noise existed and was handled (search hides them by default since
-        # 2026-08-25; this pool keeps its own accounting truthful).
-        pool = [h.to_dict() for h in self._host.hybrid_search(
-            query, k=max(k * 2, 60), include_retired=True)]
+        pair = self._normalize_compare_ids(compare_ids)
+        pool, fanout, probe_queries = self._dossier_pool(
+            query, k=k, variants=variants,
+        )
         # The SAME rule the ranker applies, never a re-reading of the hit's own
         # flag: a deliverable marker carries no version state, so a local
         # ``!= "false"`` test admitted every retired one (2026-08-25).
@@ -163,13 +239,23 @@ class CoreRetrievalService(CoreBound):
         # shift pushed decision notes below the semantic pool (measured live:
         # a rewording emptied the layer while the notes plainly existed).
         seen_ids = {d["id"] for d in decisions}
-        for h in self._host.index.decision_layer_hits(query, k=max(5, k // 2)):
-            hd = h.to_dict()
-            if hd["id"] not in seen_ids:
-                decisions.append(hd)
-                seen_ids.add(hd["id"])
+        for pq in probe_queries:
+            for h in self._host.index.decision_layer_hits(pq, k=max(5, k // 2)):
+                hd = h.to_dict()
+                if hd["id"] not in seen_ids:
+                    decisions.append(hd)
+                    seen_ids.add(hd["id"])
         decision_limit = max(5, k // 2)
         sources = [h for h in live if h.get("type") != "decision"][:k]
+        extra_meta: dict[str, Any] = {}
+        if fanout is not None:
+            extra_meta["_fanout"] = fanout
+        if pair is not None:
+            extra_meta["_compare_candidates"] = {
+                "requested": [pair[0], pair[1]],
+                "left": self.get(pair[0]),
+                "right": self.get(pair[1]),
+            }
         # Identity-confidence and review-relevance on tension candidates:
         # every newer source stays discoverable in `tensions` (no silent
         # suppression); when review relevance is enabled, each tension carries
@@ -192,6 +278,7 @@ class CoreRetrievalService(CoreBound):
                 "decisions": decisions,
                 "sources": sources,
                 "retired_excluded": retired_excluded,
+                **extra_meta,
             }
 
         if not grade_support:
@@ -210,6 +297,7 @@ class CoreRetrievalService(CoreBound):
                 "sources": sources,
                 "retired_excluded": retired_excluded,
                 "decision_limit": decision_limit,
+                **extra_meta,
             }
 
         # MEMORY-14: preserve the full merged decision candidate pool, grade
@@ -239,6 +327,7 @@ class CoreRetrievalService(CoreBound):
             "sources": sources,
             "retired_excluded": retired_excluded,
             "rerank_status": rerank_status,
+            **extra_meta,
         }
     def graph_expand(
         self, seeds: list[str], *, depth: int = 2, k: int = 10, use_ppr: bool = True,
@@ -259,12 +348,26 @@ class CoreRetrievalService(CoreBound):
 
             extra_edges = gmod.read_published_inferred_edges(
                 config.graph_json_path(self._host.vault))
-        return self._host.index.graph_expand(
+        res = self._host.index.graph_expand(
             seeds, depth=depth, k=k, use_ppr=use_ppr, extra_edges=extra_edges,
             max_tier=max_tier)
+        if isinstance(res, dict) and isinstance(res.get("candidates"), list):
+            cands = self._raise_row_tiers(res["candidates"])
+            if max_tier is not None:
+                from .. import classification as cls_mod
+
+                flt = cls_mod.ClassificationFilter(max_tier=max_tier)
+                cands = flt.filter(cands)
+            res["candidates"] = cands
+        return res
     def get(self, note_id: str) -> dict[str, Any] | None:
-        return self._host.index.get(note_id)
+        got = self._host.index.get(note_id)
+        if got is not None:
+            self._raise_row_tiers([got])
+        return got
     def recent(
         self, limit: int = 10, *, include_retired: bool = False
     ) -> list[dict[str, Any]]:
-        return self._host.index.recent(limit, include_retired=include_retired)
+        return self._raise_row_tiers(
+            self._host.index.recent(limit, include_retired=include_retired)
+        )

@@ -127,8 +127,21 @@ def _run_sync(args, ctx) -> int:
     # content-returning surface as "processed" and must go through the
     # same gate, not leak raw.
     if ingest_res.get("duplicates"):
+        from .ingest_storage import _protected_existing_classification
+
+        gated_dups = [
+            {
+                **entry,
+                "classification": _protected_existing_classification(
+                    core,
+                    str(entry.get("existing_id") or ""),
+                    claimed_tier=entry.get("classification"),
+                ),
+            }
+            for entry in ingest_res["duplicates"]
+        ]
         dup_surfaced, dup_egress = _filter_dicts(
-            ingest_res["duplicates"], cls.DEFAULT_MAX_TIER
+            gated_dups, cls.DEFAULT_MAX_TIER
         )
         ingest_res["duplicates"] = dup_surfaced
         ingest_res["duplicates_egress"] = dup_egress

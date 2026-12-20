@@ -134,7 +134,11 @@ class UngatedToolError(RuntimeError):
 #: describing an event that is actually a WRITE, which is worse than no
 #: record at all.
 #: skill_guide reads only engine assets, never vault content.
-BODYLESS_TOOLS = frozenset({"alerts", "exceptions", "inbox", "capture", "skill_guide"})
+#: receipt_status reads host-private receipt status projections gated by the
+#: canonical local principal and live classification tier, never note bodies.
+BODYLESS_TOOLS = frozenset({
+    "alerts", "exceptions", "inbox", "capture", "skill_guide", "receipt_status",
+})
 
 
 #: True while a call is already inside :func:`mediate`. The nested
@@ -209,7 +213,7 @@ def mediate(
     """
     from .. import egress as _egress
 
-    _egress.take_tally()  # never attribute a prior call's counts to this one
+    _egress.begin_tally()  # isolated per-call container, survives worker threads
     started = _time.perf_counter()
     token = _MEDIATED.set(True)
     try:

@@ -622,6 +622,10 @@ _publish_claude_md() {
 # nothing is created until a branch writes (a read-only root must not abort).
 _claude_tmp="$WORKSPACE_ROOT/CLAUDE.md.$("$HOST_PY" -c 'import secrets; print(secrets.token_hex(8))')"
 set -o noclobber
+if [ -L "$WORKSPACE_ROOT/CLAUDE.md" ] && [ -f "$WORKSPACE_ROOT/CLAUDE.md" ]; then
+  echo "[install] REFUSED: symlink at $WORKSPACE_ROOT/CLAUDE.md" >&2
+  exit 2
+fi
 if [ -f "$WORKSPACE_ROOT/CLAUDE.md" ] && \
    grep -q "BEGIN BRAIN-CONTRACT" "$WORKSPACE_ROOT/CLAUDE.md"; then
   echo "[install] re-syncing BRAIN-CONTRACT block in $WORKSPACE_ROOT/CLAUDE.md"

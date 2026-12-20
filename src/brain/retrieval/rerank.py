@@ -185,10 +185,10 @@ def get_reranker(prefer: str = "noop") -> Reranker:
     from .model_worker import wrap
 
     if prefer == "onnx":
-        return wrap(OnnxReranker())
+        return wrap(_StampedOnnxReranker())
     # auto
     if OnnxReranker.available():
-        return wrap(OnnxReranker())
+        return wrap(_StampedOnnxReranker())
     return NoopReranker()
 
 
@@ -229,17 +229,227 @@ def rerank_timeout_seconds() -> float:
     return 30.0
 
 
+_FileStamp = tuple[int, int, int, int, int]
+_SessionStamp = tuple[_FileStamp | None, _FileStamp | None, _FileStamp | None]
+
+
+class _ModelChangedDuringLoad(RuntimeError):
+    """Raised inside ``shared_model`` so a torn or stale load is never cached."""
+
+
+def _stat_stamp(path: str) -> _FileStamp | None:
+    try:
+        st = os.stat(path)
+        return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    except OSError:
+        return None
+
+
+def _files_stamp(onnx_path: str, base: str) -> _SessionStamp:
+    return (
+        _stat_stamp(onnx_path),
+        _stat_stamp(onnx_path + "_data"),
+        _stat_stamp(os.path.join(base, "tokenizer.json")),
+    )
+
+
+def _hf_cache_env() -> tuple[str, str]:
+    return (
+        os.environ.get("HF_HOME", ""),
+        os.environ.get("HUGGINGFACE_HUB_CACHE", ""),
+    )
+
+
+def _invalidate_stale_rerank_sessions() -> bool:
+    """Evict cached ONNX reranker sessions lacking a stamp or whose backing files changed."""
+    from . import model_slot
+
+    invalidated = False
+    with model_slot._loaded_lock:
+        for key in list(model_slot._loaded):
+            if not (isinstance(key, tuple) and key and key[0] == "rerank"):
+                continue
+            stamped = len(key) == 6
+            stale = not stamped or key[5] != _files_stamp(str(key[1]), str(key[2]))
+            if stale:
+                model_slot._loaded.pop(key, None)
+                if stamped:
+                    model_slot._key_locks.pop(key, None)
+                invalidated = True
+    return invalidated
+
+
+class _StampedOnnxReranker(OnnxReranker):
+    """OnnxReranker embedding the backing file stamp directly in its ``model_slot`` key."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._loaded_key: tuple[Any, ...] | None = None
+        self._loaded_hf_env: tuple[str, str] | None = None
+
+    def _clear_local_session(self) -> None:
+        self._sess = self._tok = self._in_names = self._loaded_key = self._loaded_hf_env = None
+
+    def _resolve_paths(self) -> tuple[str, str]:
+        if self._local_dir:
+            base = self._local_dir
+            onnx_path = os.path.join(base, "model_quantized.onnx")
+            if not os.path.exists(onnx_path):
+                onnx_path = os.path.join(base, "model.onnx")
+            return onnx_path, base
+        from huggingface_hub import snapshot_download
+
+        base = snapshot_download(
+            self._hf_repo,
+            allow_patterns=[self._onnx_file, self._onnx_file + "_data", "tokenizer*", "*.json"],
+            local_files_only=True,
+            revision=self._revision,
+        )
+        return os.path.join(base, self._onnx_file), base
+
+    def _local_matches_live(self) -> bool:
+        from . import model_slot
+
+        key = self._loaded_key
+        if self._sess is None or not (isinstance(key, tuple) and len(key) == 6):
+            return False
+        if not self._local_dir and self._loaded_hf_env != _hf_cache_env():
+            return False
+        onnx_path, base = str(key[1]), str(key[2])
+        if self._local_dir and (onnx_path, base) != self._resolve_paths():
+            return False
+        if key[3] != _ort_threads() or key[4] != tuple(_ort_providers()):
+            return False
+        if key[5] != _files_stamp(onnx_path, base):
+            return False
+        with model_slot._loaded_lock:
+            entry = model_slot._loaded.get(key)
+        return isinstance(entry, tuple) and len(entry) == 2 and entry[0] is self._sess and entry[1] is self._tok
+
+    def _ensure(self):
+        from . import model_slot
+
+        _invalidate_stale_rerank_sessions()
+        if self._sess is not None and not self._local_matches_live():
+            self._clear_local_session()
+        if self._sess is not None:
+            return self._sess
+        try:
+            import onnxruntime as ort
+            from tokenizers import Tokenizer
+        except Exception as exc:  # pragma: no cover
+            raise RerankerUnavailable("onnxruntime/tokenizers not importable for OnnxReranker") from exc
+        try:
+            for _ in range(2):
+                hf_env = _hf_cache_env()
+                onnx_path, base = self._resolve_paths()
+                stamp = _files_stamp(onnx_path, base)
+                key = ("rerank", onnx_path, base, _ort_threads(), tuple(_ort_providers()), stamp)
+
+                def _checked_load(op: str = onnx_path, b: str = base, st: _SessionStamp = stamp):
+                    loaded = self._load_session(ort, Tokenizer, op, b)
+                    if _files_stamp(op, b) != st:
+                        raise _ModelChangedDuringLoad()
+                    return loaded
+
+                try:
+                    sess, tok = model_slot.shared_model(key, _checked_load)
+                except _ModelChangedDuringLoad:
+                    continue
+                if _files_stamp(onnx_path, base) != stamp:
+                    with model_slot._loaded_lock:
+                        model_slot._loaded.pop(key, None)
+                        model_slot._key_locks.pop(key, None)
+                    continue
+                self._in_names = [i.name for i in sess.get_inputs()]
+                self._sess, self._tok, self._loaded_key, self._loaded_hf_env = sess, tok, key, hf_env
+                return self._sess
+        except RerankerUnavailable:
+            raise
+        except Exception as exc:  # pragma: no cover - model unavailable offline
+            raise RerankerUnavailable(f"ONNX reranker {self.model_id!r} unavailable: {exc}") from exc
+        raise RerankerUnavailable("ONNX reranker model files changed during load")
+
+
+def _fmt_stamp(tag: str, stamp: _FileStamp | None) -> str:
+    if stamp is None:
+        return f"{tag}:missing"
+    return f"{tag}:{stamp[0]}:{stamp[1]}:{stamp[2]}:{stamp[3]}:{stamp[4]}"
+
+
+def _local_onnx_stamp(onnx_dir: str) -> str:
+    if not onnx_dir:
+        return ""
+    tok_tag = _fmt_stamp("tok", _stat_stamp(os.path.join(onnx_dir, "tokenizer.json")))
+    for name in ("model_quantized.onnx", "model.onnx"):
+        onnx_path = os.path.join(onnx_dir, name)
+        stamp = _stat_stamp(onnx_path)
+        if stamp is not None:
+            data_tag = _fmt_stamp("data", _stat_stamp(onnx_path + "_data"))
+            return f"{_fmt_stamp(name, stamp)}|{data_tag}|{tok_tag}"
+    return f"missing|{tok_tag}"
+
+
+def _default_ort_threads() -> int | None:
+    try:
+        return min(_DEFAULT_THREADS, os.cpu_count() or _DEFAULT_THREADS)
+    except Exception:  # noqa: BLE001 — matches rerank_onnx._ort_threads fail-open default
+        return None
+
+
+def _reranker_cache_key() -> str:
+    """Build the cache key for ``index._reranker_cache``.
+
+    Keeps bare ``model_id`` when settings match the defaults so stub tests
+    that seed ``index._reranker_cache = ("stub", ...)`` remain valid, and
+    includes any active override (preference, local dir/file stamp, threads,
+    providers, worker mode) so a reused index reflects changes.
+    """
+    model_id = _resolve_reranker_model()
+    prefer = os.environ.get("BRAIN_RERANKER_PREFER", "").strip().lower()
+    if prefer not in {"noop", "onnx"}:
+        prefer = ""
+    onnx_dir = os.environ.get("BRAIN_RERANKER_ONNX_DIR", "").strip()
+    threads = _ort_threads()
+    threads_override = "" if threads == _default_ort_threads() else str(threads)
+    providers = tuple(_ort_providers())
+    providers_override = (
+        "" if providers == ("CPUExecutionProvider",) else ",".join(providers)
+    )
+    from . import model_worker
+
+    worker = "1" if model_worker._enabled else ""
+    if not (prefer or onnx_dir or threads_override or providers_override or worker):
+        return model_id
+    stamp = _local_onnx_stamp(onnx_dir)
+    return (
+        f"{model_id}|prefer={prefer}|dir={onnx_dir}|stamp={stamp}"
+        f"|threads={threads_override}|providers={providers_override}|worker={worker}"
+    )
+
+
 def resolve_cached_reranker(index: Any, supplied: Any | None = None) -> Any:
     """Resolve and cache the reranker instance on ``index`` when supported."""
     if supplied is not None:
         return supplied
-    model_id = _resolve_reranker_model()
+    stale_weights = _invalidate_stale_rerank_sessions()
+    cache_key = _reranker_cache_key()
     cache = getattr(index, "_reranker_cache", None)
-    if isinstance(cache, tuple) and len(cache) == 2 and cache[0] == model_id:
-        return cache[1]
+    if (
+        not stale_weights
+        and isinstance(cache, tuple)
+        and len(cache) == 2
+        and cache[0] == cache_key
+    ):
+        cached = cache[1]
+        from . import model_worker
+
+        inner = model_worker.unwrap(cached)
+        if not (isinstance(inner, _StampedOnnxReranker) and inner._sess is not None and not inner._local_matches_live()):
+            return cached
     reranker = get_reranker("auto")
     if hasattr(index, "_reranker_cache"):
-        index._reranker_cache = (model_id, reranker)
+        index._reranker_cache = (cache_key, reranker)
     return reranker
 
 
@@ -302,9 +512,12 @@ def run_reranker_bounded(
         return None, "timeout"
     executor = _get_rerank_executor(index)
     try:
-        future = executor.submit(
-            contextvars.copy_context().run, reranker.rerank, query, passages,
-        )
+        ctx = contextvars.copy_context()
+
+        def _invoke() -> Sequence[float]:
+            return ctx.run(reranker.rerank, query, passages)
+
+        future = executor.submit(_invoke)
         scores = [float(s) for s in future.result(timeout=timeout)]
         return (scores, "applied") if len(scores) == len(passages) else (None, "error")
     except concurrent.futures.TimeoutError:

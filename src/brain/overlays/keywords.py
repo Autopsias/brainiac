@@ -8,6 +8,7 @@ stays the call site every existing caller and test uses.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -308,6 +309,111 @@ def _pin_egress_ring(
             pass
 
 
+_WORD_RE = re.compile(r"\w+")
+_TIER_RANK: dict[str, int] = {t: i for i, t in enumerate(TIERS)}
+
+
+def _term_regex(term: str) -> re.Pattern[str]:
+    pattern = re.escape(term)
+    if term[:1].isalnum():
+        pattern = r"\b" + pattern
+    if term[-1:].isalnum():
+        pattern = pattern + r"\b"
+    return re.compile(pattern)
+
+
+def _bounded_tokens(term: str) -> list[str]:
+    """Maximal ``\\w+`` runs in ``term`` whose edges are guaranteed ``\\b``."""
+    if not term:
+        return []
+    n = len(term)
+    left_alnum = term[0].isalnum()
+    right_alnum = term[-1].isalnum()
+    return [
+        m.group(0)
+        for m in _WORD_RE.finditer(term)
+        if (m.start() > 0 or left_alnum) and (m.end() < n or right_alnum)
+    ]
+
+
+@functools.lru_cache(maxsize=16)
+def _compile_tier_groups(
+    items: tuple[tuple[str, str], ...],
+) -> tuple[tuple[str, set[str], dict[str, list[str]], list[str]], ...]:
+    """Pre-index ``tiers`` per sensitivity tier, highest tier first."""
+    by_tier: dict[str, list[str]] = {}
+    for term, tier in items:
+        by_tier.setdefault(tier, []).append(term)
+    ordered_tiers = sorted(
+        by_tier,
+        key=lambda t: (-_TIER_RANK[t], "") if t in _TIER_RANK else (1, t),
+    )
+    groups: list[tuple[str, set[str], dict[str, list[str]], list[str]]] = []
+    for tier in ordered_tiers:
+        terms = sorted(by_tier[tier])
+        exact_words: set[str] = set()
+        anchored_raw: list[tuple[str, list[str]]] = []
+        freq: dict[str, int] = {}
+        unbounded: list[str] = []
+        for term in terms:
+            tokens = _bounded_tokens(term)
+            if not tokens:
+                unbounded.append(term)
+            elif len(tokens) == 1 and tokens[0] == term:
+                exact_words.add(term)
+            else:
+                anchored_raw.append((term, tokens))
+                for tok in set(tokens):
+                    freq[tok] = freq.get(tok, 0) + 1
+        anchor_map: dict[str, list[str]] = {}
+        for term, tokens in anchored_raw:
+            anchor = min(tokens, key=lambda tok: (freq[tok], -len(tok), tok))
+            anchor_map.setdefault(anchor, []).append(term)
+        groups.append((tier, exact_words, anchor_map, unbounded))
+    return tuple(groups)
+
+
+def _match_tier_group(
+    hay: str,
+    hay_words: set[str],
+    exact_words: set[str],
+    anchor_map: dict[str, list[str]],
+    unbounded: list[str],
+) -> str | None:
+    """Return the lexicographically smallest matching term in one tier group."""
+    best_term: str | None = None
+    if exact_words and hay_words:
+        hits = (
+            exact_words & hay_words
+            if len(exact_words) <= len(hay_words)
+            else hay_words & exact_words
+        )
+        if hits:
+            best_term = min(hits)
+    if anchor_map and hay_words:
+        small, lookup = (
+            (anchor_map, hay_words)
+            if len(anchor_map) <= len(hay_words)
+            else (hay_words, anchor_map)
+        )
+        candidates = [
+            term for tok in small if tok in lookup for term in anchor_map[tok]
+        ]
+        for term in sorted(candidates):
+            if best_term is not None and term >= best_term:
+                break
+            if term in hay and _term_regex(term).search(hay):
+                best_term = term
+                break
+    for term in unbounded:
+        if best_term is not None and term >= best_term:
+            break
+        if term in hay and _term_regex(term).search(hay):
+            best_term = term
+            break
+    return best_term
+
+
 def match_keyword_tier(
     text: str,
     vault: str | os.PathLike[str] | None = None,
@@ -326,18 +432,16 @@ def match_keyword_tier(
     if not tiers:
         return None, None
     hay = text.casefold()
-    best: tuple[str, str] | None = None
-    for term, tier in sorted(tiers.items()):
-        pattern = re.escape(term)
-        if term[:1].isalnum():
-            pattern = r"\b" + pattern
-        if term[-1:].isalnum():
-            pattern = pattern + r"\b"
-        if not re.search(pattern, hay):
-            continue
-        if best is None or TIERS.index(tier) > TIERS.index(best[0]):
-            best = (tier, term)
-    return best if best else (None, None)
+    hay_words = set(_WORD_RE.findall(hay))
+    for tier, exact_words, anchor_map, unbounded in _compile_tier_groups(
+        tuple(tiers.items())
+    ):
+        matched = _match_tier_group(hay, hay_words, exact_words, anchor_map, unbounded)
+        if matched is not None:
+            if tier not in _TIER_RANK:
+                TIERS.index(tier)  # preserve ValueError for invalid caller tiers
+            return tier, matched
+    return None, None
 
 
 def top_tier_term(

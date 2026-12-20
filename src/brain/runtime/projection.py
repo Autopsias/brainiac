@@ -98,6 +98,12 @@ def project_workspace(vault: Path, dest: Path, max_tier: str = cls.DEFAULT_MAX_T
     vault = Path(vault)
     dest = Path(dest)
     flt = cls.ClassificationFilter(max_tier=max_tier)
+    from .tier_conflicts import effective_conflict_policy, floor_for_note
+
+    if cls.rank(flt.max_tier) < cls.rank(cls.DEFAULT_DENY_TIER):
+        conflict_by_id, conflict_by_path, raw_zone_floor = effective_conflict_policy(vault)
+    else:
+        conflict_by_id, conflict_by_path, raw_zone_floor = {}, {}, None
 
     _assert_safe_dest(vault, dest)
     if dest.exists():
@@ -109,8 +115,15 @@ def project_workspace(vault: Path, dest: Path, max_tier: str = cls.DEFAULT_MAX_T
     stats: dict = {}
     root = _vault_root_id(vault)  # one root for the scan and the second reads
     for note in scan_vault(vault, stats=stats, root=root):
-        if flt.allows(note.classification):
-            rel = note.path.relative_to(vault)
+        rel = note.path.relative_to(vault)
+        rel_posix = rel.as_posix()
+        effective_tier = note.classification
+        cfloor = floor_for_note(
+            note.id, rel_posix, note.zone, conflict_by_id, conflict_by_path, raw_zone_floor,
+        )
+        if cfloor and cls.rank(cfloor) > cls.rank(effective_tier):
+            effective_tier = cfloor
+        if flt.allows(effective_tier):
             # Second read goes through the same safe open; the text must still
             # be the bytes the classification check ran on.
             text = read_note_text_safe(note.path, vault, root)
@@ -124,7 +137,7 @@ def project_workspace(vault: Path, dest: Path, max_tier: str = cls.DEFAULT_MAX_T
             copied += 1
         else:
             excluded += 1
-            if cls.is_default_denied(note.classification):
+            if cls.is_default_denied(effective_tier):
                 excluded_unlabelled += 1
 
     return ProjectionResult(

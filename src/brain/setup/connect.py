@@ -205,7 +205,9 @@ def _dump_json(data: dict) -> str:
 
 
 def mcp_server_entry(vault: str, name: str = "brainiac",
-                     max_tier: str | None = None) -> dict:
+                     max_tier: str | None = None,
+                     profile: str | None = None,
+                     suppressed_skills: Any = None) -> dict:
     """The SAME entry shape ``brain mcp-config`` prints (cli.py) — the one
     place this shape is built; both the print-only command and this writer
     call it so they can never drift apart."""
@@ -216,11 +218,22 @@ def mcp_server_entry(vault: str, name: str = "brainiac",
     # baking "Internal" is what made every freshly connected vault answer
     # from scraps; the caller may still pass an explicit narrower tier.
     from ..classification import HOST_MCP_DEFAULT_MAX_TIER
+    from .._support.mcp_profiles import (
+        DEFAULT_PROFILE, PROFILE_ENV_VAR, PROFILE_GUIDE_ONLY, resolve_profile,
+    )
+    from .._support.skill_pointers import canonical_skill_name
 
-    env = {"BRAIN_VAULT": str(vault),
-           "BRAIN_MAX_EGRESS_TIER": max_tier or HOST_MCP_DEFAULT_MAX_TIER}
+    resolved = resolve_profile(profile) if profile is not None else DEFAULT_PROFILE
+    tier = "Public" if resolved == PROFILE_GUIDE_ONLY else (max_tier or HOST_MCP_DEFAULT_MAX_TIER)
+    env = {"BRAIN_VAULT": str(vault), "BRAIN_MAX_EGRESS_TIER": tier}
+    if resolved != DEFAULT_PROFILE:
+        env[PROFILE_ENV_VAR] = resolved
+    if suppressed_skills:
+        clean = sorted({s for s in (canonical_skill_name(x) for x in suppressed_skills) if s})
+        if clean:
+            env["BRAIN_MCP_SUPPRESSED_SKILLS"] = ",".join(clean)
     model_dir = Path(vault) / ".brain" / "model"
-    if model_dir.is_dir():
+    if resolved != PROFILE_GUIDE_ONLY and model_dir.is_dir():
         env["BRAIN_MODEL_CACHE"] = str(model_dir)
     return {name: {"command": brain_mcp, "env": env}}
 
@@ -238,9 +251,10 @@ def claude_desktop_config_path() -> Path:
 
 
 def plan_claude_desktop(config_path: Path, vault: str, name: str = "brainiac",
-                         max_tier: str | None = None) -> ConnectPlan:
+                         max_tier: str | None = None,
+                         profile: str | None = None) -> ConnectPlan:
     old_data = _load_json(config_path)
-    entry = mcp_server_entry(vault, name, max_tier)
+    entry = mcp_server_entry(vault, name, max_tier, profile=profile)
     new_data = dict(old_data)
     servers = dict(new_data.get("mcpServers") or {})
     already = servers.get(name) == entry[name]
@@ -384,3 +398,141 @@ def run_claude_code_plugin_uninstall(
     return {"ok": out.returncode == 0, "cmd": cmd, "returncode": out.returncode,
             "stdout": out.stdout, "stderr": out.stderr,
             "verified_removed": not still_installed}
+
+
+def claude_home_dir() -> Path:
+    for var in ("BRAIN_CLAUDE_HOME", "CLAUDE_CONFIG_DIR"):
+        if val := os.environ.get(var, "").strip():
+            return Path(val)
+    return Path.home() / ".claude"
+
+
+def claude_code_mcp_config_path(claude_home: Optional[Path] = None) -> Path:
+    if claude_home is not None:
+        return claude_home / ".claude.json"
+    for var in ("BRAIN_CLAUDE_HOME", "CLAUDE_CONFIG_DIR"):
+        if val := os.environ.get(var, "").strip():
+            return Path(val) / ".claude.json"
+    return Path.home() / ".claude.json"
+
+
+def _entry_diff(name: str, old_entry: Any, new_entry: Any, path: Path) -> str:
+    """Diff only the target server entry so previews never expose unrelated server credentials."""
+    old_s = _dump_json({name: old_entry}) if old_entry is not None else ""
+    new_s = _dump_json({name: new_entry}) if new_entry is not None else ""
+    return _diff(old_s, new_s, path)
+
+
+def _native_skill_capability(env: dict) -> tuple[bool, str]:
+    from .._support.mcp_profiles import (
+        PROFILE_ENV_VAR, PROFILE_GUIDE_ONLY, PROFILE_INTERACTIVE, REVOKED_ENV_VAR, resolve_profile,
+    )
+    truthy = {"1", "true", "yes", "on"}
+    if str(env.get(REVOKED_ENV_VAR, "")).strip().lower() in truthy:
+        return False, "revoked"
+    if str(env.get("BRAIN_MCP_DISABLE_SKILLS", "")).strip().lower() in truthy:
+        return False, "skills_disabled"
+    try:
+        prof = resolve_profile(env.get(PROFILE_ENV_VAR) or None)
+    except ValueError:
+        return False, str(env.get(PROFILE_ENV_VAR))
+    return prof in (PROFILE_INTERACTIVE, PROFILE_GUIDE_ONLY), prof
+
+
+def _is_brainiac_mcp_command(cfg: dict) -> bool:
+    cmd = str(cfg.get("command") or "")
+    args = [str(a) for a in (cfg.get("args") or ())] if isinstance(cfg.get("args"), list) else []
+    base = Path(cmd).name.lower() if cmd else ""
+    return base in ("brain-mcp", "brain-mcp.exe") or (base in ("brain", "brain.exe") and "mcp" in args)
+
+
+def _existing_vault_server(servers: dict, vault: str, name: str) -> tuple[Optional[str], Optional[str]]:
+    from ..runtime.pathkey import same_path
+    for srv_name, cfg in servers.items():
+        env = (cfg.get("env") or {}) if isinstance(cfg, dict) else {}
+        if srv_name != name and env.get("BRAIN_VAULT") and same_path(env["BRAIN_VAULT"], vault):
+            if not isinstance(cfg, dict) or not _is_brainiac_mcp_command(cfg):
+                return None, f"Existing MCP server {srv_name!r} for this vault does not invoke brain-mcp. Nothing was changed."
+            capable, label = _native_skill_capability(env)
+            if capable:
+                return srv_name, None
+            return None, f"Existing MCP server {srv_name!r} for this vault ({label}) does not serve native skills. Nothing was changed."
+    held = servers.get(name)
+    if isinstance(held, dict):
+        env = held.get("env") or {}
+        if not same_path(env.get("BRAIN_VAULT") or "", vault):
+            return None, (f"MCP server name {name!r} already serves {env.get('BRAIN_VAULT') or 'something else'}. "
+                          "Nothing was changed. Pass --name <another-name> to add a guide_only connection.")
+        if not _is_brainiac_mcp_command(held):
+            return None, f"Existing MCP server {name!r} for this vault does not invoke brain-mcp. Nothing was changed."
+        capable, label = _native_skill_capability(env)
+        if not capable:
+            return None, f"Existing MCP server {name!r} for this vault ({label}) does not serve native skills. Nothing was changed."
+        if label != "guide_only":
+            return name, None
+    return None, None
+
+
+def plan_claude_code_mcp(
+    config_path: Path, vault: str, *, name: str = "brainiac",
+    claude_home: Optional[Path] = None, target_dir: Optional[Path] = None,
+) -> ConnectPlan:
+    """Plan one optional local ``guide_only`` stdio MCP connection for Claude Code."""
+    from .._support.skill_pointers import (
+        detect_installed_claude_code_skills, detect_project_claude_code_skills,
+    )
+    old_data = _load_json(config_path)
+    old_rendered = _dump_json(old_data) if config_path.exists() else ""
+    servers = dict(old_data.get("mcpServers") or {})
+    reused, refusal = _existing_vault_server(servers, vault, name)
+    if refusal is not None:
+        return ConnectPlan("claude-code", config_path, "refused", old_rendered or None,
+                           old_rendered or None, False, "", extra={"detail": refusal})
+    if reused is not None:
+        return ConnectPlan("claude-code", config_path, "noop", old_rendered, old_rendered, True, "",
+                           extra={"reused_server": reused, "detail": f"reusing existing MCP connection {reused!r} for this vault"})
+    installed, ambiguous = detect_installed_claude_code_skills(
+        claude_home or claude_home_dir(), marketplace=MARKETPLACE_NAME, kernel_plugin=KERNEL_PLUGIN,
+    )
+    if ambiguous:
+        return ConnectPlan("claude-code", config_path, "noop", old_rendered, old_rendered, False, "",
+                           extra={"ambiguous_overlap": True, "suppressed_skills": sorted(installed),
+                                  "detail": "ambiguous plugin ownership; kept existing route — repair installed_plugins.json and re-run"})
+    project_only = detect_project_claude_code_skills(target_dir) - installed
+    if project_only:
+        return ConnectPlan("claude-code", config_path, "refused", old_rendered or None, old_rendered or None, False, "",
+                           extra={"project_local_overlap": sorted(project_only),
+                                  "detail": f"project-local skills ({', '.join(sorted(project_only))}) would alter shared Claude Code config; move them to ~/.claude/skills or remove the project copy before enabling --native-skills"})
+    entry = mcp_server_entry(vault, name=name, max_tier="Public", profile="guide_only", suppressed_skills=installed)
+    old_held = servers.get(name)
+    if old_held == entry[name]:
+        return ConnectPlan("claude-code", config_path, "noop", old_rendered, old_rendered, True, "",
+                           extra={"suppressed_skills": sorted(installed)})
+    servers[name] = entry[name]
+    new_text = _dump_json({**old_data, "mcpServers": servers})
+    return ConnectPlan("claude-code", config_path, "merge" if config_path.exists() else "create",
+                       old_rendered or None, new_text, False, _entry_diff(name, old_held, entry[name], config_path),
+                       extra={"suppressed_skills": sorted(installed)})
+
+
+def plan_remove_claude_code_mcp(
+    config_path: Path, name: str = "brainiac", *, vault: Optional[str] = None,
+) -> ConnectPlan:
+    """Remove only a ``guide_only`` Claude Code MCP entry for ``vault``, leaving other servers intact."""
+    from ..runtime.pathkey import same_path
+    if not config_path.exists():
+        return ConnectPlan("claude-code", config_path, "noop", None, None, False, "")
+    old_data = _load_json(config_path)
+    old_rendered = _dump_json(old_data)
+    servers = dict(old_data.get("mcpServers") or {})
+    held = servers.get(name)
+    if not isinstance(held, dict) or (held.get("env") or {}).get("BRAIN_MCP_PROFILE") != "guide_only":
+        return ConnectPlan("claude-code", config_path, "noop", old_rendered, old_rendered, False, "")
+    bound = (held.get("env") or {}).get("BRAIN_VAULT") or ""
+    if vault is not None and not same_path(bound, vault):
+        return ConnectPlan("claude-code", config_path, "refused", old_rendered, old_rendered, False, "",
+                           extra={"detail": f"MCP server name {name!r} serves {bound or 'another vault'}, not {vault}. Nothing was changed."})
+    servers.pop(name, None)
+    new_text = _dump_json({**old_data, "mcpServers": servers})
+    return ConnectPlan("claude-code", config_path, "remove", old_rendered, new_text, False,
+                       _entry_diff(name, held, None, config_path))

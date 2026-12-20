@@ -32,6 +32,9 @@ class OrganizationFoldsService(CoreBound):
         with vault_writer_lock(self._host.vault, verb="sync"):
             self._host.auto_para_fold(run, plan)
             result = self._host.sync(drain=True, publish=False)
+        run.sync_completed = True
+        if (result.get("ingest") or {}).get("processed"):
+            run.vault_mutated = True
         run.results["sync"] = result
         added = result.get("added", 0)
         updated = result.get("updated", 0)
@@ -87,6 +90,7 @@ class OrganizationFoldsService(CoreBound):
             result = maintenance.auto_version_chains(self._host)
             run.results["version_chains"] = result
             if result["chained"]:
+                run.vault_mutated = True
                 run.auto_fixed.append(
                     maintenance.auto_fixed_item(
                         "version-chain",
@@ -107,6 +111,7 @@ class OrganizationFoldsService(CoreBound):
                     )
                 )
         except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
+            run.vault_mutated = True
             run.blocked.append(
                 maintenance.blocked_item(
                     f"auto version-chain fold failed: {exc}",
@@ -138,8 +143,11 @@ class OrganizationFoldsService(CoreBound):
                 "autodedup_skipped_trust": len(result["skipped_trust"]),
                 "autodedup_skipped_unverified": len(result["skipped_unverified"]),
             }
+            if result["retired"]:
+                run.vault_mutated = True
             self._host._record_auto_dedup_outcomes(run, result)
         except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
+            run.vault_mutated = True
             run.blocked.append(
                 maintenance.blocked_item(
                     f"auto-dedup fold failed: {exc}",
@@ -287,6 +295,8 @@ class OrganizationFoldsService(CoreBound):
         try:
             result = maintenance.refresh_navigation(Path(self._host.vault))
             run.results["navigation"] = result
+            if result.get("catalogs_changed", 1):
+                run.vault_mutated = True
             run.auto_fixed.append(
                 maintenance.auto_fixed_item(
                     "navigation",
@@ -296,6 +306,7 @@ class OrganizationFoldsService(CoreBound):
                 )
             )
         except Exception as exc:  # noqa: BLE001 — records a blocked item so the maintain run continues
+            run.vault_mutated = True
             run.blocked.append(
                 maintenance.blocked_item(
                     f"navigation refresh failed: {exc}",

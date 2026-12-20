@@ -155,7 +155,7 @@ repos:
         entry: bash -c 'PYTHONPATH=src "$(git rev-parse --git-common-dir)/../.venv/bin/python" -m pytest -q -p no:cacheprovider tests/test_cowork_skill_verbs.py'
         language: system
         pass_filenames: false
-        files: '^(\.claude/skills/|docs/operations/cowork-skill-verb-survey\.json$|tools/package_clients\.py$)'
+        files: '^(\.claude/skills/|docs/operations/cowork-skill-verb-survey\.json$|tools/package_clients\.py$|src/brain/cli\.py$|src/brain/cli_cmds/|src/brain/mcp_adapter\.py$|src/brain/mcp_tools/|tests/test_cowork_skill_verbs\.py$|\.pre-commit-config\.yaml$)'
 
       - id: file-size-ratchet
         name: no staged file grows past the size limit (baseline only shrinks)

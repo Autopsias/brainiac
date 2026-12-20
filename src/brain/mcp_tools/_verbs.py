@@ -9,8 +9,12 @@ from typing import Any
 from .. import classification as cls
 from .. import egress
 from .. import querylog
+from ..core._retrieval_ops import project_variant_summary, variant_coverage_limit
 from ..retrieval import search_deadline
-from ..retrieval.decision_support import finalize_dossier as _finalize_dossier
+from ..retrieval.decision_support import (
+    COMPACT_DOSSIER_LIMIT_BYTES,
+    finalize_dossier as _finalize_dossier,
+)
 from ..retrieval.rerank import RERANK_TOP_DEFAULT, rerank_enabled
 
 
@@ -49,7 +53,7 @@ VM_READ_ALIASES = frozenset(
     {"search", "hybrid-search", "hybrid_search", "get", "read", "recent",
      "bases-query", "bases_query", "dossier", "vault_languages",
      "vault-languages", "grep", "graph-expand", "graph_expand", "diagnose",
-     "alerts", "exceptions", "inbox"}
+     "alerts", "exceptions", "inbox", "evidence_view"}
 )
 
 #: The WRITE-adjacent verbs the VM leg may dispatch. ``capture`` (S04,
@@ -98,19 +102,15 @@ def _filtered(
 
 
 def _variant_queries(args: dict[str, Any]) -> list[str]:
-    """Return the original query plus unique, ordered query variants."""
+    """Return the original query plus non-empty caller-supplied variants."""
     raw = args.get("variants") or []
     if isinstance(raw, str):
         raw = [raw]
-    queries: list[str] = []
-    seen: set[str] = set()
-    for query in [args.get("query", "")] + list(raw):
-        text = str(query or "").strip()
-        key = " ".join(text.lower().split())
-        if text and key not in seen:
-            seen.add(key)
-            queries.append(text)
-    return queries
+    query = str(args.get("query", "") or "")
+    extras = [text for item in raw if (text := str(item or "")) and text.strip()]
+    if not extras:
+        return [query] if query.strip() else []
+    return [query, *extras] if query.strip() else extras
 
 
 def _capture_rerank_metadata(
@@ -154,22 +154,22 @@ def dispatch_search(
     capture_enabled = querylog.capture_requested(role)
     started = time.perf_counter() if capture_enabled else None
     trace = None
+    fanout: dict[str, Any] | None = None
     use_rerank = rerank_enabled()
     rerank_top = RERANK_TOP_DEFAULT
     variants = _variant_queries(args)
     include_retired = bool(args.get("include_retired", False))
     with search_deadline.started() as deadline:
         if len(variants) > 1:
-            hits = [
-                hit.to_dict()
-                for hit in core.search_multi(
-                    variants,
-                    k=int(args.get("k", 10)),
-                    rerank=use_rerank,
-                    rerank_top=rerank_top,
-                    include_retired=include_retired,
-                )
-            ]
+            fan_hits, fanout = core.search_multi(
+                variants,
+                k=int(args.get("k", 10)),
+                rerank=use_rerank,
+                rerank_top=rerank_top,
+                return_trace=True,
+                include_retired=include_retired,
+            )
+            hits = [hit.to_dict() for hit in fan_hits]
         elif capture_enabled:
             trace_hits, trace = core.hybrid_search_with_trace(
                 str(args["query"]),
@@ -197,8 +197,10 @@ def dispatch_search(
     output: dict[str, Any] = {"results": surfaced, "egress": report}
     if (hit := search_deadline.hit_report(deadline)) is not None:
         output["deadline"] = hit
-    if len(variants) > 1:
-        output["variants"] = {"issued": variants, "fanout": True}
+    if fanout is not None:
+        output["variants"] = project_variant_summary(
+            fanout, include_mcp_compat=True,
+        )
     _add_care_warning(output, core)
     dates = [hit.get("date", "") for hit in surfaced if hit.get("date")]
     if dates:
@@ -259,6 +261,107 @@ def dispatch_note(
     return {"result": surfaced[0] if surfaced else None, "egress": report}
 
 
+def _clean_version_ref(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if text.startswith("[[") and text.endswith("]]"):
+        text = text[2:-2].strip()
+    if "|" in text:
+        text = text.split("|", 1)[0].strip()
+    if text.startswith("raw/"):
+        text = text[4:].strip()
+    return text
+
+
+def _linked_version_ids(primary: dict[str, Any], core: Any) -> list[str]:
+    primary_id = str(primary.get("id") or "")
+    fm = primary.get("frontmatter") if isinstance(primary.get("frontmatter"), dict) else {}
+    linked: list[str] = []
+    for raw in (
+        primary.get("superseded_by"),
+        fm.get("superseded_by"),
+        primary.get("previous_version"),
+        fm.get("previous_version"),
+        fm.get("replaces"),
+    ):
+        cleaned = _clean_version_ref(raw)
+        if cleaned and cleaned != primary_id and cleaned not in linked:
+            linked.append(cleaned)
+    conn = getattr(getattr(core, "index", None), "conn", None)
+    if conn is not None and primary_id:
+        try:
+            rows = conn.execute(
+                "SELECT id FROM notes WHERE superseded_by = ? OR previous_version = ?",
+                (primary_id, primary_id),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+        for row in rows:
+            other_id = str(row[0] or "").strip()
+            if other_id and other_id != primary_id and other_id not in linked:
+                linked.append(other_id)
+    return linked
+
+
+def _is_latest_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() not in {"false", "0", "no", "off"}
+    return True if value is None else bool(value)
+
+
+def resolve_subject_versions(
+    note_id: str, *, core: Any, max_tier: str,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]], dict[str, Any]]:
+    """Gate the requested note and linked versions; return up to two visible versions.
+
+    Never discloses hidden alternatives: if the primary note is above ``max_tier``
+    or fewer than two versions are visible, the returned ``egress`` report is
+    normalized so withheld linked versions cannot act as an existence oracle
+    while the real egress tally still records the host SEC-06 audit row.
+    """
+    primary = core.get(note_id)
+    if primary is None:
+        _filtered([], max_tier)
+        empty = cls.ClassificationFilter(max_tier=max_tier).redaction_report([])
+        return None, [], empty
+
+    candidates: list[dict[str, Any]] = [primary]
+    for other_id in _linked_version_ids(primary, core):
+        other = core.get(other_id)
+        if other is not None:
+            candidates.append(other)
+
+    surfaced, _raw_report = _filtered(candidates, max_tier)
+    by_id = {str(item.get("id") or ""): item for item in surfaced}
+    primary_visible = by_id.get(str(primary.get("id") or ""))
+    if primary_visible is None:
+        empty = cls.ClassificationFilter(max_tier=max_tier).redaction_report([])
+        return None, [], empty
+
+    visible_others = [item for item in surfaced if item.get("id") != primary_visible.get("id")]
+    if not visible_others:
+        norm = cls.ClassificationFilter(max_tier=max_tier).redaction_report([primary_visible])
+        return primary_visible, [primary_visible], norm
+
+    visible_others.sort(
+        key=lambda n: (
+            not _is_latest_bool(n.get("is_latest_version", True)),
+            str(n.get("updated") or ""),
+            str(n.get("id") or ""),
+        ),
+    )
+    pair = [primary_visible, visible_others[0]]
+    pair.sort(
+        key=lambda n: (
+            not _is_latest_bool(n.get("is_latest_version", True)),
+            str(n.get("id") or ""),
+        ),
+    )
+    norm_pair = cls.ClassificationFilter(max_tier=max_tier).redaction_report(pair)
+    return primary_visible, pair, norm_pair
+
+
 def dispatch_recent(
     _tool: str,
     args: dict[str, Any],
@@ -289,10 +392,43 @@ def dispatch_dossier(
     capture_enabled = querylog.capture_requested(role)
     started = time.perf_counter() if capture_enabled else None
     k = int(args.get("k", 12))
+    compact = bool(args.get("compact", False))
+    raw_variants = args.get("variants") or []
+    if isinstance(raw_variants, str):
+        raw_variants = [raw_variants]
+    variants = [str(v).strip() for v in raw_variants if str(v or "").strip()]
+    compare_ids = args.get("compare")
+    if compare_ids is not None:
+        if (
+            not isinstance(compare_ids, (list, tuple))
+            or len(compare_ids) != 2
+            or not all(isinstance(x, str) and x.strip() for x in compare_ids)
+        ):
+            raise ValueError("compare requires exactly two non-empty note IDs.")
     try:
-        result = core.dossier(str(args["query"]), k=k, grade_support=False)
+        result = core.dossier(
+            str(args["query"]),
+            k=k,
+            grade_support=False,
+            variants=variants or None,
+            compare_ids=compare_ids,
+        )
     except TypeError:
         result = core.dossier(str(args["query"]), k=k)
+    fanout = result.get("_fanout") if isinstance(result, dict) else None
+    variants_summary = (
+        project_variant_summary(fanout, include_mcp_compat=True)
+        if isinstance(fanout, dict)
+        else None
+    )
+    coverage_limit = variant_coverage_limit(variants_summary)
+    raw_limit = os.environ.get("BRAIN_MCP_MAX_RESPONSE_BYTES", "").strip()
+    limit_bytes = COMPACT_DOSSIER_LIMIT_BYTES
+    if raw_limit:
+        try:
+            limit_bytes = min(max(512, int(raw_limit)), COMPACT_DOSSIER_LIMIT_BYTES)
+        except ValueError:
+            pass
     output = _finalize_dossier(
         core,
         str(args["query"]),
@@ -303,11 +439,20 @@ def dispatch_dossier(
         include_egress_hint=False,
         suppress_elevation_hint=(role == "vm"),
         surface="mcp",
+        compact=compact,
+        variants_summary=variants_summary,
+        coverage_limit=coverage_limit,
+        compact_limit_bytes=limit_bytes,
     )
     decisions = output["decisions"]
     unconfirmed = output.get("unconfirmed_decisions", [])
     sources = output["sources"]
     _add_care_warning(output, core)
+    if compact and output.get("care_warning") and isinstance(output.get("decision_summary"), dict):
+        warn_text = str(output["care_warning"])
+        warnings_list = output["decision_summary"].setdefault("safety_warnings", [])
+        if warn_text not in warnings_list:
+            warnings_list.append(warn_text)
     if capture_enabled and started is not None:
         capture_top, capture_digest = querylog.projection_from_gated(
             decisions + unconfirmed + sources,

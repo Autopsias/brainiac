@@ -46,6 +46,7 @@ def register(server: Any, *, core: Any) -> None:
         regex: bool = False,
         max_tier: str = cls.HOST_MCP_DEFAULT_MAX_TIER,
         include_retired: bool = False,
+        cursor: str | None = None,
     ) -> dict:
         """Lexical-first exact/regex scan over note bodies — no embedding.
 
@@ -89,6 +90,7 @@ def register(server: Any, *, core: Any) -> None:
         use_ppr: bool = True,
         use_inferred: bool = False,
         max_tier: str = cls.HOST_MCP_DEFAULT_MAX_TIER,
+        cursor: str | None = None,
     ) -> dict:
         """Wikilink-BFS + Personalized PageRank from seed note id(s).
 
@@ -120,9 +122,21 @@ def _register_alias_verbs(server: Any, *, core: Any) -> None:
     list is ordered by registration and the Cowork skills read it top-down."""
 
     @server.tool()
-    def read(id: str, max_tier: str = cls.HOST_MCP_DEFAULT_MAX_TIER) -> dict:
+    def read(
+        id: str,
+        max_tier: str = cls.HOST_MCP_DEFAULT_MAX_TIER,
+        clarify: bool = False,
+        clarification_token: str | None = None,
+        selected_version: str | None = None,
+    ) -> dict:
         """Read one full note by id. Alias of `get`, kept because the shipped
         Cowork skills invoke `brain read`.
+
+        Optional ``clarify=True`` checks for two visible versions of the same
+        subject and asks which visible version you mean (via bounded form
+        elicitation when explicitly opted in and supported, or a plain-text
+        follow-up with ``clarification_token`` and ``selected_version``). Never
+        discloses hidden versions or raises access tiers.
 
         Every row carries ``concealment``: ``hidden:<n>`` means n runs of
         text in that note's SOURCE were hidden from a human reader and are
@@ -150,6 +164,7 @@ def _register_alias_verbs(server: Any, *, core: Any) -> None:
         k: int = 10,
         max_tier: str = cls.HOST_MCP_DEFAULT_MAX_TIER,
         include_retired: bool = False,
+        cursor: str | None = None,
     ) -> dict:
         """Fused BM25 + dense + exact-identity ranking. Alias of `search`,
         kept because the CLI and the skills both name it.

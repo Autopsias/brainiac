@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import os
+import sys
 import time
 
 from . import _common as shared
+from ..core._retrieval_ops import project_variant_summary, variant_coverage_limit
 from ..retrieval import search_deadline
-from ..retrieval.decision_support import finalize_dossier as _finalize_dossier
+from ..retrieval.decision_support import (
+    CompactDossierTooLarge,
+    finalize_dossier as _finalize_dossier,
+)
 
 _emit = shared._emit
 _filter_dicts = shared._filter_dicts
@@ -330,9 +335,45 @@ def _render_tensions(lines: list[str], h: dict) -> None:
             lines.append(_concealment_notice(x))
 
 
+def _render_comparison(lines: list[str], comp: dict | None) -> None:
+    if not isinstance(comp, dict):
+        return
+    lines.append(f"== version comparison ({comp.get('status', 'unknown')}) ==")
+    if comp.get("summary"):
+        lines.append(f"  {comp['summary']}")
+    elif comp.get("message"):
+        lines.append(f"  {comp['message']}")
+    for c in comp.get("citations") or []:
+        prov = f" [provenance: {c['authoring_provenance']}]" if c.get("authoring_provenance") == "sandbox_untrusted" else ""
+        lines.append(
+            f"  cite: {c['id']} ({c.get('date') or 'undated'}, {c.get('classification') or '?'}){prov}"
+        )
+    for d in comp.get("differences") or []:
+        mark = "-" if d.get("kind") == "removed" else "+"
+        lines.append(f"    {mark} {d.get('text', '')}")
+    for w in comp.get("warnings") or []:
+        lines.append(f"  warning: {w}")
+    if comp.get("truncated"):
+        lines.append("  -- comparison diff truncated")
+    if comp.get("next_action"):
+        lines.append(f"  next: {comp['next_action']}")
+
+
+def _render_compact_notes(lines: list[str], summary: dict | None) -> None:
+    if not isinstance(summary, dict):
+        return
+    cov = summary.get("coverage_limit")
+    if isinstance(cov, dict) and cov.get("warning"):
+        lines.append(f"WARNING: {cov['warning']}")
+    for w in summary.get("safety_warnings") or []:
+        lines.append(f"SAFETY: {w}")
+    if summary.get("next_action"):
+        lines.append(f"next: {summary['next_action']}")
+
+
 def _render_dossier(
     decisions, sources, res, report, freshness,
-    *, unconfirmed=None, outcome=None,
+    *, unconfirmed=None, outcome=None, comparison=None, decision_summary=None,
 ) -> str:
     """The human dossier: decision layer, its tensions, then the sources.
 
@@ -349,8 +390,13 @@ def _render_dossier(
             lines.append(f"  {outcome['hint']}")
     lines.append(f"== decision layer ({len(decisions)}) ==")
     for h in decisions:
+        prov = (
+            " [provenance: sandbox_untrusted]"
+            if h.get("authoring_provenance") == "sandbox_untrusted"
+            else ""
+        )
         lines.append(
-            f"  {h['id']}  ({h['classification']}){_own_mark(h)}  {h.get('date') or 'undated'}"
+            f"  {h['id']}  ({h['classification']}){_own_mark(h)}{prov}  {h.get('date') or 'undated'}"
         )
         if _concealment_notice(h):
             lines.append(_concealment_notice(h))
@@ -374,6 +420,8 @@ def _render_dossier(
         )
         if _concealment_notice(h):
             lines.append(_concealment_notice(h))
+    _render_comparison(lines, comparison)
+    _render_compact_notes(lines, decision_summary)
     if res["retired_excluded"]:
         lines.append(f"-- {res['retired_excluded']} retired version(s) excluded")
     footer = _egress_footer(report)
@@ -389,21 +437,43 @@ def _run_dossier(args, ctx) -> int:
 
     capture_enabled = querylog.capture_requested(role)
     capture_started = time.perf_counter() if capture_enabled else None
+    compact = bool(getattr(args, "compact", False))
+    variants = [v for v in (getattr(args, "variant", None) or []) if str(v or "").strip()]
+    compare_ids = getattr(args, "compare", None)
     try:
-        res = core.dossier(args.query, k=args.k, grade_support=False)
+        res = core.dossier(
+            args.query,
+            k=args.k,
+            grade_support=False,
+            variants=variants or None,
+            compare_ids=compare_ids,
+        )
     except TypeError:
         res = core.dossier(args.query, k=args.k)
-    payload = _finalize_dossier(
-        core,
-        args.query,
-        res,
-        max_tier=args.max_tier,
-        gate_fn=_filter_dicts,
-        k=args.k,
-        include_egress_hint=True,
-        suppress_elevation_hint=shared._SUPPRESS_ELEVATION_HINT,
-        surface="cli",
-    )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    fanout = res.get("_fanout") if isinstance(res, dict) else None
+    variants_summary = project_variant_summary(fanout) if isinstance(fanout, dict) else None
+    coverage_limit = variant_coverage_limit(variants_summary)
+    try:
+        payload = _finalize_dossier(
+            core,
+            args.query,
+            res,
+            max_tier=args.max_tier,
+            gate_fn=_filter_dicts,
+            k=args.k,
+            include_egress_hint=True,
+            suppress_elevation_hint=shared._SUPPRESS_ELEVATION_HINT,
+            surface="cli",
+            compact=compact,
+            variants_summary=variants_summary,
+            coverage_limit=coverage_limit,
+        )
+    except CompactDossierTooLarge as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     decisions = payload["decisions"]
     unconfirmed = payload.get("unconfirmed_decisions", [])
     sources = payload["sources"]
@@ -447,6 +517,8 @@ def _run_dossier(args, ctx) -> int:
             warning + _render_dossier(
                 decisions, sources, res, report, freshness,
                 unconfirmed=unconfirmed, outcome=payload.get("outcome"),
+                comparison=payload.get("comparison"),
+                decision_summary=payload.get("decision_summary"),
             ),
         )
     return 0

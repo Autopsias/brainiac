@@ -68,20 +68,26 @@ def _add_promote_scan(sub) -> None:
 def _add_sweep_workspace(sub) -> None:
     sp = sub.add_parser(
         "sweep-workspace",
-        help="WSP-01: move SETTLED top-level files (mtime older than --age-days) from configured working folder(s) into <vault>/inbox/ for the standard ingest drain — the lifecycle for session-artifact dumping grounds. Sources: --dir (repeatable) or $BRAIN_WORKSPACE_SWEEP_DIRS. Subdirectories and dotfiles are never touched; already-ingested content dedups by hash downstream. Runs inside the nightly maintain automatically when configured (host-only)",
+        help="WSP-01: MOVE (not copy) SETTLED top-level files from configured working folder(s) into <vault>/inbox/ for the standard ingest drain. Never target a general download directory. Sources: --dir (repeatable) or $BRAIN_WORKSPACE_SWEEP_DIRS. Subdirectories and dotfiles are never touched; already-ingested content dedups by hash downstream. Runs inside the nightly maintain automatically when configured (host-only)",
+        description=(
+            "Moves settled top-level files out of each configured source folder "
+            "into <vault>/inbox/ for the standard ingest drain. This command "
+            "MOVES files rather than copying them — never target a general "
+            "download directory or a folder whose files must stay in place."
+        ),
     )
     sp.add_argument(
         "--dir",
         action="append",
         default=None,
         dest="dirs",
-        help="workspace folder to sweep (repeatable; default: $BRAIN_WORKSPACE_SWEEP_DIRS)",
+        help="workspace folder to sweep — files are MOVED out of this folder; never target a general download directory (repeatable; default: $BRAIN_WORKSPACE_SWEEP_DIRS)",
     )
     sp.add_argument(
         "--age-days",
         type=int,
         default=None,
-        help="settled threshold in days (default: $BRAIN_WORKSPACE_SWEEP_AGE_DAYS or 14)",
+        help="settled threshold in days (0 = same-day capture with 15-minute write-settle guard; negative values rejected; default: $BRAIN_WORKSPACE_SWEEP_AGE_DAYS or 14)",
     )
     sp.add_argument(
         "--dry-run", action="store_true", help="report what would move; touch nothing"

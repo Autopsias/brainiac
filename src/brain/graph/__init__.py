@@ -186,6 +186,21 @@ def wikilink_bfs(
     return out
 
 
+def _partition_ppr_graph(
+    nodes: list[str], adj: dict[str, set[str]], alpha: float,
+) -> tuple[list[str], list[tuple[str, float, tuple[str, ...]]]]:
+    """Split nodes into dangling nodes and pre-scaled adjacency entries."""
+    dangling: list[str] = []
+    edges: list[tuple[str, float, tuple[str, ...]]] = []
+    for n in nodes:
+        nbs = adj.get(n)
+        if not nbs:
+            dangling.append(n)
+        else:
+            edges.append((n, alpha / len(nbs), tuple(nbs)))
+    return dangling, edges
+
+
 def personalized_pagerank(
     g: LinkGraph,
     seeds: Iterable[str],
@@ -205,29 +220,66 @@ def personalized_pagerank(
     seed_set = [s for s in seeds if s in g.nodes]
     if not seed_set:
         return {}
+    inv_seeds = 1.0 / len(seed_set)
     restart = {n: 0.0 for n in nodes}
     for s in seed_set:
-        restart[s] = 1.0 / len(seed_set)
+        restart[s] = inv_seeds
     rank = dict(restart)
-    deg = {n: len(adj.get(n, set())) for n in nodes}
+    base_nxt = {n: (1.0 - alpha) * restart[n] for n in nodes}
+    dangling, edges = _partition_ppr_graph(nodes, adj, alpha)
     for _ in range(max(1, iters)):
-        nxt = {n: (1.0 - alpha) * restart[n] for n in nodes}
-        for j in nodes:
-            dj = deg[j]
-            if dj == 0:
-                # Dangling node: teleport its mass back to the restart set.
-                share = alpha * rank[j]
-                for s in seed_set:
-                    nxt[s] += share / len(seed_set)
-                continue
-            spread = alpha * rank[j] / dj
-            for nb in adj[j]:
+        nxt = dict(base_nxt)
+        if dangling:
+            dangling_share = alpha * sum(rank[j] for j in dangling) * inv_seeds
+            for s in seed_set:
+                nxt[s] += dangling_share
+        for j, weight, nbs in edges:
+            spread = rank[j] * weight
+            for nb in nbs:
                 nxt[nb] += spread
         delta = sum(abs(nxt[n] - rank[n]) for n in nodes)
         rank = nxt
         if delta < tol:
             break
     return rank
+
+
+#: Scores within ``PPR_TIE_TOL`` (three orders of magnitude finer than the 1e-9
+#: convergence tolerance and six orders finer than the 6-decimal output) are
+#: treated as numerically equivalent ties so floating-point summation order
+#: never flips ranked results or cutoff membership.
+PPR_TIE_TOL = 1e-12
+
+
+def rank_ppr_candidates(
+    candidates: Iterable[str],
+    ppr_scores: dict[str, float],
+    *,
+    bfs_hops: dict[str, int] | None = None,
+    tie_tol: float = PPR_TIE_TOL,
+) -> list[str]:
+    """Deterministically rank PPR candidates with explicit near-tie clustering.
+
+    Candidates whose scores fall within ``tie_tol`` of the cluster's leading
+    score are ordered by ``(bfs_hops, note_id)`` instead of raw float noise.
+    """
+    hops = bfs_hops or {}
+    ordered = sorted(candidates, key=lambda n: -ppr_scores.get(n, 0.0))
+    ranked: list[str] = []
+    i = 0
+    while i < len(ordered):
+        anchor = ppr_scores.get(ordered[i], 0.0)
+        j = i + 1
+        while (
+            j < len(ordered)
+            and (anchor - ppr_scores.get(ordered[j], 0.0)) <= tie_tol
+        ):
+            j += 1
+        cluster = ordered[i:j]
+        cluster.sort(key=lambda n: (hops.get(n, 99), n))
+        ranked.extend(cluster)
+        i = j
+    return ranked
 
 
 def graph_expand(
@@ -293,10 +345,7 @@ def graph_expand(
         candidates |= {n for n, s in ppr_scores.items() if s > 0.0}
     candidates -= set(known_seeds)
 
-    ranked = sorted(
-        candidates,
-        key=lambda n: (-ppr_scores.get(n, 0.0), bfs_hops.get(n, 99), n),
-    )[:k]
+    ranked = rank_ppr_candidates(candidates, ppr_scores, bfs_hops=bfs_hops)[:k]
 
     # Title + classification lookup (classification lets the CLI egress gate
     # filter graph candidates so the discovery surface cannot leak the existence

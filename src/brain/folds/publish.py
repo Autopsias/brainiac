@@ -157,11 +157,23 @@ class PublishFoldsService(CoreBound):
 
     def publish_daily_fold(self, run: MaintenanceRun) -> None:
         """Reconcile fold mutations, publish the snapshot, and render daily artifacts."""
-        synced = self._host.sync(drain=False, publish=True)
-        run.results["sync_publish"] = {
-            key: synced.get(key) for key in ("added", "updated", "deleted")
-        }
-        snapshot = synced.get("snapshot")
+        skip_sync = bool(getattr(run, "sync_completed", False)) and not bool(
+            getattr(run, "vault_mutated", True)
+        )
+        if skip_sync:
+            run.results["sync_publish"] = {
+                "added": 0,
+                "updated": 0,
+                "deleted": 0,
+                "skipped_redundant_sync": True,
+            }
+            snapshot = self._host.publish_snapshot()
+        else:
+            synced = self._host.sync(drain=False, publish=True)
+            run.results["sync_publish"] = {
+                key: synced.get(key) for key in ("added", "updated", "deleted")
+            }
+            snapshot = synced.get("snapshot")
         if snapshot:
             run.auto_fixed.append(
                 maintenance.auto_fixed_item(

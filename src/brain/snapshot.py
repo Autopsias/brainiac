@@ -100,11 +100,23 @@ def _finalize_readonly(db_path: Path) -> None:
     """
     con = sqlite3.connect(str(db_path))
     try:
-        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        con.execute("PRAGMA journal_mode=DELETE")
+        con.execute("PRAGMA secure_delete = ON")
+        con.execute("DROP TABLE IF EXISTS classification_floors")
+        if con.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='notes_fts'"
+        ).fetchone() is not None:
+            # FTS5 DELETE leaves normalized tokens inside notes_fts_data blocks
+            # even across VACUUM; rebuild discards old posting-list segments so
+            # withheld/deleted tokens never survive in serialized snapshot bytes.
+            con.execute("INSERT INTO notes_fts(notes_fts) VALUES('rebuild')")
         con.commit()
-    except sqlite3.OperationalError:
-        pass
+        try:
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            con.execute("PRAGMA journal_mode=DELETE")
+        except sqlite3.OperationalError:
+            pass
+        con.commit()
+        con.execute("VACUUM")
     finally:
         con.close()
     # Remove any residual sidecars so the published snapshot is one file.
@@ -215,6 +227,7 @@ def _withhold_paths(db: Path, paths: set[str]) -> int:
     vector table when the backend keeps one in-DB."""
     con = sqlite3.connect(str(db))
     try:
+        con.execute("PRAGMA secure_delete = ON")
         # The withhold set carries the chain's vault-RELATIVE paths;
         # notes.path is the scanner's resolved absolute form — match by
         # exact-or-relative-tail so neither spelling convention drops a row.
@@ -222,10 +235,13 @@ def _withhold_paths(db: Path, paths: set[str]) -> int:
             rowid for rowid, p in con.execute("SELECT rowid, path FROM notes")
             if p in paths or any(p.endswith("/" + w) for w in paths)
         }
-        has_vec = con.execute(
+        has_vec_index = con.execute(
             "SELECT 1 FROM sqlite_master WHERE name='vec_index'"
         ).fetchone() is not None
-        if has_vec:
+        has_vec_blob = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='vec_blob'"
+        ).fetchone() is not None
+        if has_vec_index:
             # `vec_index` is a vec0 VIRTUAL table, so a bare sqlite3 connection
             # cannot even DELETE one row from it: SQLite raises `no such module:
             # vec0` while PREPARING the statement. Every other connection reaches
@@ -251,9 +267,12 @@ def _withhold_paths(db: Path, paths: set[str]) -> int:
                     "SELECT rowid FROM chunks WHERE note_rowid=?", (rowid,)
                 ).fetchall()
             ]
-            if has_vec:
+            if has_vec_index:
                 for crid in chunk_ids:
                     con.execute("DELETE FROM vec_index WHERE rowid=?", (crid,))
+            if has_vec_blob:
+                for crid in chunk_ids:
+                    con.execute("DELETE FROM vec_blob WHERE rowid=?", (crid,))
             con.execute("DELETE FROM chunks WHERE note_rowid=?", (rowid,))
             con.execute("DELETE FROM notes_fts WHERE rowid=?", (rowid,))
             con.execute("DELETE FROM aliases WHERE note_rowid=?", (rowid,))
@@ -360,8 +379,111 @@ def _signing_key(prev: SnapshotManifest | None):
         return None
 
 
+def _has_sibling_conflict_store(directory: Path) -> bool:
+    from .runtime.tier_conflicts import CONFLICT_JOURNAL_NAME, CONFLICT_LEDGER_NAME
+
+    return any(
+        (directory / name).exists() or (directory / name).is_symlink()
+        for name in (CONFLICT_LEDGER_NAME, CONFLICT_JOURNAL_NAME)
+    )
+
+
+def _resolve_snapshot_conflicts(
+    source_db: Path,
+    conflict_floors: tuple[dict[str, str], dict[str, str]] | None,
+    raw_zone_floor: str | None = None,
+) -> tuple[dict[str, str], dict[str, str], str | None]:
+    """Resolve active durable conflict floors solely from ``source_db`` lineage (fail closed)."""
+    if conflict_floors is not None:
+        return conflict_floors[0], conflict_floors[1], raw_zone_floor
+    from .runtime.tier_conflicts import (
+        TierConflictStoreError,
+        _strictest,
+        effective_conflict_policy,
+        effective_conflict_policy_from_dir,
+    )
+
+    con = sqlite3.connect(f"file:{source_db}?mode=ro", uri=True)
+    try:
+        row = con.execute("SELECT v FROM meta WHERE k='vault_root'").fetchone()
+        note_cols = {
+            r[1] for r in con.execute("PRAGMA table_info(notes)").fetchall()
+        }
+    finally:
+        con.close()
+    sibling_dir = source_db.parent
+    if row and row[0]:
+        vault_path = Path(row[0])
+        by_id, by_path, raw_floor = effective_conflict_policy(vault_path)
+        if _has_sibling_conflict_store(sibling_dir):
+            if sibling_dir.resolve() != config.index_dir(vault_path).resolve():
+                s_id, s_path, s_raw = effective_conflict_policy_from_dir(sibling_dir)
+                _merge_floor_maps(by_id, s_id)
+                _merge_floor_maps(by_path, s_path)
+                if s_raw:
+                    raw_floor = _strictest(raw_floor, s_raw)
+        return by_id, by_path, raw_floor
+    if _has_sibling_conflict_store(sibling_dir):
+        return effective_conflict_policy_from_dir(sibling_dir)
+    if "classification" in note_cols and "path" in note_cols:
+        raise TierConflictStoreError(
+            f"refusing to publish snapshot: {source_db} metadata missing vault_root"
+        )
+    return {}, {}, None
+
+
+def _enforce_conflict_floors(
+    db: Path,
+    conflict_policy: tuple[dict[str, str], dict[str, str], str | None],
+) -> int:
+    """Apply durable conflict floors onto the staged snapshot copy before finalize."""
+    c_id, c_path, raw_zone_floor = conflict_policy
+    if not c_id and not c_path and not raw_zone_floor:
+        return 0
+    from . import classification as cls
+    from .runtime.tier_conflicts import _is_raw_note_row
+
+    con = sqlite3.connect(str(db))
+    updated = 0
+    try:
+        note_cols = {r[1] for r in con.execute("PRAGMA table_info(notes)").fetchall()}
+        if "zone" in note_cols:
+            rows = con.execute("SELECT rowid, id, path, zone, classification FROM notes").fetchall()
+        else:
+            rows = [
+                (rid, nid, p, "", t)
+                for rid, nid, p, t in con.execute("SELECT rowid, id, path, classification FROM notes").fetchall()
+            ]
+        for rowid, nid, raw_path, zone, cur_tier in rows:
+            floor = c_id.get(str(nid or ""))
+            p = str(raw_path or "").replace("\\", "/")
+            for rel, tier in c_path.items():
+                if p == rel or p.endswith("/" + rel):
+                    if floor is None or cls.rank(tier) > cls.rank(floor):
+                        floor = tier
+            if raw_zone_floor and _is_raw_note_row(p, str(zone or "")):
+                if floor is None or cls.rank(raw_zone_floor) > cls.rank(floor):
+                    floor = raw_zone_floor
+            if floor and cls.rank(cur_tier) < cls.rank(floor):
+                con.execute(
+                    "UPDATE notes SET classification = ? WHERE rowid = ?",
+                    (floor, rowid),
+                )
+                updated += 1
+        if updated:
+            con.commit()
+    finally:
+        con.close()
+    return updated
+
+
 def publish_snapshot(
-    source_db: Path, dest_dir: Path, *, withhold_paths: set[str] | None = None
+    source_db: Path,
+    dest_dir: Path,
+    *,
+    withhold_paths: set[str] | None = None,
+    conflict_floors: tuple[dict[str, str], dict[str, str]] | None = None,
+    raw_zone_floor: str | None = None,
 ) -> SnapshotManifest:
     """Atomically publish ``source_db`` as a read-only snapshot in ``dest_dir``.
 
@@ -374,6 +496,9 @@ def publish_snapshot(
     if not source_db.is_file():
         raise FileNotFoundError(f"source index not found: {source_db}")
     refuse_key_folder_overlap(dest_dir)  # the snapshot dir is often VM-visible
+    resolved_conflicts = _resolve_snapshot_conflicts(
+        source_db, conflict_floors, raw_zone_floor=raw_zone_floor,
+    )
     dest_dir.mkdir(parents=True, exist_ok=True)
 
     prev = read_manifest(dest_dir)
@@ -381,6 +506,7 @@ def publish_snapshot(
     signing_key = _signing_key(prev)  # before anything on disk changes
 
     _checkpoint_source(source_db)
+    _mirror_source_floors_ledger(source_db)
 
     final_db = dest_dir / SNAPSHOT_DB
     _sweep_stale_temps(dest_dir)
@@ -402,6 +528,7 @@ def publish_snapshot(
     try:
         shutil.copy2(source_db, staged)
         withheld = _withhold_paths(staged, withhold_paths) if withhold_paths else 0
+        _enforce_conflict_floors(staged, resolved_conflicts)
         # Make the snapshot a self-contained rollback-journal DB BEFORE tightening
         # its permissions, so a VM read-only open needs no -wal/-shm sidecars.
         _finalize_readonly(staged)
@@ -490,3 +617,120 @@ def _human_age(seconds: float) -> str:
     if h < 48:
         return f"{h}h"
     return f"{h // 24}d"
+
+
+def _merge_floor_maps(dst: dict[str, str], src: dict[str, str]) -> None:
+    from .index_stages.sync import _strictest_tier
+
+    for key, tier in src.items():
+        if not key:
+            continue
+        k = str(key)
+        strictest = _strictest_tier((dst.get(k), tier))
+        if strictest is not None:
+            dst[k] = strictest
+
+
+def _mirror_source_floors_ledger(source_db: Path) -> None:
+    """Mirror ``classification_floors`` from ``source_db`` into host-private storage
+    before snapshot finalization drops the table from the VM-visible copy."""
+    from .index_stages.sync import (
+        load_classification_floors,
+        save_classification_floors_ledger,
+    )
+
+    con = sqlite3.connect(str(source_db))
+    try:
+        f_id, f_path = load_classification_floors(con)
+    finally:
+        con.close()
+    if f_id or f_path:
+        save_classification_floors_ledger(source_db, f_id, f_path)
+
+
+def _read_live_db_floors(
+    live_db: Path, vault: Path,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Read ``classification_floors`` and live ``notes`` tiers from ``live_db``.
+
+    Falls back to empty maps only when ``live_db`` is missing or corrupt (the
+    crash-recovery case where the host-private sidecar supplies the ledger)."""
+    from .index_stages.sync import _chain_key, _strictest_tier, load_classification_floors
+
+    if not live_db.is_file():
+        return {}, {}
+    try:
+        con = sqlite3.connect(str(live_db))
+        try:
+            f_id, f_path = load_classification_floors(con)
+            cols = {
+                str(r[1])
+                for r in con.execute("PRAGMA table_info(notes)").fetchall()
+            }
+            if {"id", "path", "classification"} <= cols:
+                for nid, raw_path, tier in con.execute(
+                    "SELECT id, path, classification FROM notes"
+                ).fetchall():
+                    t = tier if tier is not None else ""
+                    if nid:
+                        k = str(nid)
+                        s = _strictest_tier((f_id.get(k), t))
+                        if s is not None:
+                            f_id[k] = s
+                    if raw_path:
+                        rel = _chain_key(str(raw_path), vault)
+                        s = _strictest_tier((f_path.get(rel), t))
+                        if s is not None:
+                            f_path[rel] = s
+            return f_id, f_path
+        finally:
+            con.close()
+    except (sqlite3.DatabaseError, OSError):
+        return {}, {}
+
+
+def preserve_classification_floors_for_restore(
+    live_db: Path, stage_db: Path, vault: Path,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Carry host ``classification_floors`` (from the live index and host-private
+    sidecar) into ``stage_db`` before ``restore-index`` installs the snapshot."""
+    from .index_stages.sync import (
+        load_classification_floors_ledger,
+        save_classification_floors,
+    )
+
+    merged_id, merged_path = _read_live_db_floors(live_db, vault)
+    side_id, side_path = load_classification_floors_ledger(live_db)
+    _merge_floor_maps(merged_id, side_id)
+    _merge_floor_maps(merged_path, side_path)
+    if merged_id or merged_path:
+        from .index_stages.sync import _chain_key
+        from . import classification as _cls
+
+        con = sqlite3.connect(str(stage_db))
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            save_classification_floors(con, merged_id, merged_path)
+            if con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='notes'"
+            ).fetchone() is not None:
+                for rowid, nid, npath, ntier in con.execute(
+                    "SELECT rowid, id, path, classification FROM notes"
+                ).fetchall():
+                    cur_norm = _cls.normalize(ntier) if ntier else _cls.DEFAULT_DENY_TIER
+                    rel = _chain_key(str(npath or ""), vault)
+                    floor_candidates = [
+                        t for t in (merged_id.get(str(nid or "")), merged_path.get(rel)) if t
+                    ]
+                    if not floor_candidates:
+                        continue
+                    strictest = max(floor_candidates, key=_cls.rank)
+                    if _cls.rank(strictest) > _cls.rank(cur_norm):
+                        con.execute(
+                            "UPDATE notes SET classification=?, content_hash='' WHERE rowid=?",
+                            (strictest, rowid),
+                        )
+            con.commit()
+        finally:
+            con.close()
+    return merged_id, merged_path

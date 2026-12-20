@@ -27,6 +27,17 @@ def _add_connect(sub) -> None:
         help="egress ceiling baked into the claude-desktop MCP stanza (default: the host full-vault tier, matches `mcp-config`)",
     )
     sp.add_argument(
+        "--profile",
+        default=None,
+        choices=["interactive", "read_only", "guide_only"],
+        help="host-selected MCP tool profile (default: interactive for claude-desktop; read_only hides writes; guide_only serves packaged skill guides only with zero vault access)",
+    )
+    sp.add_argument(
+        "--native-skills",
+        action="store_true",
+        help="opt in to one local guide_only stdio MCP connection for --client claude-code so compatible packaged skills update natively without granting vault access",
+    )
+    sp.add_argument(
         "--marketplace-source",
         default=_connect.DEFAULT_MARKETPLACE_SOURCE,
         help="source passed to `claude plugin marketplace add` for --client claude-code (default: %(default)s)",

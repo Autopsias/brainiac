@@ -121,7 +121,11 @@ grep -m1 '^version' "<checkout>/pyproject.toml"
 git -C "<checkout>" pull --ff-only
 ```
 
-If the pull fails, report the exact error and stop.
+If the pull fails, report the exact error and stop. After a version bump on a
+developer checkout, also ensure `dist/brain-linux-aarch64` and
+`dist/brain-linux-x86_64` are built for the new SSOT version (rebuild with
+`tools/build_brain_binary_linux.sh` first) so `brain update --engine-src` does
+not fail late during workspace re-staging on stale VM binaries.
 
 ## Step 2 — run `brain update`
 

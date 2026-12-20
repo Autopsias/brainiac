@@ -70,7 +70,7 @@ def _check_wheel_record():
     except PackageNotFoundError:
         return
     relative = "brain/_assets/workspace-release.json"
-    if Path(dist.locate_file(relative)).resolve() != RECEIPT:
+    if Path(str(dist.locate_file(relative))).resolve() != RECEIPT:
         return  # source checkout or isolated test
     entry = next((f for f in dist.files or [] if str(f) == relative), None)
     if entry is None and not RECEIPT.exists():

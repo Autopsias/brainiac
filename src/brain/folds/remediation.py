@@ -218,7 +218,14 @@ class RemediationFoldsService(CoreBound):
             if outcome.redirected:
                 exceptions[rf.REDIRECT_KEY].append(outcome.redirected)
             branches[name] = row
-            results["branches"][name] = outcome.report()
+            report = outcome.report()
+            results["branches"][name] = report
+            if report.get("healed") or (
+                report.get("error")
+                and report.get("mode") == "live"
+                and report.get("available", True)
+            ):
+                run.vault_mutated = True
             # AUDIT B (2026-08-21): a shadow run has repaired NOTHING, so it
             # publishes no claim a suppression decision could read. The
             # enforcement is `binding_matches` (the module that DECIDES

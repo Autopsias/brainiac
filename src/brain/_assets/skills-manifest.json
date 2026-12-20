@@ -1,0 +1,175 @@
+{
+  "format": 1,
+  "skills": {
+    "autoresearch": {
+      "description": "Bounded self-tuning loop over the brain retriever's hybrid-search parameters (rrf-k, rerank on/off, rerank window, k): test one change at a time against the baseline. Keep changes only when the gate passes and the target metric improves. Hard-bounded (max iterations, max consecutive no-improvement rounds) and on-invoke only \u2014 never a scheduled/maintain-fold task. Every iteration writes an evidence artifact under eval/runs/autoresearch-*.json with a top-level captured ISO timestamp (the brief's staleness line reads it). Triggers: 'run autoresearch', 'tune retrieval parameters', 'self-tune the retriever', 'autoresearch cascade', 'is retrieval quality stale', quarterly maintenance poke. This skill proposes and evidences changes \u2014 it never edits src/brain/ itself; applying a KEPT change to the shipped CLI/BrainCore defaults is a normal, human-reviewed code change informed by the evidence this skill produces.",
+      "files": {
+        "SKILL.md": {
+          "mime_type": "text/markdown",
+          "sha256": "a78630d6162fa75f1388f88eb31851bf094697e95c0f156d5976f537bc75bf26",
+          "size": 15826
+        }
+      },
+      "guide_sha256": "a78630d6162fa75f1388f88eb31851bf094697e95c0f156d5976f537bc75bf26",
+      "guide_size": 15826,
+      "name": "autoresearch"
+    },
+    "brain-inbox": {
+      "description": "Answer the owner-decision queue for a brain-substrate vault \u2014 the Tier-2 questions the automated folds (nightly maintenance, weekly synthesis) could NOT decide on their own and pushed to the owner. Reads the queue via `brain inbox --json`, asks each as one accept-an-option question (enumerated options + a stated default), and records the answers via `brain inbox --answer` so the next fold executes them through the audited write path. Triggers whenever the owner says \"brain inbox\", \"/brain-inbox\", \"answer my inbox\", \"any decisions pending\", \"clear the inbox\", \"what does the brain need from me\", or a SessionStart hook reported an \"OWNER INBOX\" line with N owner decisions pending. Do NOT use for capturing new notes (that's vault-ingestion/promote), editing note bodies (kb-curator), or drafting prose (voice) \u2014 this skill only answers queued decisions.",
+      "files": {
+        "SKILL.md": {
+          "mime_type": "text/markdown",
+          "sha256": "e5c134af45068ade1edbca32f0df956ac5fa3d03461308a0b8c3b6b09a17c4ff",
+          "size": 9958
+        }
+      },
+      "guide_sha256": "e5c134af45068ade1edbca32f0df956ac5fa3d03461308a0b8c3b6b09a17c4ff",
+      "guide_size": 9958,
+      "name": "brain-inbox"
+    },
+    "curation": {
+      "description": "Curation pass over a brain-substrate vault \u2014 stale wikilink targets (a note links to something that's drifted or been archived since), and a staleness revisit sample (notes overdue for a re-read, ranked by age x whole-corpus link centrality). The engine (`brain curate`) runs both checks itself and folds them into the Sunday brain-nightly branch (AUT-02) \u2014 this skill is the on-invoke deep-dive surface: read the engine's findings, and run the two checks (orphans, contradictions, callouts) that still have no brain-retrieval equivalent. Triggers: 'run curation', 'find stale links', 'what needs a re-read', 'revisit queue', 'curation pass'. Read-only by default \u2014 surfaces findings, never edits a note's content.",
+      "files": {
+        "SKILL.md": {
+          "mime_type": "text/markdown",
+          "sha256": "e65a3067cce43e0a33c79eefa3b4b8854975858769a270c111d0ff1964476810",
+          "size": 10794
+        }
+      },
+      "guide_sha256": "e65a3067cce43e0a33c79eefa3b4b8854975858769a270c111d0ff1964476810",
+      "guide_size": 10794,
+      "name": "curation"
+    },
+    "graph-explorer": {
+      "description": "Open THIS vault's visual graph explorer \u2014 the self-contained HTML page (WebGL link graph + 3D semantic map) at .brain/graph/graph-explorer.html \u2014 by re-rendering it fresh from the live index and sending it to the user to view. Triggers: \\\"show me the graph\\\", \\\"open the vault explorer\\\", \\\"graph report\\\", \\\"graph explorer\\\", \\\"visualize the vault\\\", \\\"semantic map\\\", \\\"link graph\\\", \\\"see the vault structure\\\", \\\"where's the html graph view\\\". Host-only: `brain graph-report` is refused on role=vm, so in a Cowork VM session this skill reports that the view is a host-side artifact instead. NOT for the graphify discovery build (rebuilding inferred edges \u2014 that's `brain graphify`, monthly/host), and NOT for `brain health-report` (the text health readout, which only LINKS to this page).",
+      "files": {
+        "SKILL.md": {
+          "mime_type": "text/markdown",
+          "sha256": "5c075063de5a56df7d73cc451a3863bbfa4f21f0e9a3820f9adae6078768e3d5",
+          "size": 7762
+        }
+      },
+      "guide_sha256": "5c075063de5a56df7d73cc451a3863bbfa4f21f0e9a3820f9adae6078768e3d5",
+      "guide_size": 7762,
+      "name": "graph-explorer"
+    },
+    "improve": {
+      "description": "Runs a retrospective on a session working against a brain-substrate repo. Reviews the current conversation plus the project's AGENTS.md/CLAUDE.md, installed skills (.claude/skills/), and recent evidence artifacts, then surfaces improvements one at a time via a structured accept/reject/modify question and applies approved edits. Use whenever the user says \"improve\", \"retrospective\", \"retro\", \"review my setup\", \"what should I change\", \"audit my skills\", \"what went wrong this session\", \"tighten my AGENTS.md\", or \"propose changes so this doesn't happen again\". Also trigger on args like \"/improve focus on tone\". Trigger any time the user expresses friction, says they had to correct Claude repeatedly, or asks Claude to look back over a chat and propose config changes \u2014 even if they do not literally say \"retrospective\". Do NOT trigger for code review, document editing, or knowledge-base maintenance (kb-curator owns brain/ hygiene).",
+      "files": {
+        "SKILL.md": {
+          "mime_type": "text/markdown",
+          "sha256": "5c57f073af65bf3d45ff3b615e9f45f7f0128c83dd467ef399007db89ba9c66f",
+          "size": 11852
+        }
+      },
+      "guide_sha256": "5c57f073af65bf3d45ff3b615e9f45f7f0128c83dd467ef399007db89ba9c66f",
+      "guide_size": 11852,
+      "name": "improve"
+    },
+    "kb-curator": {
+      "description": "Maintain a brain-substrate second-brain (plain Markdown + YAML under vault/brain/ + vault/raw/, indexed by the `brain` CLI \u2014 see AGENTS.md). Modes: audit (status + curate + integrity + check + health folds), audit-near-dup (corpus-wide near-duplicate scan via `brain integrity`), audit-orphans (zero-backlink notes via tools/validate.py --backlinks), lint-stale (frontmatter/classification conformance via `brain bases-query` + tools/validate.py), refresh-index (`brain sync` / `brain rebuild`), propose-cleanup, rotate-logs (N/A under brain \u2014 see notes), audit-writes (verify-audit), promote-lesson. Triggers: audit kb, kb health check, refresh the index, propose cleanup, rotate logs, lint orphan notes, lint stale notes, find near-duplicate notes, find orphan notes, check the audit chain, promote a lesson, or any phrase about checking, pruning, or maintaining the brain knowledge base. Not for Excel/Word/PDF audits, contract review, or filesystem cleanup unrelated to the brain substrate.",
+      "files": {
+        "SKILL.md": {
+          "mime_type": "text/markdown",
+          "sha256": "370c1d119b17a2ef50df913db119508adf99088b3a6be8fb12bc29469a50153c",
+          "size": 17009
+        }
+      },
+      "guide_sha256": "370c1d119b17a2ef50df913db119508adf99088b3a6be8fb12bc29469a50153c",
+      "guide_size": 17009,
+      "name": "kb-curator"
+    },
+    "overlay-style": {
+      "description": "Draft, rewrite with annotated changes, or check without rewriting against the vault owner's house style from vault/overlay/{voice,brand,keywords,people}/. Use for 'apply the vault overlay', 'overlay style check', 'house style', or 'use the vault owner's style'. Prefer an installed personal voice skill for 'in my voice', 'make this sound like me', or 'voice check'; use this fallback when no personal voice bundle exists or the overlay is explicitly requested. Missing overlay means a neutral professional register, never invented owner identity. Exclude vault-internal audits/specs, verbatim quotes, legal text and machine-readable content. Never put owner overlay content into repo-committed or publish-bound artifacts.",
+      "files": {
+        "SKILL.md": {
+          "mime_type": "text/markdown",
+          "sha256": "6142b94084de32b1f62d8ff98753d04c949b85619faadfe0182285bf2e3edd2c",
+          "size": 16980
+        }
+      },
+      "guide_sha256": "6142b94084de32b1f62d8ff98753d04c949b85619faadfe0182285bf2e3edd2c",
+      "guide_size": 16980,
+      "name": "overlay-style"
+    },
+    "promote": {
+      "description": "Execute a brain-substrate promotion \u2014 move a draft/staging note into a typed PARA zone (vault/brain/projects/, areas/, resources/, or archive/) via a single accept/reject/modify question. Handles frontmatter generation (id/title/type/classification/created/updated), a duplicate/encoded-elsewhere check against the brain index, and the write itself. Use whenever the user says \"promote this\", \"move this to brain/resources\", \"file this under projects\", or a draft/capture-inbox note needs to become a real, indexed brain note. Do not use for edits within an already-promoted brain/ note \u2014 this skill is specifically for the draft/raw \u2192 typed-PARA-zone promotion ritual.",
+      "files": {
+        "SKILL.md": {
+          "mime_type": "text/markdown",
+          "sha256": "a7f471b91da832d8d5e7cbb5e4ed7e214bc02caf76231fdf8cb537d5a2761192",
+          "size": 13643
+        }
+      },
+      "guide_sha256": "a7f471b91da832d8d5e7cbb5e4ed7e214bc02caf76231fdf8cb537d5a2761192",
+      "guide_size": 13643,
+      "name": "promote"
+    },
+    "save-conversation": {
+      "description": "Promote a valuable mid-conversation analysis, snippet, or decision into a typed brain note (vault/brain/projects|areas|resources|archive/). Auto-classify the destination PARA zone, run the three-question quality filter (now backed by a real `brain search` duplicate check instead of a grep), propose id/title/frontmatter, present one accept/reject/edit question, and on approval write the file via the brain host-broker write path (or stage a draft on a no-write VM leg). Trigger phrases \u2014 '/save', '/save [title]', 'save this', 'save this conversation', 'save this analysis', 'promote this', 'capture this in the brain', 'this is worth keeping'. Use whenever a substantive analysis surfaces in chat that should survive the session \u2014 good answers shouldn't disappear into chat history. Do NOT use for promoting an existing draft/raw file that already has a path (use the promote skill), kb maintenance (kb-curator), or execution-work tracking.",
+      "files": {
+        "SKILL.md": {
+          "mime_type": "text/markdown",
+          "sha256": "0be3317f3aceda7966ed3a1e56543c3a05877d31f9f8ba1bf251047c87d303f0",
+          "size": 15358
+        }
+      },
+      "guide_sha256": "0be3317f3aceda7966ed3a1e56543c3a05877d31f9f8ba1bf251047c87d303f0",
+      "guide_size": 15358,
+      "name": "save-conversation"
+    },
+    "task-registrar": {
+      "description": "Registers Brainiac host tasks and prepares the Cowork prompt for on-demand triggers. Triggers: 'register the brain scheduled tasks', 'set up brain-nightly', 'install the brain task on this machine', 'give me the Cowork registrar prompt', 'is brain-nightly already registered', 'how do I wire up the brain maintenance task across clients'. Safe to re-run any time \u2014 it lists what's already registered before creating or updating anything, and defaults to a dry-run report. Not for editing the manifest itself (that's a direct edit to routines/manifest.json) and not for the brain CLI's own maintenance verbs (check/health/curate/integrity/promote-scan) \u2014 this skill is purely about WHO/WHERE invokes those verbs on a schedule.",
+      "files": {
+        "SKILL.md": {
+          "mime_type": "text/markdown",
+          "sha256": "3ccf0de499e94e67b60a21ed6aa22837662958c6cb951d683e5f8d7beacac9c2",
+          "size": 14512
+        }
+      },
+      "guide_sha256": "3ccf0de499e94e67b60a21ed6aa22837662958c6cb951d683e5f8d7beacac9c2",
+      "guide_size": 14512,
+      "name": "task-registrar"
+    },
+    "vault-eval": {
+      "description": "Run the retrieval-quality eval against a brain-substrate vault \u2014 five dimensions: S (supersession-correct), X (retrieval-complete), T (temporal-correct), MH (multi-hop), CAL (calibration/refusal). Use monthly, and as the go-live gate after any structural change to the substrate (embedder swap, index rebuild, a change to which read tools the harness composes). Triggers: 'run the eval', 'vault eval', 'retrieval eval', 'monthly eval', 'go-live gate', 'score retrieval'. Also covers the quantitative Recall@k harness for A/B non-inferiority checks against a frozen baseline run, AND the shared-corpus cross-engine A/B: scoring a SECOND engine (e.g. Memento) that indexes the same corpus against the same golden set + qrels through the same gate \u2014 triggers: 'cross-engine eval', 'compare engines', 'A/B against memento', 'head-to-head retrieval', 'score memento on the golden set'. Do NOT use for ad-hoc retrieval probes \u2014 write those to a scratch note instead.",
+      "files": {
+        "SKILL.md": {
+          "mime_type": "text/markdown",
+          "sha256": "c75db620e2f1b3805bf9ae74bb69ac782b1d8edf89c192168c805866d33640ab",
+          "size": 23302
+        }
+      },
+      "guide_sha256": "c75db620e2f1b3805bf9ae74bb69ac782b1d8edf89c192168c805866d33640ab",
+      "guide_size": 23302,
+      "name": "vault-eval"
+    },
+    "vault-ingestion": {
+      "description": "Capture a new source into vault/raw/ and write a substantive brain/ note citing it in the same session. Use for 'ingest this', 'capture this source', 'add this to the brain', 'drop this in raw', 'this should be a source note', or 'ingest this transcript'. Route binary/semi-structured files (PDF, DOCX, PPTX, XLSX, image, email, HTML, ZIP) through brain ingest; Markdown transcripts through brain ingest-transcript; pasted text, forwarded notes and URL clips through dedup-checked audited capture. Reindex and verify literal body citations for every route. Preserve immutable sources and original bytes; corrections become new sources, never in-place edits. Follow the host/VM lane rules in the body.",
+      "files": {
+        "SKILL.md": {
+          "mime_type": "text/markdown",
+          "sha256": "515cd215989d861de9983d285e416a31069aafa3bbcda60400314aaa7c100412",
+          "size": 20154
+        }
+      },
+      "guide_sha256": "515cd215989d861de9983d285e416a31069aafa3bbcda60400314aaa7c100412",
+      "guide_size": 20154,
+      "name": "vault-ingestion"
+    },
+    "vm-doctor": {
+      "description": "In-Cowork (VM-leg) health and desk-MCP diagnosis for a Brainiac workspace: checks desk MCP tool responsiveness (`alerts`, `vault_languages`, `exceptions`) and workspace config first, then inspects local staging ONLY when on-disk staged artifacts (`.brain/snapshot/`, `.brain/published/`, or `.brain/bin/`) are present (never using `PATH` as the mode gate), and reports one clear health verdict. Triggers: \\\"is the brain healthy\\\", \\\"which version is running\\\", \\\"run a diagnosis\\\", \\\"vm doctor\\\", \\\"check the engine\\\", \\\"is semantic search working\\\", \\\"is cowork version-ready\\\", \\\"brain doctor\\\", \\\"is the vault stale in cowork\\\", \\\"is the engine staged in this workspace\\\". NOT for host-side trend/health-history readouts across every registered vault \u2014 that's the host's `/brainiac-health`; this skill is the in-VM, single-workspace lane, read+draft only, and never installs, upgrades, or troubleshoots vendor/model files itself.",
+      "files": {
+        "SKILL.md": {
+          "mime_type": "text/markdown",
+          "sha256": "9eea641319d26e5c85b22ff539bec880628cbf4c57014b4f508622ed837ab1a2",
+          "size": 17371
+        }
+      },
+      "guide_sha256": "9eea641319d26e5c85b22ff539bec880628cbf4c57014b4f508622ed837ab1a2",
+      "guide_size": 17371,
+      "name": "vm-doctor"
+    }
+  },
+  "version": "0.27.0"
+}

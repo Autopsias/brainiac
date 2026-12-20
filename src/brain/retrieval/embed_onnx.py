@@ -194,6 +194,68 @@ def is_direct_onnx_model(model_id: str | None) -> bool:
     return _ONNX_MODEL_ALIASES.get(model_id, model_id) in _ONNX_MODEL_SPECS
 
 
+def _validate_hidden_shape(
+    arr: Any, attention_mask: Any, *, dim: int, require_exact_dim: bool
+) -> None:
+    if arr.ndim != 3:
+        raise ValueError(
+            f"ONNX hidden state must be 3D [batch, seq, dim], got shape {tuple(arr.shape)}"
+        )
+    if arr.shape[0] != attention_mask.shape[0] or arr.shape[1] != attention_mask.shape[1]:
+        raise ValueError(
+            f"ONNX hidden state shape {tuple(arr.shape)} does not match "
+            f"attention_mask shape {tuple(attention_mask.shape)}"
+        )
+    if arr.shape[1] == 0 or arr.shape[2] == 0:
+        raise ValueError(f"ONNX hidden state has empty dimension: {tuple(arr.shape)}")
+    if require_exact_dim and arr.shape[2] != dim:
+        raise ValueError(
+            f"ONNX hidden dimension {arr.shape[2]} != required model dim {dim}"
+        )
+
+
+def _normalise_pooled_row(row: Any, *, dim: int, require_exact_dim: bool) -> list[float]:
+    d = row[:dim] if row.shape[0] >= dim else row
+    vals = [float(x) for x in d]
+    if not vals or not all(math.isfinite(x) for x in vals):
+        raise ValueError("ONNX pooled vector contains non-finite values")
+    if require_exact_dim:
+        if len(vals) != dim:
+            raise ValueError(f"ONNX pooled vector dim {len(vals)} != expected {dim}")
+        raw_norm = math.sqrt(sum(x * x for x in vals))
+        if not math.isfinite(raw_norm) or raw_norm <= 1e-12:
+            raise ValueError("ONNX pooled vector has zero or non-finite norm")
+    return _l2_normalise(vals)
+
+
+def pool_and_normalise_hidden(
+    hidden: Any,
+    attention_mask: Any,
+    *,
+    pooling: str,
+    dim: int,
+    require_exact_dim: bool = False,
+) -> list[list[float]]:
+    """Apply production pooling (CLS or mean) and L2-normalise ``[batch, seq, dim]``."""
+    import numpy as np
+
+    arr = np.asarray(hidden)
+    _validate_hidden_shape(arr, attention_mask, dim=dim, require_exact_dim=require_exact_dim)
+    if pooling == "cls":
+        pooled = arr[:, 0, :]
+    elif pooling == "mean":
+        mask = attention_mask.astype(arr.dtype)[:, :, None]
+        summed = (arr * mask).sum(axis=1)
+        counts = np.maximum(mask.sum(axis=1), 1.0)
+        pooled = summed / counts
+    else:
+        raise ValueError(f"unsupported ONNX pooling mode {pooling!r}")
+    return [
+        _normalise_pooled_row(v, dim=dim, require_exact_dim=require_exact_dim)
+        for v in pooled
+    ]
+
+
 class OnnxEmbedder:
     """A model-specified encoder loaded DIRECTLY via ONNX Runtime.
 
@@ -341,11 +403,16 @@ class OnnxEmbedder:
             cands.append(os.path.join(rt, "model"))
         here = os.path.dirname(os.path.abspath(brain.__file__))    # .brain/engine/brain
         cands.append(os.path.join(os.path.dirname(os.path.dirname(here)), "model"))  # .brain/model
+        from pathlib import Path
+        from .._support.vendor_verify import resolve_readable_target
+
         for d in cands:
-            if os.path.isfile(os.path.join(d, self._onnx_file)) and os.path.isfile(
-                os.path.join(d, "tokenizer.json")
+            p = Path(d)
+            resolved = str(resolve_readable_target(p.parent, p.name))
+            if os.path.isfile(os.path.join(resolved, self._onnx_file)) and os.path.isfile(
+                os.path.join(resolved, "tokenizer.json")
             ):
-                return d
+                return resolved
         return None
 
     def _resolve_model_files(self) -> tuple[str, str]:
@@ -366,11 +433,20 @@ class OnnxEmbedder:
             "*.json",
         ]
         if self._local_dir:
-            direct = os.path.join(self._local_dir, self._onnx_file)
+            from pathlib import Path
+            from .._support.vendor_verify import resolve_readable_target
+
+            local_dir = self._local_dir
+            local_path = Path(local_dir)
+            if not local_path.is_file():
+                resolved = resolve_readable_target(local_path.parent, local_path.name)
+                if resolved != local_path:
+                    local_dir = str(resolved)
+            direct = os.path.join(local_dir, self._onnx_file)
             if os.path.exists(direct) and os.path.exists(
-                os.path.join(self._local_dir, "tokenizer.json")
+                os.path.join(local_dir, "tokenizer.json")
             ):
-                return self._check_pins(direct, self._local_dir)
+                return self._check_pins(direct, local_dir)
             # Direct .onnx file path as local_dir.
             if os.path.isfile(self._local_dir) and self._local_dir.endswith(".onnx"):
                 return self._check_pins(self._local_dir, os.path.dirname(self._local_dir))
@@ -468,20 +544,13 @@ class OnnxEmbedder:
                 feed[nm] = np.zeros_like(ii)
         with model_slot():
             hidden: Any = sess.run(None, feed)[0]  # [batch, seq, dim] float32
-        if self._pooling == "cls":
-            pooled = hidden[:, 0, :]
-        else:
-            # Mean pool: sum(hidden * mask) / sum(mask), per item.
-            mask = am.astype(hidden.dtype)[:, :, None]  # [batch, seq, 1]
-            summed = (hidden * mask).sum(axis=1)  # [batch, dim]
-            counts = mask.sum(axis=1)
-            counts = np.maximum(counts, 1.0)  # avoid div-by-zero
-            pooled = summed / counts
-        out: list[list[float]] = []
-        for v in pooled:
-            d = v[: self.dim] if v.shape[0] >= self.dim else v
-            out.append(_l2_normalise(list(d)))
-        return out
+        return pool_and_normalise_hidden(
+            hidden,
+            am,
+            pooling=self._pooling,
+            dim=self.dim,
+            require_exact_dim=False,
+        )
 
     def _encode(self, texts: list[str], is_query: bool) -> list[list[float]]:
         prefix = self._query_prefix if is_query else self._passage_prefix

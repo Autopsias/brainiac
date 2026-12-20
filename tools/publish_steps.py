@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from tools import publish_public as _source
@@ -79,6 +79,187 @@ def _check_skip_tests_allowed(
         )
 
 
+def _evaluate_acceptance(
+    report_path: Path,
+    receipts_dir: Path,
+    *,
+    shas: tuple[str, ...],
+    require_package_sha256: str | None,
+    package_file: Path | None,
+    closure_path: Path,
+    findings_register_path: Path,
+    require_findings_register_sha256: str | None = None,
+    review_history_paths: tuple[Path, ...] = (),
+    aq_path: Path | None,
+    worktree: Path | None,
+) -> dict:
+    """Evaluate strict acceptance against the tagged worktree when present."""
+    if worktree is not None and (worktree / ".git").exists():
+        checker = worktree / "tools" / "check_product_outcomes.py"
+        if not checker.is_file():
+            raise PublishError(
+                f"tagged worktree {worktree} is missing tools/check_product_outcomes.py"
+            )
+        cmd = [
+            sys.executable, "-B", str(checker), "--strict", "--json",
+            "--report", str(report_path),
+            "--receipts", str(receipts_dir),
+            "--closure", str(closure_path),
+            "--findings-register", str(findings_register_path),
+            "--repo-root", str(worktree),
+        ]
+        for digest in shas:
+            cmd += ["--sha256", digest]
+        if require_package_sha256 is not None:
+            cmd += ["--require-package-sha256", require_package_sha256]
+        if package_file is not None:
+            cmd += ["--package-file", str(package_file)]
+        if require_findings_register_sha256 is not None:
+            cmd += ["--require-findings-register-sha256", require_findings_register_sha256]
+        for hist in review_history_paths:
+            cmd += ["--review-history", str(hist)]
+        if aq_path is not None:
+            cmd += ["--answer-quality", str(aq_path)]
+        proc = subprocess.run(cmd, cwd=worktree, capture_output=True, text=True)
+        try:
+            import json
+            return json.loads(proc.stdout)
+        except ValueError as exc:
+            raise PublishError(
+                f"tagged worktree acceptance checker failed (exit {proc.returncode}): "
+                f"{(proc.stderr or proc.stdout).strip()[:300]}"
+            ) from exc
+
+    from tools import check_product_outcomes as cpo
+
+    return cpo.evaluate(
+        report_path,
+        receipts_dir,
+        strict=True,
+        test_mode=False,
+        sha256=shas,
+        require_package_sha256=require_package_sha256,
+        package_file=package_file,
+        answer_quality_path=aq_path,
+        closure_path=closure_path,
+        findings_register_path=findings_register_path,
+        require_findings_register_sha256=require_findings_register_sha256,
+        review_history_paths=review_history_paths,
+        pretrial=False,
+        check_export=True,
+        repo_root=worktree or REPO_ROOT,
+    )
+
+
+def _resolve_publish_package_binding(
+    extra_sha: Sequence[str],
+    artifacts: list[Path] | None,
+    *,
+    phase_label: str,
+    dry_run: bool,
+) -> tuple[tuple[str, ...], str | None, Path | None]:
+    """Bind publication acceptance strictly to the built wheel (never union unrelated digests)."""
+    import hashlib
+
+    built_wheels = [
+        (art, hashlib.sha256(art.read_bytes()).hexdigest())
+        for art in (artifacts or ())
+        if art.is_file() and art.suffix == ".whl"
+    ]
+    if phase_label in ("acceptance-upload", "acceptance-resume") and not dry_run:
+        if len(built_wheels) != 1:
+            raise PublishError(
+                f"{phase_label} requires exactly one built wheel artifact to bind acceptance evidence "
+                f"(found {len(built_wheels)})"
+            )
+    if built_wheels:
+        if len(built_wheels) != 1:
+            raise PublishError(f"expected one built wheel, found {len(built_wheels)}")
+        built_path, built_sha = built_wheels[0]
+        mismatched = [s for s in extra_sha if s != built_sha]
+        if mismatched:
+            raise PublishError(
+                f"--acceptance-sha256 {mismatched} does not match built wheel digest {built_sha}"
+            )
+        return (built_sha,), built_sha, built_path
+    uniq = tuple(dict.fromkeys(str(s) for s in extra_sha))
+    if len(uniq) > 1:
+        raise PublishError(f"multiple --acceptance-sha256 digests are not permitted: {uniq}")
+    return uniq, (uniq[0] if uniq else None), None
+
+
+def _check_acceptance_gate(
+    args: argparse.Namespace,
+    ev: Evidence,
+    verified: list[str],
+    *,
+    artifacts: list[Path] | None = None,
+    phase_label: str = "acceptance",
+    worktree: Path | None = None,
+) -> None:
+    """Require complete strict product acceptance (exit 0) on every non-dry-run publish path.
+
+    Covers initial, skipped (`--skip-tests`), and resumed (`--from ...`) runs.
+    Incomplete evidence (exit 1 or exit 3 external-open) raises PublishError.
+    """
+    report_raw = getattr(args, "acceptance_report", None)
+    receipts_raw = getattr(args, "acceptance_receipts", None)
+    closure_raw = getattr(args, "acceptance_closure", None)
+    register_raw = getattr(args, "acceptance_findings_register", None)
+    register_sha = getattr(args, "acceptance_findings_register_sha256", None)
+    review_hist = tuple(Path(p).resolve() for p in (getattr(args, "acceptance_review_history", None) or ()))
+    aq_raw = getattr(args, "acceptance_answer_quality", None)
+    extra_sha: list[str] = [str(s) for s in (getattr(args, "acceptance_sha256", None) or ())]
+    dry_run = bool(getattr(args, "dry_run", False))
+
+    if not report_raw and not receipts_raw and not closure_raw and not register_raw:
+        if dry_run:
+            note = "NOT_CHECKED (dry-run only — incomplete acceptance cannot publish)"
+            ev.record(phase_label, "NOT_CHECKED", note)
+            verified.append(f"acceptance: {note}")
+            return
+        raise PublishError(
+            "public release requires complete product acceptance (--acceptance-report, "
+            "--acceptance-receipts, --acceptance-closure, and --acceptance-findings-register); "
+            "incomplete or unverified acceptance cannot publish"
+        )
+    if not report_raw or not receipts_raw or not closure_raw or not register_raw:
+        raise PublishError(
+            "--acceptance-report, --acceptance-receipts, --acceptance-closure, and "
+            "--acceptance-findings-register must all be supplied together"
+        )
+
+    shas, req_pkg, built_wheel = _resolve_publish_package_binding(
+        extra_sha, artifacts, phase_label=phase_label, dry_run=dry_run,
+    )
+    verdict = _evaluate_acceptance(
+        Path(report_raw).resolve(),
+        Path(receipts_raw).resolve(),
+        shas=shas,
+        require_package_sha256=req_pkg,
+        package_file=built_wheel,
+        closure_path=Path(closure_raw).resolve(),
+        findings_register_path=Path(register_raw).resolve(),
+        require_findings_register_sha256=register_sha,
+        review_history_paths=review_hist,
+        aq_path=Path(aq_raw).resolve() if aq_raw else None,
+        worktree=worktree,
+    )
+    code = int(verdict["exit_code"])
+    if code != 0:
+        n_fail = len(verdict["problems"])
+        n_ext = len(verdict["open_external"])
+        detail = "; ".join((verdict["problems"] + verdict["open_external"])[:5])
+        ev.record(phase_label, "FAILED", f"exit {code} ({n_fail} failures, {n_ext} external open): {detail}")
+        raise PublishError(
+            f"product acceptance is incomplete (exit {code}: {n_fail} failures, "
+            f"{n_ext} external open): {detail}"
+        )
+    summary = f"exit 0 (0 failures, 0 external open, {verdict['counts']['required_total']} receipts)"
+    ev.record(phase_label, "OK", summary)
+    verified.append(f"acceptance: {summary}")
+
+
 def _run_initial_phases(
     args: argparse.Namespace,
     tag: str,
@@ -89,6 +270,7 @@ def _run_initial_phases(
     scratch: Path,
 ) -> tuple[Path, Path, list[Path]]:
     _check_skip_tests_allowed(args, should_run)
+    _check_acceptance_gate(args, ev, verified, phase_label="acceptance-preflight")
     # PyPI is published by the tag push now, so "has this version already been
     # published?" is keyed on the phase that PUSHES the tag, not on an upload
     # phase this script no longer owns. Resuming at or after `public-git` means
@@ -112,6 +294,7 @@ def _run_initial_phases(
     ev.record("worktree", "OK", str(worktree))
     verified.append(f"clean worktree at {tag}")
     print(f"{_step('worktree')} worktree: clean at {tag}")
+    _check_acceptance_gate(args, ev, verified, phase_label="acceptance-worktree", worktree=worktree)
 
     if args.skip_tests:
         ev.record("tests", "SKIPPED",
@@ -172,10 +355,16 @@ def _run_upload_phases(
     export_dir: Path,
     artifacts: list[Path],
     denylist: Path,
+    *,
+    worktree: Path | None = None,
 ) -> dict:
     # ADR 0013: re-judge the artifacts right before anything leaves this Mac, so
     # a resumed run (`--from`) can never upload a wheel the checker never saw.
     assert_dist_has_no_cos(export_dir, artifacts)
+    if any(should_run(p) for p in ("testpypi", "public-git", "release-asset")):
+        _check_acceptance_gate(
+            args, ev, verified, artifacts=artifacts, phase_label="acceptance-upload", worktree=worktree
+        )
 
     approval_path = _optional_path(getattr(args, "pilot_approval", None))
     approval_pubkey = getattr(args, "pilot_approval_pubkey", None)
@@ -214,7 +403,6 @@ def _run_upload_phases(
     approval_line = _approval_summary(verified_approval, version)
     ev.record("pilot-approval", "OK", approval_line)
     verified.append(f"pilot approval: {approval_line}")
-
     if should_run("testpypi"):
         gate_fn("testpypi", "upload to TestPyPI",
                 "uploads are permanent per version — a bad artifact burns the number "
@@ -317,6 +505,22 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--withdrawal-decision", default=None,
                         help="path to signed release-eligibility-decision/1 or release-withdrawal-state/1 JSON "
                              "(required unless $BRAINIAC_RELEASE_WITHDRAWAL_DECISION is set)")
+    parser.add_argument("--acceptance-report", default=None,
+                        help="path to second-brain/1 acceptance report JSON (required for public release)")
+    parser.add_argument("--acceptance-receipts", default=None,
+                        help="path to folder of real acceptance receipts (required for public release)")
+    parser.add_argument("--acceptance-closure", default=None,
+                        help="path to closure disposition JSON (inputs/closure.md; required for public release)")
+    parser.add_argument("--acceptance-findings-register", default=None,
+                        help="path to append-only JSONL findings register (required for public release)")
+    parser.add_argument("--acceptance-findings-register-sha256", default=None,
+                        help="trusted SHA-256 digest of the audited findings register")
+    parser.add_argument("--acceptance-review-history", action="append", default=[],
+                        help="independent review-history JSONL/NDJSON/JSON file verified against the findings register")
+    parser.add_argument("--acceptance-answer-quality", default=None,
+                        help="optional path to answer-quality/1 JSON report")
+    parser.add_argument("--acceptance-sha256", action="append", default=[],
+                        help="optional tested candidate package sha256 accepted by the outcome checker")
     return parser
 
 
@@ -374,8 +578,14 @@ def main() -> int:
         )
         verified_approval = _run_upload_phases(
             args, version, scratch, ev, should_run, verified, gate_fn,
-            export_dir, artifacts, denylist
+            export_dir, artifacts, denylist, worktree=worktree
         )
+        if args.from_phase in ("post-verify", "deploy"):
+            _check_acceptance_gate(
+                args, ev, verified, artifacts=artifacts, phase_label="acceptance-resume", worktree=worktree
+            )
+        if args.dry_run:
+            raise GateDeclined("dry-run stop before post-verify/deploy (incomplete acceptance cannot finish)")
 
         # BOTH indexes are published by the tag push, not by this script, so
         # this waits on them; it reports the gap rather than failing when the
@@ -405,6 +615,8 @@ def main() -> int:
         print(f"\nFAILED: {exc}\nTranscript: {ev.path}", file=sys.stderr)
         return 1
     finally:
+        if elf_build is not None and callable(getattr(elf_build, "poll", None)) and elf_build.poll() is None:
+            elf_build.terminate()
         if worktree is not None:
             _run(["git", "worktree", "remove", "--force", str(worktree)], cwd=REPO_ROOT)
         shutil.rmtree(scratch, ignore_errors=True)

@@ -166,7 +166,9 @@ def scheduled_state(vault: Path, *, now: float | None = None,
     now = time.time() if now is None else now
     registered = _registration(state_dir, now)
     success = counted_success(vault, now)
-    known = [r for r in (registered, success) if r[0] is not None]
+    known: list[tuple[float, Any]] = [
+        (t, s) for t, s in (registered, success) if t is not None
+    ]
     if not known:
         return None
     anchor, stamp = max(known, key=lambda r: r[0])

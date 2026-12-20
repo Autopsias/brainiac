@@ -220,13 +220,13 @@ class CoreAuditService(CoreBound):
             "the earlier copies on that disk stay visible to it"]
         # Index the restored vault so search and dossier answer at once. The files
         # are already safe, so a failed index build is reported, never raised.
-        try:  # type(self._host): the BrainCore class, without an import cycle
+        try:
             from .. import config
 
             # the restored vault mints a fresh id; re-check it cannot open the live index
             if _backup._same_path(config.index_path(restored_dest), self._host.index.db_path):
                 raise ValueError("the restored vault would share the active vault's index")
-            restored = type(self._host)(vault=restored_dest, audit_log=log, role="host")
+            restored = self._host.open_host(vault=restored_dest, audit_log=log)
             if res.get("restored_from"):  # the earlier copies stay this folder's copies
                 _backup.write_lineage(restored_dest, res["restored_from"])
             if res.get("audit_log") and restored.audit is not None:

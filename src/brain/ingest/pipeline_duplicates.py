@@ -108,37 +108,132 @@ def record_existing_note(
     """File the claim as a duplicate of the note ALREADY at ``record.slug``
     (same id, same bytes) and record its tier, so a capped reader learns the
     copy exists at a tier it cannot see rather than nothing at all."""
+    from . import pipeline_conflicts
+    from . import tier_conflicts
+    from .pipeline_records import _quarantine_handler_failure
+
     assert record.claimed is not None
     record_attachment_receipt(record)
     record.drain.manifest[record.original_sha] = record.slug
     files.save_manifest(record.drain.vault, record.drain.manifest)
+    if getattr(record, "parent", None):
+        tier_conflicts.record_parent_child_link(
+            record.drain.vault, str(record.parent), record.slug,
+        )
+    existing_tier = str(existing_meta.get("classification") or "")
+    incoming_tier = getattr(record, "classification", "") or getattr(record, "tier_floor", "")
+    conflict = None
+    if incoming_tier:
+        from .. import classification as cls
+
+        tier_floor = getattr(record, "tier_floor", "") or ""
+        floor_auth = getattr(record, "tier_floor_authority", "trusted_parent") or "trusted_parent"
+        if getattr(record, "deliverable", False):
+            authority = "deliverable_lane"
+        elif tier_floor in cls.TIERS and cls.rank(tier_floor) >= cls.rank(incoming_tier):
+            authority = floor_auth
+        else:
+            authority = "tierguard_verdict"
+        res = pipeline_conflicts.apply_duplicate_tier_conflicts(
+            record,
+            record.slug,
+            floors=[(incoming_tier, authority)],
+            index=getattr(getattr(record.drain, "core", None), "index", None),
+            admit_unseen=False,
+        )
+        if res.propagation_error is not None:
+            if res.primary_conflict is not None:
+                res.primary_conflict["nested_propagation_error"] = res.propagation_error
+            if res.conflicts:
+                record.drain.report.setdefault("tier_conflicts", []).extend(res.conflicts)
+            return _quarantine_handler_failure(
+                record, f"conflict_nested_propagation_failed:{res.propagation_error}", [],
+            )
+        conflict = res.primary_conflict
+        extras = [c for c in res.conflicts if c is not conflict]
+        if extras:
+            record.drain.report.setdefault("tier_conflicts", []).extend(extras)
     record.claimed.unlink(missing_ok=True)
-    tier = existing_meta.get("classification")
-    record.append("duplicates", {
+    tier = conflict["effective_tier"] if conflict else (existing_tier or None)
+    entry: dict = {
         "file": record.orig_name,
         "existing_id": record.slug,
         "classification": str(tier) if tier else None,
-    })
+    }
+    if conflict is not None:
+        entry["tier_conflict"] = True
+        entry["existing_classification"] = existing_tier or None
+        entry["conflict_authority"] = conflict["authority"]
+        record.drain.report.setdefault("tier_conflicts", []).append(conflict)
+    from . import receipt_hooks
+
+    receipt_status = (
+        "awaiting_review"
+        if conflict is not None and str(conflict.get("status") or "") != "applied"
+        else "duplicate"
+    )
+    receipt_hooks.record_claim_outcome(
+        record,
+        receipt_status,
+        reason="tier_conflict" if receipt_status == "awaiting_review" else "duplicate",
+        note_id=record.slug,
+        classification=str(tier) if tier else None,
+        signed=True,
+    )
+    record.append("duplicates", entry)
     record.terminal = True
     return record
 
 
-def record_duplicate(record: "ClaimRecord", existing_id: str) -> "ClaimRecord":
+def record_duplicate(
+    record: "ClaimRecord",
+    existing_id: str,
+    *,
+    conflict: dict | None = None,
+) -> "ClaimRecord":
     """Move the claimed file aside as a duplicate of an already-ingested note."""
     assert record.claimed is not None
     files.move_path(record.claimed, record.drain.duplicate_dir / record.claimed.name, 2)
+    existing_tier = files.existing_note_classification(record.drain.vault, existing_id)
+    sidecar = f"identical content already ingested as raw/{existing_id}.md\n"
+    if conflict is not None:
+        sidecar += (
+            f"tier conflict recorded: effective_tier={conflict['effective_tier']} "
+            f"(existing={existing_tier or 'unlabelled'}, "
+            f"authority={conflict['authority']}, status={conflict['status']})\n"
+        )
+        if getattr(record, "parent", None):
+            sidecar += f"parent={record.parent}\n"
     files.write_sidecar(
         record.drain.duplicate_dir / f"{record.claimed.name}.duplicate-of.txt",
-        f"identical content already ingested as raw/{existing_id}.md\n",
+        sidecar,
         2,
     )
-    record.append("duplicates", {
+    entry: dict = {
         "file": record.claimed.name,
         "existing_id": existing_id,
-        "classification": files.existing_note_classification(
-            record.drain.vault,
-            existing_id,
-        ),
-    })
+        "classification": conflict["effective_tier"] if conflict else existing_tier,
+    }
+    if conflict is not None:
+        entry["tier_conflict"] = True
+        entry["existing_classification"] = existing_tier
+        entry["conflict_authority"] = conflict["authority"]
+        record.drain.report.setdefault("tier_conflicts", []).append(conflict)
+    from . import receipt_hooks
+
+    receipt_status = (
+        "awaiting_review"
+        if conflict is not None and str(conflict.get("status") or "") != "applied"
+        else "duplicate"
+    )
+    receipt_hooks.record_claim_outcome(
+        record,
+        receipt_status,
+        reason="tier_conflict" if receipt_status == "awaiting_review" else "duplicate",
+        note_id=existing_id,
+        classification=str(entry.get("classification") or "") or None,
+        signed=True,
+    )
+    record.append("duplicates", entry)
     record.terminal = True
     return record

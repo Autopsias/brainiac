@@ -32,6 +32,7 @@ CONTENT_RETURNING_SUBCOMMANDS: tuple[str, ...] = (
     "search",          # fused RRF BM25+dense
     "hybrid-search",   # alias of search
     "diagnose",        # per-target rank trace; target fields are gated separately
+    "dossier",         # decision layer + sources + tensions via apply_gate + gate_dossier_tensions
     "grep",            # lexical scan
     "bases-query",     # structured frontmatter view
     "graph-expand",    # wikilink-BFS + PPR discovery candidates
@@ -44,6 +45,11 @@ CONTENT_RETURNING_SUBCOMMANDS: tuple[str, ...] = (
     # chokepoint as the read verbs above — brain-cli-gaps.md G1 explicitly
     # requires both members of a near-dup pair to be gated before surfacing.
     "curate", "integrity", "promote-scan",
+    # DLV-01 deliverable census lists marked note ids + tiers via apply_gate.
+    "shelf",
+    # ADR-0003 Ruling 8: ingest reports carry promoted note ids + duplicates
+    # routed through apply_gate before emission.
+    "ingest", "ingest-transcript",
     # UX-02 summary surfaces (H-1) — brief/digest build their note list from
     # the SAME recent() feed as `recent` above, so they route through the
     # SAME apply_gate chokepoint before that list is assembled into the
@@ -54,23 +60,109 @@ CONTENT_RETURNING_SUBCOMMANDS: tuple[str, ...] = (
     # gated the SAME way (both endpoints of a candidate pair must clear the
     # cap) before they reach the CLI output or a maintain hot-queue entry.
     "graphify",
+    # INT-01: interview emits open questions with source excerpts (`context`)
+    # and referenced note ids; gated through apply_gate before rendering.
+    "interview",
 )
 
-# Host-broker / maintenance commands return STATUS, never note bodies — they are
-# intentionally NOT gated by classification (nothing to leak) and so are NOT in
-# the list above. Listed here for the audit so the split is explicit.
+# Host-broker / maintenance / status commands return operational status, counts,
+# or write receipts rather than arbitrary vault note bodies — they are
+# intentionally NOT gated by classification and so are NOT in the list above.
+# Listed here for the audit so every registered command sits in an explicit
+# disjoint partition.
 NON_CONTENT_SUBCOMMANDS: tuple[str, ...] = (
-    "draft-capture", "rebuild", "sync", "snapshot", "status", "project",
-    "write", "verify-audit", "audit-pubkey", "vm-egress-tier", "anchor",
-    "verify-anchor", "backup", "restore",
-    "check", "health", "maintain",
+    "draft-capture", "capture", "rebuild", "warmup", "sync", "snapshot",
+    "restore-index", "status", "project", "authorize-original",
+    "write", "verify-audit", "audit-key", "audit-pubkey", "vm-egress-tier",
+    "anchor", "verify-anchor", "backup", "restore",
+    "check", "health", "maintain", "sweep-workspace",
+    "health-report", "graph-report",
     # TMP-02: two note ids + a status/audit summary — no note bodies returned.
-    "supersede",
+    "supersede", "unsupersede",
     # SUI-02: per-client wiring status (diff/confirm/write report) — no note
     # bodies, no BrainCore construction at all. Host-only (refused at the
     # VM_ALLOWED gate in cli.py before this command ever dispatches).
     "connect",
+    # Lifecycle, diagnostics, provisioning, hooks, outbound guard, update,
+    # keystore status/migration, and host-only owner workflow/eval commands.
+    "init", "doctor", "alerts", "check-egress", "exceptions",
+    "install-hook", "mcp-config", "provision-request", "provision-drain",
+    "provision-local", "keystore", "update", "eval",
+    "inbox", "retro", "skill-guide",
 )
+
+
+def validate_subcommand_registry(
+    registered: Iterable[str],
+    content: Iterable[str] = CONTENT_RETURNING_SUBCOMMANDS,
+    non_content: Iterable[str] = NON_CONTENT_SUBCOMMANDS,
+) -> None:
+    """Assert ``registered`` is the exact disjoint union of ``content`` and ``non_content``.
+
+    Raises ``ValueError`` on any unclassified registered command, any overlap
+    between the two lists, any duplicate inside a list, or any stale classified
+    entry that is no longer registered.
+    """
+    content_list = list(content)
+    non_content_list = list(non_content)
+    content_dups = sorted({c for c in content_list if content_list.count(c) > 1})
+    non_content_dups = sorted({c for c in non_content_list if non_content_list.count(c) > 1})
+    if content_dups or non_content_dups:
+        raise ValueError(
+            f"duplicate subcommand entries: content={content_dups}, non_content={non_content_dups}"
+        )
+    content_set = set(content_list)
+    non_content_set = set(non_content_list)
+    overlap = sorted(content_set & non_content_set)
+    if overlap:
+        raise ValueError(f"subcommand classification overlap: {overlap}")
+    registered_set = set(registered)
+    classified = content_set | non_content_set
+    unclassified = sorted(registered_set - classified)
+    if unclassified:
+        raise ValueError(f"unclassified registered subcommands: {unclassified}")
+    extra = sorted(classified - registered_set)
+    if extra:
+        raise ValueError(f"classified subcommands not in COMMAND_GROUPS: {extra}")
+
+
+def _apply_conflict_floors(items: list[dict], key: str) -> list[dict]:
+    """Enforce host-controlled durable tier conflicts at the egress boundary.
+
+    Runs BEFORE ``ClassificationFilter`` so a note whose durable conflict floor
+    exceeds its indexed/stale classification is withheld from lower-tier readers
+    immediately, even before a sync or rebuild completes. Fails closed if the
+    host conflict store is unreadable or symlinked.
+    """
+    core = _drift_source() if _drift_source is not None else None
+    vault = getattr(core, "vault", None)
+    from . import config as _cfg
+
+    if vault is None or not items or getattr(core, "role", _cfg.ROLE_HOST) != _cfg.ROLE_HOST:
+        return items
+    from .runtime.tier_conflicts import effective_conflict_policy, floor_for_note
+
+    c_id, c_path, raw_floor = effective_conflict_policy(vault)
+    if not c_id and not c_path and not raw_floor:
+        return items
+    vault_prefix = str(vault).rstrip("/") + "/"
+    out: list[dict] = []
+    for item in items:
+        if not isinstance(item, dict):
+            out.append(item)
+            continue
+        nid = str(item.get("id") or "")
+        rel = str(item.get("vault_path") or item.get("path") or "").replace("\\", "/")
+        if rel.startswith(vault_prefix):
+            rel = rel[len(vault_prefix):]
+        rel = rel.lstrip("/")
+        zone = str(item.get("zone") or "")
+        floor = floor_for_note(nid, rel, zone, c_id, c_path, raw_floor)
+        if floor and cls.rank(floor) > cls.rank(item.get(key)):
+            item = dict(item)
+            item[key] = floor
+        out.append(item)
+    return out
 
 
 def apply_gate(
@@ -83,7 +175,7 @@ def apply_gate(
     content-returning subcommand and by the MCP adapter — one code path, no
     second egress surface to keep in sync.
     """
-    items = list(items)
+    items = _apply_conflict_floors(list(items), key=key)
     flt = cls.ClassificationFilter(max_tier=max_tier)
     surfaced = flt.filter(items, key=key)
     _mark_content_trust(surfaced)
@@ -134,6 +226,18 @@ _TALLY: _contextvars.ContextVar[dict[str, int] | None] = _contextvars.ContextVar
 )
 
 
+def begin_tally() -> None:
+    """Start a fresh per-call tally container that survives worker-thread offloading.
+
+    In ``mcp>=2``, sync tool handlers run inside ``anyio.to_thread.run_sync``,
+    which copies the caller's ``contextvars.Context`` into the worker thread.
+    Pre-allocating a fresh dict here gives each call its own isolated mutable
+    counter so mutations inside the worker thread remain visible when the
+    event-loop task flushes the SEC-06 read record.
+    """
+    _TALLY.set({"gates": 0, "surfaced": 0, "withheld": 0})
+
+
 def _tally(surfaced: int, withheld: int) -> None:
     cur = _TALLY.get()
     if cur is None:
@@ -152,7 +256,8 @@ def gated() -> bool:
     (``brain.cli_cmds._read_record``), and consuming the tally there would empty it
     before the SEC-06 record is flushed.
     """
-    return bool(_TALLY.get())
+    cur = _TALLY.get()
+    return bool(cur and cur.get("gates", 0) > 0)
 
 
 def take_tally() -> dict[str, int] | None:
@@ -163,6 +268,8 @@ def take_tally() -> dict[str, int] | None:
     """
     cur = _TALLY.get()
     _TALLY.set(None)
+    if not cur or cur.get("gates", 0) <= 0:
+        return None
     return cur
 
 
@@ -243,7 +350,11 @@ PRODUCED_BY_KEY = "produced_by"
 #: evidence. `promote`, `save-conversation` and `kb-curator` stamp EVERY note
 #: they write (decisions included), so they do not mark a note by themselves —
 #: this deliberately narrows the brief's "any provenance.produced_by" rule.
-_PROPOSAL_SURFACES = frozenset({"inbox-deliverables", "brainiac-codex-weekly-synthesis"})
+_PROPOSAL_SURFACES = frozenset({
+    "inbox-deliverables",
+    "brainiac-codex-weekly-synthesis",
+    "brainiac-claude-weekly-synthesis",
+})
 #: The five producing surfaces whose name may be echoed on a row. Closed
 #: vocabulary: `capture` keeps caller keys, so any other string is outside text.
 _KNOWN_SURFACES = _PROPOSAL_SURFACES | {"save-conversation", "promote", "kb-curator"}

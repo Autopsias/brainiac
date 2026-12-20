@@ -101,8 +101,12 @@ async def main() -> int:
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             init_result = await session.initialize()
-            print(f"[smoke] initialize() OK — server: {init_result.serverInfo.name} "
-                  f"{init_result.serverInfo.version}")
+            server_info = (
+                getattr(init_result, "server_info", None)
+                or getattr(init_result, "serverInfo", None)
+            )
+            print(f"[smoke] initialize() OK — server: {server_info.name} "
+                  f"{server_info.version}")
 
             tools_result = await session.list_tools()
             tool_names = {t.name for t in tools_result.tools}

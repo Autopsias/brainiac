@@ -126,26 +126,6 @@
       "count": 1
     },
     {
-      "file": "src/brain/mcp_adapter.py",
-      "rule": "unresolved-attribute",
-      "count": 21
-    },
-    {
-      "file": "src/brain/mcp_tools/_elicitation.py",
-      "rule": "unresolved-attribute",
-      "count": 4
-    },
-    {
-      "file": "src/brain/mcp_tools/_tasks.py",
-      "rule": "invalid-return-type",
-      "count": 3
-    },
-    {
-      "file": "src/brain/mcp_tools/_verbs.py",
-      "rule": "unresolved-attribute",
-      "count": 3
-    },
-    {
       "file": "src/brain/runtime/tier_conflicts.py",
       "rule": "not-subscriptable",
       "count": 2

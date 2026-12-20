@@ -91,7 +91,7 @@ from __future__ import annotations
 from contextvars import ContextVar as _ContextVar
 import functools as _functools
 import inspect as _inspect
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 _ACTIVE_PROTOCOL: _ContextVar[str | None] = _ContextVar(
     "_brain_active_protocol", default=None,
@@ -616,7 +616,13 @@ def _wrap_sync_for_loop(fn: Any) -> Any:
     return _loop_bound
 
 
-class _BrokerServerMixin:
+if TYPE_CHECKING:
+    _BrokerBase: Any = Any
+else:
+    _BrokerBase = object
+
+
+class _BrokerServerMixin(_BrokerBase):
     """Registration-door guards and SEC-06 mediation mixed into :class:`MCPServer`."""
 
     def __init__(

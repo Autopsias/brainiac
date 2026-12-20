@@ -274,7 +274,8 @@ def _clean_version_ref(raw: Any) -> str:
 
 def _linked_version_ids(primary: dict[str, Any], core: Any) -> list[str]:
     primary_id = str(primary.get("id") or "")
-    fm = primary.get("frontmatter") if isinstance(primary.get("frontmatter"), dict) else {}
+    raw_fm = primary.get("frontmatter")
+    fm: dict[str, Any] = raw_fm if isinstance(raw_fm, dict) else {}
     linked: list[str] = []
     for raw in (
         primary.get("superseded_by"),

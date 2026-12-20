@@ -255,7 +255,8 @@ def safe_version_label(note: dict[str, Any]) -> str:
 
 def safe_version_date(note: dict[str, Any]) -> str:
     """Extract a safe display date string for one visible version."""
-    fm = note.get("frontmatter") if isinstance(note.get("frontmatter"), dict) else {}
+    raw_fm = note.get("frontmatter")
+    fm: dict[str, Any] = raw_fm if isinstance(raw_fm, dict) else {}
     for candidate in (
         note.get("updated"),
         fm.get("updated"),

@@ -64,20 +64,31 @@ def wait_for_pypi(version: str, scratch: Path) -> str:
 def _verify_served_against_pilot_approval(downloaded: list[Path], pilot_approval: dict) -> str:
     """Assert PyPI served the exact pilot-approved wheel (and sdist when downloaded)."""
     from tools.release_artifacts import compute_archive_content_sha256
+    from tools.release_promotion import _verify_wheel_canonical_envelope
+    from tools.release_withdrawal import PromotionError
 
     arts = pilot_approval.get("artifacts") or {}
     expected_wheel = arts.get("wheel_filename")
-    expected_wheel_sha = arts.get("wheel_sha256")
     expected_wheel_content = arts.get("wheel_content_sha256")
+    source_date_epoch = pilot_approval.get("source_date_epoch")
     wheel_verified = False
     for p in downloaded:
         actual_sha = hashlib.sha256(p.read_bytes()).hexdigest()
         actual_content = compute_archive_content_sha256(p)
         if p.suffix == ".whl":
-            if p.name != expected_wheel or actual_sha != expected_wheel_sha or actual_content != expected_wheel_content:
+            # Raw zip bytes can differ across macOS vs Linux zlib compression streams;
+            # verify filename, canonical zip timestamps/EOCD envelope, and member contents.
+            try:
+                _verify_wheel_canonical_envelope(p, source_date_epoch)
+            except PromotionError as exc:
                 raise _pp.PublishError(
-                    f"PyPI served wheel {p.name} (sha256 {actual_sha[:16]}…) that differs from "
-                    f"pilot-approved bytes ({str(expected_wheel_sha)[:16]}…)"
+                    f"PyPI served wheel {p.name} (sha256 {actual_sha[:16]}…) differs from "
+                    f"pilot-approved bytes: {exc}"
+                ) from exc
+            if p.name != expected_wheel or actual_content != expected_wheel_content:
+                raise _pp.PublishError(
+                    f"PyPI served wheel {p.name} (content sha256 {actual_content[:16]}…) that differs from "
+                    f"pilot-approved bytes ({str(expected_wheel_content)[:16]}…)"
                 )
             wheel_verified = True
         elif p.name.endswith(".tar.gz"):

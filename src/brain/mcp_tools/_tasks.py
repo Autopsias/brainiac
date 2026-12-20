@@ -654,7 +654,7 @@ async def handle_task_augmented_tool_call(
     ctx: Any,
     params: Any,
     protocol: str,
-) -> dict[str, Any] | None:
+) -> Any:
     """Intercept ``tools/call`` when ``params.task`` is set on an opted-in ``2026-07-28`` session.
 
     Returns ``None`` when the call should proceed synchronously (unconsented,

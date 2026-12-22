@@ -24,7 +24,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 TREND_LOOKBACK_DAYS = 7
 HOT_QUEUE_TAIL_ENTRIES = 8
@@ -138,7 +138,7 @@ def _load_maintenance(brain_exe: str | None) -> tuple[Any | None, str]:
 # ---------------------------------------------------------------------------
 # Host vault registry (~/.brainiac/workspaces.json). Reuses
 # tools/workspace_registry.py's reader when a repo checkout is discoverable
-# (same pattern src/brain/doctor.py's own registry check uses); falls back to
+# (same pattern src/brain/doctor/'s own registry check uses); falls back to
 # a plain read of the JSON file otherwise — never raises, an unreadable/
 # missing registry just means "no vaults found".
 # ---------------------------------------------------------------------------
@@ -170,25 +170,53 @@ def _registered_host_vaults() -> list[str]:
 # ---------------------------------------------------------------------------
 # brain CLI subprocess helpers
 # ---------------------------------------------------------------------------
-def _run_brain_json(brain_exe: str, vault: str, *args: str) -> tuple[dict | None, str | None]:
-    """Runs `brain --vault <vault> <args> --json`. ``doctor`` (and
-    potentially other subcommands) intentionally exits non-zero when it
-    finds issues — same convention as a linter — so a non-zero return code
-    with valid JSON on stdout is NOT an error; only a genuine crash (no
-    parseable JSON at all) is reported as one."""
+def _format_subprocess_error(proc: subprocess.CompletedProcess[str]) -> str:
+    """Format a subprocess failure into a non-empty error string."""
+    stderr = (proc.stderr or "").strip()
+    if stderr:
+        if "\ufffd" in stderr:
+            return f"exit {proc.returncode}: {stderr}"[:500]
+        return stderr[:500]
+    stdout = (proc.stdout or "").strip()
+    if stdout:
+        return f"exit {proc.returncode}: {stdout}"[:500]
+    return f"exit {proc.returncode}"
+
+
+def _run_brain_json(
+    brain_exe: str,
+    vault: str,
+    *args: str,
+    accept_nonzero: Callable[[int, dict[str, Any]], bool] | None = None,
+) -> tuple[dict | None, str | None]:
+    """Run ``brain --vault <vault> <args> --json`` and fail closed on errors.
+
+    Every non-zero exit (and any payload with a truthy top-level ``error``)
+    returns a non-empty failure string unless ``accept_nonzero(returncode,
+    parsed)`` proves the payload itself carries actionable findings.
+    """
     try:
         proc = subprocess.run(
             [brain_exe, "--vault", vault, *args, "--json"],
-            capture_output=True, text=True, timeout=120,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=120,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return None, f"{type(exc).__name__}: {exc}"
     try:
         parsed = json.loads(proc.stdout)
     except ValueError:
-        return None, (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()[:500]
+        return None, _format_subprocess_error(proc)
     if not isinstance(parsed, dict):
+        if proc.returncode != 0:
+            return None, _format_subprocess_error(proc)
         return None, f"expected JSON object, got {type(parsed).__name__}"
+    if parsed.get("error"):
+        return None, _format_subprocess_error(proc)
+    if proc.returncode != 0 and not (
+        accept_nonzero is not None and accept_nonzero(proc.returncode, parsed)
+    ):
+        return None, _format_subprocess_error(proc)
     return parsed, None
 
 
@@ -406,17 +434,9 @@ def _informational_rows(doctor: Any) -> list[str]:
     return notes
 
 
-def _doctor_row_problems(doctor: Any) -> list[tuple[str, str, str]]:
-    if doctor is None:
-        return []
-    if not isinstance(doctor, dict):
-        return [("broken", "malformed brain doctor payload",
-                 "check `brain doctor --json` manually for the raw output")]
-    if "rows" in doctor and not isinstance(doctor["rows"], list):
-        return [("degraded", "malformed brain doctor rows payload",
-                 "see `brain doctor --json` for detail")]
+def _actionable_row_problems(rows: list[Any]) -> list[tuple[str, str, str]]:
     problems: list[tuple[str, str, str]] = []
-    for row in doctor.get("rows") or []:
+    for row in rows:
         if not isinstance(row, dict):
             problems.append((
                 "degraded", "malformed doctor row",
@@ -426,6 +446,74 @@ def _doctor_row_problems(doctor: Any) -> list[tuple[str, str, str]]:
             problems.append((
                 "degraded", f"{row.get('surface', '<unknown>')}: {row.get('detail', '')}",
                 row.get("remediation") or "see `brain doctor --json` for detail"))
+    return problems
+
+
+_DOCTOR_ROW_STATUSES = frozenset({
+    "current", "stale", "unmanaged", "manual-required",
+    "not-detectable", "unknown", "warn", "ok",
+})
+_DOCTOR_GATING_STATUSES = frozenset({"stale", "unknown"})
+
+
+def _is_valid_doctor_row(row: Any) -> bool:
+    """True only for a structurally complete ``brain doctor`` row."""
+    if not isinstance(row, dict):
+        return False
+    surface, status, detail = row.get("surface"), row.get("status"), row.get("detail")
+    if not (isinstance(surface, str) and surface.strip() and isinstance(detail, str)):
+        return False
+    if not (isinstance(status, str) and status in _DOCTOR_ROW_STATUSES):
+        return False
+    remediation, raw = row.get("remediation"), row.get("raw")
+    return (remediation is None or isinstance(remediation, str)) and (raw is None or isinstance(raw, dict))
+
+
+def _is_valid_stale_count(parsed: dict[str, Any]) -> bool:
+    if "stale_count" not in parsed:
+        return True
+    sc = parsed["stale_count"]
+    return isinstance(sc, int) and not isinstance(sc, bool) and sc > 0
+
+
+def _is_actionable_doctor_report(returncode: int, parsed: dict[str, Any]) -> bool:
+    """True only for a valid exit-1 ``brain doctor`` findings report.
+
+    ``brain doctor --json`` intentionally exits 1 when any gating surface
+    (``stale``/``unknown``) is non-current (``src/brain/cli_cmds/lifecycle.py``).
+    Validate every row's schema before classification so empty or malformed row
+    dicts (such as ``{}``) fail closed as BROKEN instead of passing as DEGRADED.
+    """
+    if returncode != 1 or parsed.get("ok") is not False or "error" in parsed:
+        return False
+    if not _is_valid_stale_count(parsed):
+        return False
+    rows = parsed.get("rows")
+    if not isinstance(rows, list) or not rows or not all(_is_valid_doctor_row(r) for r in rows):
+        return False
+    return any(
+        r["status"] in _DOCTOR_GATING_STATUSES
+        and _classify_doctor_row(r) not in _QUIET_CARE_CLASSES
+        for r in rows
+    )
+
+
+def _doctor_row_problems(doctor: Any) -> list[tuple[str, str, str]]:
+    if doctor is None:
+        return []
+    if not isinstance(doctor, dict):
+        return [("broken", "malformed brain doctor payload",
+                 "check `brain doctor --json` manually for the raw output")]
+    if "rows" in doctor and not isinstance(doctor["rows"], list):
+        return [("degraded", "malformed brain doctor rows payload",
+                 "see `brain doctor --json` for detail")]
+    problems = _actionable_row_problems(doctor.get("rows") or [])
+    if doctor.get("ok") is False and not problems:
+        problems.append((
+            "broken",
+            "brain doctor reported ok=false with no actionable rows",
+            "check `brain doctor --json` manually for the raw output",
+        ))
     return problems
 
 
@@ -515,7 +603,10 @@ def build_vault_report(brain_exe: str, vault_path: str, m: Any, maintenance_sour
     today = datetime.date.today()
     report: dict[str, Any] = {"vault": vault_path, "problems": []}
 
-    doctor, doctor_err = _run_brain_json(brain_exe, vault_path, "doctor")
+    doctor, doctor_err = _run_brain_json(
+        brain_exe, vault_path, "doctor",
+        accept_nonzero=_is_actionable_doctor_report,
+    )
     status, status_err = _run_brain_json(brain_exe, vault_path, "status")
     report["doctor"] = doctor
     report["status"] = status

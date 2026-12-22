@@ -98,9 +98,18 @@ finished until that is done.
 ## Path A — binary/semi-structured files: `brain ingest`
 
 ```bash
-cp /path/to/the/file "$BRAIN_VAULT/inbox/"
-brain --vault "$BRAIN_VAULT" ingest --json     # or: brain sync (drains inbox/ first)
+src=/path/to/the/file
+dest="$BRAIN_VAULT/inbox/$(basename "$src")"
+if [ -e "$dest" ]; then
+  echo "Name clash in inbox/: $dest already exists — report to the user and stop." >&2
+else
+  cp -n "$src" "$dest" && brain --vault "$BRAIN_VAULT" ingest --json     # or: brain sync (drains inbox/ first)
+fi
 ```
+
+Check for an existing file first and use `cp -n` so a waiting file of the same
+name in `inbox/` is never overwritten or ingested by mistake; if a file with
+that name already sits in `inbox/`, report the name clash to the user and stop.
 
 The ingestion pipeline (ADR-0003 Ruling 1, ING-01
 through ING-03) handles extraction, an extraction-quality gate, immutable
@@ -206,16 +215,16 @@ brain --vault "$BRAIN_VAULT" sync
 
 `write` signs and commits the Markdown file but does **not** touch the
 search index — the source is not retrievable until `sync` runs, so treat
-this step as **mandatory after every `write`**, not optional. `sync` does
-incremental upsert-by-content-hash plus delete-propagation and drains any
-pending `capture-inbox/` drafts first (the VM's unsigned captures become
-durable here too) — it is also the right call after a batch of writes.
-`--publish` republishes the read-only snapshot under `<vault>/.brain/snapshot/`.
-That snapshot exists for workspaces installed BEFORE the Closed Stacks cutover;
-it is the on-mount copy the cutover removes. A Cowork session reading through
-the desk does not need it — the desk queries the host's live index — so do not
-add `--publish` on the VM's behalf. Add it only when the owner still runs a
-pre-cutover workspace and has asked for it.
+this step as **mandatory after every `write`**, not optional.
+
+**Host vs `--role vm` (draft and publish, AGENTS.md §6).**
+- **On the host:** run `sync` (above) to drain pending `capture-inbox/`
+  drafts, sign them, and update the search index. Add `--publish` (host only,
+  for pre-cutover workspaces) only when the owner still runs a pre-cutover
+  on-mount snapshot and has asked for it.
+- **With `--role vm`:** a capture is a draft — stage the draft and stop;
+  only a host `sync` signs and publishes it. (In a relocated Cowork session,
+  the desk's `capture` tool forwards to the host broker directly.)
 
 ## Phase 4 — link the source (MANDATORY, all three paths)
 
@@ -231,7 +240,7 @@ reports the ingest as done.
 ```bash
 brain --vault "$BRAIN_VAULT" write "brain/resources/<note-id>.md" \
   --content "..." --reason "link: derived note for <source-id>"
-brain --vault "$BRAIN_VAULT" sync --publish
+brain --vault "$BRAIN_VAULT" sync
 ```
 
 Four rules the note has to satisfy (AGENTS.md §4 rule 4, the BAK-04 lane):

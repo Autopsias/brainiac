@@ -13,6 +13,63 @@ from ..retrieval.vectors import SqliteVecBackend
 logger = logging.getLogger(__name__)
 
 
+class IndexNotBuiltError(RuntimeError):
+    """Raised when a read command opens a vault whose search index is not built."""
+
+    error_code = "index_not_built"
+    next_step = "brain sync"
+
+    def __init__(self, db_path: Path | str | None = None) -> None:
+        self.db_path = Path(db_path) if db_path is not None else None
+        super().__init__(
+            "search index is not built for this vault; run `brain sync` (or `brain rebuild`) first"
+        )
+
+
+def _sqlite_ro_uri(path: Path) -> str:
+    """Build a percent-encoded SQLite read-only ``file:`` URI for *path*."""
+    return path.resolve().as_uri() + "?mode=ro"
+
+
+def _connect_ro_checked(path: Path) -> sqlite3.Connection:
+    """Open *path* read-only and verify it has at least one table.
+
+    Never creates *path* or its parent directory. Missing, 0-byte, or tableless
+    files raise ``IndexNotBuiltError``. A file with tables (even if ``notes`` is
+    missing) or corrupt bytes returns the read-only connection so the existing
+    damaged-index path handles it.
+    """
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        raise IndexNotBuiltError(path) from None
+    if st.st_size == 0:
+        raise IndexNotBuiltError(path)
+    try:
+        conn = sqlite3.connect(_sqlite_ro_uri(path), uri=True)
+    except sqlite3.OperationalError:
+        try:
+            st = path.stat()
+        except FileNotFoundError:
+            raise IndexNotBuiltError(path) from None
+        if st.st_size == 0:
+            raise IndexNotBuiltError(path) from None
+        raise
+    try:
+        names = {
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+    except sqlite3.DatabaseError:
+        return conn  # corrupt/unreadable DB keeps the existing damaged-index path
+    if not names:
+        conn.close()
+        raise IndexNotBuiltError(path)
+    return conn
+
+
 def _load_vector_backend(index: Any, conn: sqlite3.Connection) -> None:
     if not isinstance(index.backend, SqliteVecBackend):
         return
@@ -24,14 +81,27 @@ def _load_vector_backend(index: Any, conn: sqlite3.Connection) -> None:
 
 
 def _open_read_only(index: Any) -> sqlite3.Connection:
-    # mode=ro means SQLite cannot create the snapshot or a write journal/WAL.
-    conn = sqlite3.connect(f"file:{index.db_path}?mode=ro", uri=True)
+    path = Path(index.db_path)
+    if path == Path(":memory:"):
+        conn = sqlite3.connect(":memory:")
+    elif getattr(index, "_require_built", False):
+        conn = _connect_ro_checked(path)
+    else:
+        # mode=ro means SQLite cannot create the snapshot or a write journal/WAL.
+        conn = sqlite3.connect(_sqlite_ro_uri(path), uri=True)
     _load_vector_backend(index, conn)
     try:
         conn.execute("PRAGMA query_only=ON")
-    except sqlite3.OperationalError:
+    except sqlite3.DatabaseError:
         pass
     return conn
+
+
+def open_read_only_checked(index: Any) -> sqlite3.Connection:
+    """Pin *index* to checked read-only mode and open/verify its connection once."""
+    index.read_only = True
+    index._require_built = True
+    return open_connection(index)
 
 
 def _secure_sidecars(db_path: Path) -> None:

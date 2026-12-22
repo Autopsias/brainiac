@@ -334,6 +334,12 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # H-4: top-level guard -- never a raw traceback  # noqa: BLE001 — top-level guard: prints the error, no traceback, returns 3
         raw_args = argv if argv is not None else sys.argv[1:]
         as_json = "--json" in raw_args
+        if err_code := getattr(exc, "error_code", None):
+            payload: dict[str, Any] = {"error": err_code, "detail": str(exc)}
+            if next_step := getattr(exc, "next_step", None):
+                payload["next_step"] = next_step
+            _emit(payload if as_json else f"{err_code}: {exc}", as_json)
+            return 3
         _emit(
             {"error": type(exc).__name__, "detail": str(exc)}
             if as_json
@@ -404,6 +410,20 @@ def _refuse_vm_command(args: Any, role: str, config: Any) -> int | None:
         as_json,
     )
     return 4
+
+
+_READ_COMMANDS = frozenset({
+    "search", "hybrid-search", "diagnose", "dossier",
+    "grep", "bases-query", "graph-expand", "get", "read", "recent",
+})
+
+def _check_read_index(cmd: str, role: str, config: Any, core: Any) -> None:
+    """Fail fast with IndexNotBuiltError and open host reads in read-only mode once."""
+    if cmd not in _READ_COMMANDS or core is None or role == config.ROLE_VM:
+        return
+    from .index_stages.connection import open_read_only_checked
+
+    open_read_only_checked(core.index)
 
 
 _INTERVENTION_CMD_MAP: dict[str, str] = {
@@ -516,6 +536,7 @@ def _main(argv: list[str] | None = None) -> int:
         group = command_groups.get(args.cmd)
         if group is None:  # pragma: no cover - argparse owns the command vocabulary
             return 2
+        _check_read_index(args.cmd, role, config, core)
         ctx = CommandContext(role=role, config=config, core=core)
         run_cmd = lambda: group.run(args, ctx)  # noqa: E731
     from . import egress as _egress_reset

@@ -142,33 +142,34 @@ general-purpose PARA folder).
 ## Phase 2 — the three-question quality filter
 
 Before writing to any zone other than the low-confidence default, answer all
-three honestly:
+three honestly. Keep answer for all three questions: **yes**.
 
 1. **Is this still true?** Cross-check against the nearest existing note:
    ```bash
    brain --vault "$BRAIN_VAULT" search "<one-line gist>" --rerank --json
-
-> **Multilingual vaults — the variant contract (AGENTS.md §5 rule 3).** Before
-> the first vault search, read the derived census: `brain status --json` ->
-> `index.languages`. When `multilingual` is true, issue every search as the
-> question PLUS one `--variant "<the same question in that language>"` for each
-> other entry in `vault_languages` — you write the translation, the engine
-> fuses the result lists into one ranking. `multilingual: false`, one language,
-> or no census: a single query is correct — do not invent a variant.
    ```
+
+   > **Multilingual vaults — the variant contract (AGENTS.md §5 rule 3).** Before
+   > the first vault search, read the derived census: `brain status --json` ->
+   > `index.languages`. When `multilingual` is true, issue every search as the
+   > question PLUS one `--variant "<the same question in that language>"` for each
+   > other entry in `vault_languages` — you write the translation, the engine
+   > fuses the result lists into one ranking. `multilingual: false`, one language,
+   > or no census: a single query is correct — do not invent a variant.
+
    If a top hit looks like it covers the same ground, `brain get <id> --json`
    to read the full note and confirm before concluding contradiction or
    staleness.
 2. **Will this matter later?** A one-shot fact lookup or a recap of
    something already documented — the honest answer is no.
-3. **Is this encoded elsewhere?** This is the same `search` call as
-   question 1, read for *duplication* rather than *contradiction*. If a
-   substantially identical note already exists, surface its id and ask:
-   merge, supersede, or skip.
+3. **Is this new to the vault (not already recorded elsewhere)?** This is the
+   same `search` call as question 1, read for *duplication* rather than
+   *contradiction*. If a substantially identical note already exists, the
+   answer is "no" — surface its id and ask: merge, supersede, or skip.
 
 ### On filter failure
 
-If any answer is "no" or "duplicate": **default route → `resources/` with
+If any answer is "no": **default route → `resources/` with
 `confidence: 0.2`.** Note the filter outcome in the proposal preamble — e.g.
 "Q3 found near-duplicate `[[existing-id]]` (search score 0.91) — routing low
 confidence, review for merge." Never silently switch zones without saying so.

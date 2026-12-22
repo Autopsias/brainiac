@@ -26,7 +26,7 @@ where the installed `~/.brainiac/venv` build predates
 The same walk-up-and-check pattern locates `tools/workspace_registry.py`
 for reading `~/.brainiac/workspaces.json` (`_registered_host_vaults()`);
 absent a checkout, it falls back to a plain JSON read of the same file
-(`doctor.py`'s own registry check uses this identical fallback shape).
+(`src/brain/doctor/`'s own registry check uses this identical fallback shape).
 
 ## Health-history fields rendered
 
@@ -78,7 +78,7 @@ Overall verdict across vaults = the worst individual vault's verdict.
 
 ## Known environmental caveat: doctor role detection
 
-`brain doctor`'s `looks_like_vm_stage()` check (src/brain/doctor.py)
+`brain doctor`'s `looks_like_vm_stage()` check (src/brain/doctor/)
 infers "this is a staged Cowork VM copy" when `tools/workspace_registry.py`
 and a resolvable `pyproject.toml` SSOT are both absent *relative to the
 running `brain` package's own location* — which can also be true for a

@@ -26,54 +26,54 @@ Cowork, a cloud/remote agent, or any ephemeral VM/sandbox) — do NOT run the
 installer here; anything it puts on PATH gets wiped and never reaches the
 user's real terminal. Route by what the user wants:
 
-**They want a NEW vault, from this sandbox (PRV-10 — the normal Cowork
-path, works whenever the host already runs at least one Brainiac vault):**
+**They want a NEW vault (for Cowork or host use):** do NOT stage a sandbox
+`provision-request` under `<workspace>/vault` — the sandbox drain can only
+create a co-located vault inside the attached Cowork folder, which exposes
+note bodies, overlay files, and `index.snapshot.sqlite` on the Cowork mount
+(VULN-3385; see `docs/security/vuln-3385-risk-reduction.md`). Instead, tell
+the user that creating a new relocated vault (`<vault>` outside `<workspace>`)
+needs a host session or terminal: show the Consent list below and get a yes
+before any host-side write, then run `/brainiac-install` on the host (in a
+host terminal or host agent session) so `<vault>` is created outside the
+attached Cowork workspace and wired to a separate `<workspace>`
+(`~/CoworkWorkspaces/<vault-basename>`). Do NOT try to work around the missing
+host steps from a sandbox (no key minting, no launchd, no registry writes).
 
-1. The vault lives at `<workspace>/vault` — never the workspace root.
-2. If `brain` is not on PATH here, `pip install --user brainiac-cli`
-   (the sandbox proxy allows PyPI).
-3. `BRAIN_VAULT=<workspace>/vault brain --role vm provision-request`
-4. Tell the user: the HOST completes provisioning on its next hourly
-   maintenance run (signing key check, per-vault nightly task, model
-   staging, registry). The outcome appears at
-   `vault/.brain/provision-result.json` — read it back to them when it
-   lands. Do NOT try to work around the missing host steps yourself (no
-   key minting, no launchd, no registry writes from a sandbox).
-
-**Ask first.** Before the `provision-request` above, show the Consent list
-below and get a yes: the request makes the host write all of it. The request
-carries **no** synthesis or download answer, so do not ask those two as choices.
-The host keeps its own settings. Say so: "Your Mac's weekly synthesis job, if it
-has one (or never declined one), will also cover this vault and can cost money.
-OK? [yes/no]" It needs its own yes. **no** → send no request.
-
-**They want the FIRST Brainiac install on a machine with none:** the drain
-has no nightly to ride there — say plainly that this route needs a terminal,
-print exactly this block for the user to paste into their own terminal, then
-wait for them to report back:
+**They want the FIRST Brainiac install on a machine with none:** say plainly
+that this route needs a terminal, show the Consent list below and get a yes
+before they run it, print exactly this block for the user to paste into their
+own terminal, then wait for them to report back:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/Autopsias/brainiac/main/install.sh -o /tmp/brainiac-install.sh
-bash /tmp/brainiac-install.sh
+(
+  d="$(mktemp -d)" && trap 'rm -rf "$d"' EXIT &&
+  curl -fsSL https://raw.githubusercontent.com/Autopsias/brainiac/v0.28.0/install.sh -o "$d/install.sh" &&
+  printf '%s  %s\n' '74347af8ea8684fd49d44688a6bd9d12103e43a61c6bacb60c9a7608254374f2' "$d/install.sh" | (if command -v shasum >/dev/null 2>&1; then shasum -a 256 -c -; else sha256sum -c -; fi) &&
+  bash "$d/install.sh"
+)
 ```
 
 Cowork runtime staging into an EXISTING workspace remains
-`/brainiac-cowork-setup` (host-side) — never conflate the three.
+`/brainiac-cowork-setup` (host-side) — never conflate the two.
 
 ## Consent — one step, before the first write
 
 First look, without writing: the operating system, `command -v brain`, whether
 the folder already holds notes, and on macOS whether
-`~/Library/LaunchAgents/com.brainiac.synthesis.plist` exists. Then ask for the folder (default
-`~/brainiac-workspace`; the vault is `<folder>/vault`) and show this list:
+`~/Library/LaunchAgents/com.brainiac.synthesis.plist` exists. Then ask for the
+vault folder (default `~/brainiac-vault`) and show this list (the Cowork
+workspace is a separate folder, default `~/CoworkWorkspaces/<vault-basename>`,
+never an ancestor of the vault):
 
 - **What gets installed:** the engine (Python packages from PyPI) and the
   search model, a download of about 563 MB.
-- **What gets written:** `<folder>` (vault and workspace files); an audit
-  signing key file; `~/.brainiac/workspaces.json`; a `brainiac-<folder>` server
-  in the Claude Desktop config; a session-start hook in `~/.claude`; the client
+- **What gets written:** `<vault>` (the vault itself) and `<workspace>` (the
+  separate Cowork workspace runtime — zero note bodies, zero overlay files,
+  zero snapshot database); an audit signing key file;
+  `~/.brainiac/workspaces.json`; a `brainiac-<vault-basename>` server in the
+  Claude Desktop config; a session-start hook in `~/.claude`; the client
   settings of Step 9 (`CLAUDE.md`, `AGENTS.md` or `.gemini/settings.json` in
-  `<folder>`, and for Claude Code the `brainiac-kernel` plugin).
+  `<vault>`, and for Claude Code the `brainiac-kernel` plugin).
 - **Scheduled jobs:** an hourly maintenance task (`com.brainiac.nightly.<id>`,
   on Windows `brain-daily-brief-<id>`) and, on macOS, a weekly synthesis task
   (`com.brainiac.synthesis`, Sunday 08:00).
@@ -103,15 +103,26 @@ Then ask, and wait for each answer:
 ## Step 1 — run the installer (PyPI-first)
 
 ```
-curl -fsSL https://raw.githubusercontent.com/Autopsias/brainiac/main/install.sh -o /tmp/brainiac-install.sh
-bash /tmp/brainiac-install.sh
+(
+  d="$(mktemp -d)" && trap 'rm -rf "$d"' EXIT &&
+  curl -fsSL https://raw.githubusercontent.com/Autopsias/brainiac/v0.28.0/install.sh -o "$d/install.sh" &&
+  printf '%s  %s\n' '74347af8ea8684fd49d44688a6bd9d12103e43a61c6bacb60c9a7608254374f2' "$d/install.sh" | (if command -v shasum >/dev/null 2>&1; then shasum -a 256 -c -; else sha256sum -c -; fi) &&
+  bash "$d/install.sh"
+)
 ```
 
 On Windows, run this in PowerShell instead:
 
 ```powershell
-irm https://raw.githubusercontent.com/Autopsias/brainiac/main/install.ps1 -OutFile install.ps1
-.\install.ps1
+$d = Join-Path ([System.IO.Path]::GetTempPath()) ("brainiac-" + [System.Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null
+try {
+  $f = Join-Path $d 'install.ps1'
+  irm https://raw.githubusercontent.com/Autopsias/brainiac/v0.28.0/install.ps1 -OutFile $f -ErrorAction Stop
+  if ((Get-FileHash -Path $f -Algorithm SHA256).Hash.ToLower() -ne '9ea18511c763f58529e6a8fc561fd1d803a413178a3413ad06470f683c00b2ea') { throw 'Checksum mismatch' }
+  powershell -ExecutionPolicy Bypass -File $f
+  if ($LASTEXITCODE -ne 0) { throw "Installer failed ($LASTEXITCODE)" }
+} finally { Remove-Item -Recurse -Force $d }
 ```
 
 `install.sh` itself tries, in order, `uv tool install 'brainiac-cli[mcp]'` →
@@ -163,33 +174,49 @@ own yes; the go-ahead above does not cover it. **no** → stop here: run no
 vault as not set up. If it is `"unreadable"`, access was denied: stop the same
 way.
 
-**Layout rule (must match `/brainiac-cowork-setup` and the Cowork session
-prompt): the vault always lives at `<workspace>/vault`.** Resolve the path
-the user gave BEFORE running anything:
+**Layout rule (must match `/brainiac-cowork-setup`): the vault and the Cowork
+workspace are two separate, disjoint directories — the vault lives outside the
+attached Cowork workspace folder, and the workspace never lives inside the
+vault (for example `<vault>/raw`).** Putting the vault inside `<workspace>`
+(for example at `<workspace>/vault`) exposes every note body, overlay file,
+and `index.snapshot.sqlite` on the Cowork VirtioFS mount, where a Cowork agent
+can read Restricted/MNPI notes straight off disk and bypass the host broker's
+classification filter and fail-closed read audit log — and it disables the
+installer's snapshot-on-mount refusal guard (VULN-3385; see
+`docs/security/vuln-3385-risk-reduction.md`). Keeping `<vault>` and
+`<workspace>` disjoint puts zero note bodies, zero overlay files, and zero
+snapshot database on a fresh or runtime-only Cowork mount.
 
-- Path holds plain notes and is not a vault → never use it as the workspace:
-  its notes would sit outside the vault and never be searched. Use the default
-  workspace and import that folder in Step 3b.
-- Path does not exist, or exists but is not yet a vault (no `brain/`, `raw/`,
-  or top-level `overlay/` inside) → it is the **workspace**; the vault is
-  `<path>/vault` (create it).
+Resolve both paths (after resolving symlinks and `.` / `..`) BEFORE running
+anything:
+
+- Path holds plain notes and is not a vault → never use it as the vault or
+  workspace: use the default vault (`~/brainiac-vault`) and import that
+  folder in Step 3b.
+- Path is not itself a vault, but `<path>/vault/` already holds `brain/`,
+  `raw/`, or `overlay/` (legacy workspace layout) → STOP before creating a
+  second vault at `<path>`. Use `<path>/vault` as `<vault>`, confirm detaching
+  `<path>` from Cowork if it is attached, and pick a separate `<workspace>`.
+- Path does not exist, or exists and is not yet a vault (no `brain/`, `raw/`,
+  or top-level `overlay/` inside, and no `<path>/vault/` vault) → use it as
+  `<vault>` (create it).
 - Path already IS a vault (has `brain/`, `raw/`, or `overlay/`) → use it as
-  the vault; its **parent** is the workspace. If its basename is not `vault`,
-  tell the user Cowork setup will need a `<workspace>/vault` layout and ask
-  before proceeding.
-
-Never scaffold a vault directly into the folder the user named — that is
-what causes a second, split-brain vault when a later step creates
-`<path>/vault`.
+  `<vault>`. If it sits inside an existing Cowork workspace, confirm detaching
+  that original workspace in Cowork (so no remaining attachment contains the
+  vault) and pick a separate `<workspace>`.
 
 `provision-local` always takes a `--workspace` (it wires the Cowork half of
 the vault too, harmlessly, whether or not this user ends up opening Cowork —
 see Step 7). Default it rather than asking a second question:
-`~/CoworkWorkspaces/<vault-basename>` (create if absent) unless the user
-already named one.
+`~/CoworkWorkspaces/<vault-basename>` (create if absent; must be disjoint from
+`<vault>` in both directions — neither an ancestor nor a subdirectory of
+`<vault>`). Before staging into an existing `<workspace>`, verify it is empty
+or holds only Brainiac runtime files (`CLAUDE.md`, `deliverables/`,
+`vault/.brain/`); if it holds unexpected files or notes, stop and offer a
+fresh directory without deleting anything.
 
-```
-brain provision-local <workspace>/vault --workspace <workspace>
+```bash
+brain provision-local "<vault>" --workspace "<workspace>"
 ```
 
 This one host-broker command wires the vault end to end: `init --full
@@ -223,7 +250,7 @@ wire 1 also seeds 3 generic sample notes — so this same call gives you
 content to verify search against, right here:
 
 ```
-brain --vault <workspace>/vault search "hybrid search vs pure vector" --json
+brain --vault "<vault>" search "hybrid search vs pure vector" --json
 ```
 
 Confirm the JSON output has: results with `classification` tiers present, an
@@ -248,7 +275,7 @@ Setup does not index notes that were already there. Skip this for a new vault.
 **The folder is already a vault:**
 
 ```
-brain --vault <workspace>/vault rebuild --json
+brain --vault "<vault>" rebuild --json
 ```
 
 `indexed` counts the notes search can see. A Markdown file with no `---` header
@@ -278,9 +305,9 @@ import nothing. **yes** → the first command only lists what would be imported
 (it exits 2), the second imports:
 
 ```
-brain --vault <workspace>/vault init --full --import-from <folder> --json
-brain --vault <workspace>/vault init --full --import-from <folder> --yes --json
-brain --vault <workspace>/vault rebuild --json
+brain --vault "<vault>" init --full --import-from "<folder>" --json
+brain --vault "<vault>" init --full --import-from "<folder>" --yes --json
+brain --vault "<vault>" rebuild --json
 ```
 
 Name every file the report lists as quarantined: it was not imported.
@@ -388,31 +415,33 @@ nothing and report the profile as empty.
 
 ## Step 9 — connect the person's client, then search through it
 
-Connect the client the person uses, from the folder they will open it in:
+Connect the client the person uses, from the vault folder they will open it
+in (the Cowork workspace `<workspace>` is for Cowork only and holds no notes):
 
 ```
-brain --vault <workspace>/vault connect --client claude-code --target <workspace> --yes
+brain --vault "<vault>" connect --client claude-code --target "<vault>" --yes
 ```
 
 `--client` is `claude-code`, `claude-desktop`, `codex` or `gemini`; the option
 is required. The Consent step covers this write. For `claude-desktop`, Step 3
 already added this vault's server: run no `connect` here.
 
-Then read through the connected client. Run this in `<workspace>`, with no
-`BRAIN_VAULT` set, so the folder alone picks the vault:
+Then read through the connected client. Run this in `<vault>`, clearing any
+stale `BRAIN_VAULT` so `--vault "<vault>"` picks this vault explicitly:
 
 ```bash
-cd <workspace> && env -u BRAIN_VAULT brain search "welcome" --json
+cd "<vault>" && env -u BRAIN_VAULT brain --vault "<vault>" search "welcome" --json
 ```
 
 ```powershell
-Set-Location <workspace>; Remove-Item Env:BRAIN_VAULT -ErrorAction SilentlyContinue; brain search "welcome" --json
+Set-Location "<vault>"; Remove-Item Env:BRAIN_VAULT -ErrorAction SilentlyContinue; brain --vault "<vault>" search "welcome" --json
 ```
 
 For a new vault, the hits must include `welcome-to-your-second-brain`. For an
 existing folder of notes, search a word that one of those notes holds. Pass only
-when that note is a hit and `brain get <id> --json` shows its text.
-Tell the person to open their assistant in `<workspace>`.
+when that note is a hit and `brain --vault "<vault>" get <id> --json` shows its
+text. Tell the person to open their host assistant in `<vault>` (and add
+`<workspace>` in Cowork if they use Cowork).
 
 **Claude Desktop reads less than this search.** Its server, added in Step 3,
 reads only notes labelled `Public` or `Internal`; a note with no label counts as
@@ -424,7 +453,7 @@ yes.
 
 - **yes** → use the server name that wire 5 printed, then search again with
   `--max-tier MNPI`:
-  `brain --vault <workspace>/vault connect --client claude-desktop --name <name> --max-tier MNPI --yes`
+  `brain --vault "<vault>" connect --client claude-desktop --name <name> --max-tier MNPI --yes`
 - **no** → change nothing. Report that Claude Desktop cannot see those notes.
 
 Running `provision-local` again sets the limit back to `Internal`; ask again
@@ -442,11 +471,11 @@ Brainiac install report
 ✅/❌ install — channel: uv tool | pipx | pip --user | editable-checkout (--dev)
 ✅/❌ engine verify (brain --version)
 ✅/❌ search verify (tiers + egress block, no embedder warning)
-✅/❌ brain-nightly registered — label: com.brainiac.nightly.<id> (per-vault), vault: <workspace>/vault, schedule: <time>
+✅/❌ brain-nightly registered — label: com.brainiac.nightly.<id> (per-vault), vault: <vault>, schedule: <time>
 ✅/⏳/❌ audit key: present (preserved) | created (by user) | pending user command
 ✅/❌ workspace registry: recorded <vault_path> (target: host)
 ✅/❌ session-start alert hook: registered | already-registered (~/.claude/settings.json)
-✅/❌ client connected: <client>, and a search from <workspace> returned a known note
+✅/❌ client connected: <client>, and a search against <vault> returned a known note
 ✅/⏸ weekly synthesis: on (can cost money) | already on for this Mac, covers this vault | off (declined)
 ✅/⚠️ Claude Desktop: reads every note | reads Public and Internal only (<what it cannot see>) | not used
 ✅/⚠️ owner profile: filled (<files>) | empty — the outbound guard catches no term until keywords/glossary.md lists private names

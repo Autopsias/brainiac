@@ -117,12 +117,28 @@ def serial_limit() -> int:
     return int(raw)
 
 
-def _tests(py: str, wait: str) -> int:
+def _resolve_test_targets(select: bool) -> list[str]:
+    if not select:
+        return ["tests"]
+    tools_dir = str(Path(__file__).resolve().parent)
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import select_tests
+    res = select_tests.select_tests(ROOT)
+    if res.fallback:
+        print(f"check: select fallback ({res.reason}); running full default test set", flush=True)
+        return ["tests"]
+    print(f"check: select {res.reason}", flush=True)
+    return res.selected
+
+
+def _tests(py: str, wait: str, select: bool = False) -> int:
+    targets = _resolve_test_targets(select)
     govrun = find_govrun()
     if govrun is None:
-        return _serial(py, serial_limit())
+        return _serial(py, serial_limit(), targets)
     with tempfile.TemporaryDirectory(prefix="check-govrun-") as d:
-        return _govrun(govrun, py, wait, Path(d) / "acquired")
+        return _govrun(govrun, py, wait, Path(d) / "acquired", targets)
 
 
 def _serial_cmd(cmd: list[str], remaining: float, limit: int) -> int:
@@ -142,11 +158,12 @@ def _serial_cmd(cmd: list[str], remaining: float, limit: int) -> int:
     return 1 if rc == BUSY else rc  # 75 here came from pytest: a failure, never "busy"
 
 
-def _serial(py: str, limit: int) -> int:
+def _serial(py: str, limit: int, targets: list[str] | None = None) -> int:
     print(f"check: no govrun at {GOVRUN}; running tests serially, limit {limit} s", flush=True)
     deadline = time.monotonic() + limit
+    test_targets = targets if targets is not None else ["tests"]
     commands = (
-        [py, "-B", "-m", "pytest", "-m", "not slow", "--timeout", "300", "-q", "tests"],
+        [py, "-B", "-m", "pytest", "-m", "not slow", "--timeout", "300", "-q", *test_targets],
         [py, "-B", "-m", "pytest", "--timeout", "300", "-q", *GUARD_TESTS],
     )
     for cmd in commands:
@@ -169,9 +186,10 @@ def _govrun_cmd(govrun: str, py: str, wait: str, marker: Path, pytest_args: list
     return rc
 
 
-def _govrun(govrun: str, py: str, wait: str, marker: Path) -> int:
+def _govrun(govrun: str, py: str, wait: str, marker: Path, targets: list[str] | None = None) -> int:
+    test_targets = targets if targets is not None else ["tests"]
     for pytest_args in (
-        ["-m", "not slow", "-n", "auto", "--dist", "loadfile", "--timeout", "300", "-q", "tests"],
+        ["-m", "not slow", "-n", "auto", "--dist", "loadfile", "--timeout", "300", "-q", *test_targets],
         ["--timeout", "300", "-q", *GUARD_TESTS],
     ):
         rc = _govrun_cmd(govrun, py, wait, marker, pytest_args)
@@ -197,6 +215,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--wait", default=os.environ.get("CHECK_GOVRUN_WAIT", "0"))
     ap.add_argument("--staged-validate", action="store_true",
                     help="pre-commit mode: validate only if a staged path needs it")
+    ap.add_argument("--select", action="store_true",
+                    help="opt-in commit-proof mode: run only tests affected by the change set")
     a = ap.parse_args(argv)
     try:
         a.python = find_python(a.python)
@@ -212,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     steps = (
         ("ruff", lambda: _run("ruff", [a.ruff, "check", "."])),
         ("validate", lambda: _run("validate", [a.python, "tools/validate.py", "vault"])),
-        ("tests", lambda: _tests(a.python, a.wait)),
+        ("tests", lambda: _tests(a.python, a.wait, select=a.select)),
     )
     for name, fn in steps:
         rc = fn()

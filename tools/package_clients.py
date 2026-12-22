@@ -65,6 +65,10 @@ from package_shared import (  # noqa: E402,F401
     validate_json_file, validate_skill_md)
 from package_clients_config import (  # noqa: E402,F401
     validate_claude_settings, validate_codex_config, validate_marketplace)
+from package_installer_pins import (  # noqa: E402,F401
+    CANONICAL_INSTALL_TEXTS, MIRRORED_INSTALL_TEXTS, expected_installer_pins,
+    stamp_installer_pins, validate_installer_pins,
+    validate_no_main_installer_urls)
 from package_versions import (  # noqa: E402,F401
     CLAUDE_SETTINGS_JSON, NPM_PACKAGE_JSON, PLUGIN_NAMES, VERSION_STAMP_PATH,
     VERSION_STAMP_RE, read_source_version, stamp_skill_version,
@@ -492,6 +496,12 @@ def validate_compat_marker() -> None:
                 raise ValidationError(f"{skill_path}: missing/mismatched SKILL_VERSION marker (expected {version})")
 
 
+def _stamp_all_installer_pins(version: str) -> None:
+    _log(f"[0/4] Installer pins — stamping release tag v{version} + SHA-256 into canonical install texts ...")
+    for p in stamp_installer_pins(version):
+        _log(f"  wrote {p.relative_to(REPO_ROOT)}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -511,6 +521,8 @@ def main() -> int:
             _log(str(build_curator_pilot(version)))
             return 0
         if not args.validate_only:
+            _stamp_all_installer_pins(version)
+
             _log(f"[1/4] Codex — syncing {len(ALL_SKILLS) + len(BRAINIAC_SKILLS)} skills into .agents/skills/ ...")
             for p in sync_agents_skills():
                 _log(f"  wrote {p.relative_to(REPO_ROOT)}")
@@ -573,6 +585,8 @@ def main() -> int:
         _log("  OK: src/brain/_version.py stamp matches the pyproject.toml SSOT (ADR-0005 Ruling 1)")
         validate_monotonic_version(version)
         _log("  OK: pyproject.toml SSOT version is not below the release baseline (ADR-0005 Ruling 5)")
+        pins = validate_installer_pins(version)
+        _log(f"  OK: installer download pins match {pins.tag} ({pins.source})")
 
     except ValidationError as exc:
         print(f"FAIL: {exc}", file=sys.stderr)

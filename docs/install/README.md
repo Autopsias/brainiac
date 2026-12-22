@@ -238,8 +238,12 @@ snapshot. Full detail: [`cowork.md`](./cowork.md).
 Codex has no plugin system, so the engine installs with one command:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Autopsias/brainiac/main/install.sh -o /tmp/brainiac-install.sh
-bash /tmp/brainiac-install.sh
+(
+  d="$(mktemp -d)" && trap 'rm -rf "$d"' EXIT &&
+  curl -fsSL https://raw.githubusercontent.com/Autopsias/brainiac/v0.28.0/install.sh -o "$d/install.sh" &&
+  printf '%s  %s\n' '74347af8ea8684fd49d44688a6bd9d12103e43a61c6bacb60c9a7608254374f2' "$d/install.sh" | (if command -v shasum >/dev/null 2>&1; then shasum -a 256 -c -; else sha256sum -c -; fi) &&
+  bash "$d/install.sh"
+)
 ```
 
 It tries `uv tool install`, then `pipx`, then `pip install --user`. On a
@@ -284,8 +288,15 @@ Use it to set up the engine on a Windows host, including the host side of a
 [Cowork on Windows](../cowork-windows-install.md) setup.
 
 ```powershell
-irm https://raw.githubusercontent.com/Autopsias/brainiac/main/install.ps1 -OutFile install.ps1
-.\install.ps1
+$d = Join-Path ([System.IO.Path]::GetTempPath()) ("brainiac-" + [System.Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null
+try {
+  $f = Join-Path $d 'install.ps1'
+  irm https://raw.githubusercontent.com/Autopsias/brainiac/v0.28.0/install.ps1 -OutFile $f -ErrorAction Stop
+  if ((Get-FileHash -Path $f -Algorithm SHA256).Hash.ToLower() -ne '9ea18511c763f58529e6a8fc561fd1d803a413178a3413ad06470f683c00b2ea') { throw 'Checksum mismatch' }
+  powershell -ExecutionPolicy Bypass -File $f
+  if ($LASTEXITCODE -ne 0) { throw "Installer failed ($LASTEXITCODE)" }
+} finally { Remove-Item -Recurse -Force $d }
 $env:BRAIN_VAULT = "$HOME\brain\vault"; brain init --full --apply
 ```
 

@@ -18,7 +18,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-13T00:00:55.893323Z"
+exclude-newer = "2026-12-14T23:59:11.57823Z"
 exclude-newer-span = "P7D"
 
 [manifest]
@@ -70,7 +70,7 @@ wheels = [
 
 [[package]]
 name = "brainiac-cli"
-version = "0.25.8"
+version = "0.27.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
@@ -159,12 +159,12 @@ yaml = [
 [package.metadata]
 requires-dist = [
     { name = "build", marker = "extra == 'dev'", specifier = ">=1" },
-    { name = "cryptography", specifier = ">=49" },
-    { name = "cryptography", marker = "extra == 'audit'", specifier = ">=49" },
-    { name = "cryptography", marker = "extra == 'corporate'", specifier = ">=49" },
+    { name = "cryptography", specifier = ">=49,<51" },
+    { name = "cryptography", marker = "extra == 'audit'", specifier = ">=49,<51" },
+    { name = "cryptography", marker = "extra == 'corporate'", specifier = ">=49,<51" },
     { name = "fastembed", marker = "extra == 'embed'", specifier = ">=0.3" },
-    { name = "huggingface-hub", specifier = ">=0.20" },
-    { name = "huggingface-hub", marker = "extra == 'corporate'", specifier = ">=0.20" },
+    { name = "huggingface-hub", specifier = ">=0.20,<2" },
+    { name = "huggingface-hub", marker = "extra == 'corporate'", specifier = ">=0.20,<2" },
     { name = "keyring", marker = "sys_platform == 'win32'", specifier = ">=24" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3.0,<2.4" },
     { name = "numpy", specifier = ">=1.24,<3" },
@@ -180,8 +180,8 @@ requires-dist = [
     { name = "pillow", marker = "python_full_version >= '3.11' and extra == 'ingest'", specifier = ">=13.0.0" },
     { name = "pillow", marker = "python_full_version < '3.11' and extra == 'ingest'", specifier = ">=12.3.0" },
     { name = "pyjwt", marker = "extra == 'mcp'", specifier = ">=2.15.0" },
-    { name = "pypdf", specifier = ">=6.21.4" },
-    { name = "pypdf", marker = "extra == 'ingest'", specifier = ">=6.21.4" },
+    { name = "pypdf", specifier = ">=6.21.4,<7" },
+    { name = "pypdf", marker = "extra == 'ingest'", specifier = ">=6.21.4,<7" },
     { name = "pytesseract", marker = "extra == 'ocr'", specifier = ">=0.3.10" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7" },
     { name = "pytest-timeout", marker = "extra == 'dev'", specifier = ">=2.4" },

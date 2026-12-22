@@ -143,8 +143,12 @@ https://raw.githubusercontent.com/Autopsias/brainiac/main/docs/install/LLM-INSTA
 
   <h2 id="new-mac">1 · Brand-new machine — macOS / Linux, from nothing</h2>
 <pre><code># 1. install the engine (tries uv → pipx → pip, first success wins; tells you which)
-curl -fsSL https://raw.githubusercontent.com/Autopsias/brainiac/main/install.sh -o /tmp/brainiac-install.sh
-bash /tmp/brainiac-install.sh
+(
+  d="$(mktemp -d)" &amp;&amp; trap 'rm -rf "$d"' EXIT &amp;&amp;
+  curl -fsSL https://raw.githubusercontent.com/Autopsias/brainiac/v0.28.0/install.sh -o "$d/install.sh" &amp;&amp;
+  printf '%s  %s\n' '74347af8ea8684fd49d44688a6bd9d12103e43a61c6bacb60c9a7608254374f2' "$d/install.sh" | (if command -v shasum &gt;/dev/null 2&gt;&amp;1; then shasum -a 256 -c -; else sha256sum -c -; fi) &amp;&amp;
+  bash "$d/install.sh"
+)
 
 # 2. create your vault (pick any folder; created if missing)
 BRAIN_VAULT=~/my-brain/vault brain init --full --apply
@@ -159,8 +163,15 @@ BRAIN_VAULT=~/my-brain/vault brain search "welcome" --json</code></pre>
 
   <h2 id="windows">2 · Brand-new machine — Windows (PowerShell, no WSL)</h2>
 <pre><code># 1. install (same channel chain; adds `brain` to your User PATH if needed)
-irm https://raw.githubusercontent.com/Autopsias/brainiac/main/install.ps1 -OutFile install.ps1
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+$d = Join-Path ([System.IO.Path]::GetTempPath()) ("brainiac-" + [System.Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null
+try {
+  $f = Join-Path $d 'install.ps1'
+  irm https://raw.githubusercontent.com/Autopsias/brainiac/v0.28.0/install.ps1 -OutFile $f -ErrorAction Stop
+  if ((Get-FileHash -Path $f -Algorithm SHA256).Hash.ToLower() -ne '9ea18511c763f58529e6a8fc561fd1d803a413178a3413ad06470f683c00b2ea') { throw 'Checksum mismatch' }
+  powershell -ExecutionPolicy Bypass -File $f
+  if ($LASTEXITCODE -ne 0) { throw "Installer failed ($LASTEXITCODE)" }
+} finally { Remove-Item -Recurse -Force $d }
 # → if it says PATH was updated, open a NEW terminal before continuing
 
 # 2. vault + first search
@@ -273,7 +284,7 @@ brain status            # index stats, snapshot age, pending drafts, embedder st
 brain --help            # the always-current command contract
 
 # update
-bash /tmp/brainiac-install.sh     # re-run the installer, or in Claude Code: /brainiac-update
+brain update                      # update the engine, or in Claude Code: /brainiac-update
 brain update --dry-run            # see what would change first
 
 # uninstall (Claude Code)

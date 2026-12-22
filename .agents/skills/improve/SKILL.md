@@ -148,6 +148,8 @@ last-modified dates:
 - **`AGENTS.md`** — the canonical conventions file (every harness reads
   this; `CLAUDE.md` imports `@AGENTS.md` directly).
 - **`.claude/skills/*/SKILL.md`** and any `commands/*.md` in the same dirs.
+  After editing a skill, run `tools/package_clients.py` so the copies in
+  `.agents/skills`, `plugins/` and `src/brain/_assets/skills` follow.
 - **`docs/`** — specs (`docs/substrate-spec.md`, `docs/classification-
   scheme.md`, `docs/operations/` if this is a cutover-in-progress repo).
 - **`_evidence/`** — recent run artifacts, by mtime.

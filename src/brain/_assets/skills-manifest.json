@@ -6,12 +6,12 @@
       "files": {
         "SKILL.md": {
           "mime_type": "text/markdown",
-          "sha256": "a78630d6162fa75f1388f88eb31851bf094697e95c0f156d5976f537bc75bf26",
-          "size": 15826
+          "sha256": "933087df72247a604c147f087a9a49bfd0231d89ae080761af24a59dca2ebbe0",
+          "size": 15823
         }
       },
-      "guide_sha256": "a78630d6162fa75f1388f88eb31851bf094697e95c0f156d5976f537bc75bf26",
-      "guide_size": 15826,
+      "guide_sha256": "933087df72247a604c147f087a9a49bfd0231d89ae080761af24a59dca2ebbe0",
+      "guide_size": 15823,
       "name": "autoresearch"
     },
     "brain-inbox": {
@@ -58,12 +58,12 @@
       "files": {
         "SKILL.md": {
           "mime_type": "text/markdown",
-          "sha256": "5c57f073af65bf3d45ff3b615e9f45f7f0128c83dd467ef399007db89ba9c66f",
-          "size": 11852
+          "sha256": "226f0840445d01285781ada018846efb5d5ac124834b012ca3ebd8bbcc32d78a",
+          "size": 11995
         }
       },
-      "guide_sha256": "5c57f073af65bf3d45ff3b615e9f45f7f0128c83dd467ef399007db89ba9c66f",
-      "guide_size": 11852,
+      "guide_sha256": "226f0840445d01285781ada018846efb5d5ac124834b012ca3ebd8bbcc32d78a",
+      "guide_size": 11995,
       "name": "improve"
     },
     "kb-curator": {
@@ -97,12 +97,12 @@
       "files": {
         "SKILL.md": {
           "mime_type": "text/markdown",
-          "sha256": "a7f471b91da832d8d5e7cbb5e4ed7e214bc02caf76231fdf8cb537d5a2761192",
-          "size": 13643
+          "sha256": "ce6f2014ec0c252a410e250593d72933540765d60e4cc66613bc4104e7cd595f",
+          "size": 13757
         }
       },
-      "guide_sha256": "a7f471b91da832d8d5e7cbb5e4ed7e214bc02caf76231fdf8cb537d5a2761192",
-      "guide_size": 13643,
+      "guide_sha256": "ce6f2014ec0c252a410e250593d72933540765d60e4cc66613bc4104e7cd595f",
+      "guide_size": 13757,
       "name": "promote"
     },
     "save-conversation": {
@@ -110,12 +110,12 @@
       "files": {
         "SKILL.md": {
           "mime_type": "text/markdown",
-          "sha256": "0be3317f3aceda7966ed3a1e56543c3a05877d31f9f8ba1bf251047c87d303f0",
-          "size": 15358
+          "sha256": "0246506ec5ba00d9bc6c3ee7638a58343e165d9e9c0f008c00756d3ed38d8e1f",
+          "size": 15466
         }
       },
-      "guide_sha256": "0be3317f3aceda7966ed3a1e56543c3a05877d31f9f8ba1bf251047c87d303f0",
-      "guide_size": 15358,
+      "guide_sha256": "0246506ec5ba00d9bc6c3ee7638a58343e165d9e9c0f008c00756d3ed38d8e1f",
+      "guide_size": 15466,
       "name": "save-conversation"
     },
     "task-registrar": {
@@ -149,12 +149,12 @@
       "files": {
         "SKILL.md": {
           "mime_type": "text/markdown",
-          "sha256": "515cd215989d861de9983d285e416a31069aafa3bbcda60400314aaa7c100412",
-          "size": 20154
+          "sha256": "3ad94ccedb1a1a2b47a759ff6a73eb8f87c5f33f60154dd297b2ed57ac2a5c32",
+          "size": 20425
         }
       },
-      "guide_sha256": "515cd215989d861de9983d285e416a31069aafa3bbcda60400314aaa7c100412",
-      "guide_size": 20154,
+      "guide_sha256": "3ad94ccedb1a1a2b47a759ff6a73eb8f87c5f33f60154dd297b2ed57ac2a5c32",
+      "guide_size": 20425,
       "name": "vault-ingestion"
     },
     "vm-doctor": {
@@ -171,5 +171,5 @@
       "name": "vm-doctor"
     }
   },
-  "version": "0.27.0"
+  "version": "0.28.0"
 }

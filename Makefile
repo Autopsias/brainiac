@@ -10,9 +10,12 @@ PY ?=
 RUFF ?=
 GOVRUN_WAIT ?= 0
 
-.PHONY: lock audit sbom check gate dep-manifest dep-verify
+.PHONY: lock audit sbom check check-full gate dep-manifest dep-verify
 
-check:  ## Proof: ruff, vault validator, fast tests (call tools/run_check.py directly to see exit 75)
+check:  ## Proof: ruff, vault validator, scoped tests (call tools/run_check.py directly to see exit 75)
+	python3 tools/run_check.py --select $(if $(PY),--python "$(PY)") $(if $(RUFF),--ruff "$(RUFF)") --wait "$(GOVRUN_WAIT)"
+
+check-full:  ## Full proof: ruff, vault validator, full non-slow test tier + guard controls
 	python3 tools/run_check.py $(if $(PY),--python "$(PY)") $(if $(RUFF),--ruff "$(RUFF)") --wait "$(GOVRUN_WAIT)"
 
 gate:  ## Run the merge gate for HEAD in the foreground (landings the post-merge hook does not see)

@@ -10,7 +10,7 @@ Host-only: `brain interview` reads the host-private interview state (off the mou
 notes through `write_note`, both host surfaces. On a Cowork VM leg, say so
 and stop. `$BRAIN_VAULT` is the vault.
 
-The questions come from the interview lane (`docs/cos-interview.md`), never
+The questions come from the interview lane, never
 from this skill: every one cites evidence the folds computed, cannot be
 answered from the vault, and names the note the answer changes. The lane's
 budget still applies — at most 3 new questions a day, 5 open, the same

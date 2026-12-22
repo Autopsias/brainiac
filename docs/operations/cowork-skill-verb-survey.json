@@ -866,8 +866,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "b5b2295bdcdfd699fb0c86527a951a183145a788",
-      "content_sha256": "2d2499e36abcb263f0da205d9a30204dee74d6d9c824f369f01ae03a74ecddbe"
+      "skill_md_git_blob": "7a6897268f6625917d24dc9f3d3b504cf850fd88",
+      "content_sha256": "09f9291305f8e7de25d442a096476bb238a7d1139b852441114fc043d07ee2da"
     },
     {
       "skill": "brain-inbox",
@@ -902,8 +902,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "2a9fafb8b2ab2b65303442071f03fb1a97b6e9b3",
-      "content_sha256": "b74a41a1eaf4fa24e1ce2c659e19d2028851ecb6ce540c73caa7850aa4833573"
+      "skill_md_git_blob": "b65aff366a93a0adfc8fe29157605a5cd809e068",
+      "content_sha256": "f6b5290958cc292e35a0f3f1d787ebe0ec882577d0b298438a11691c66483c0f"
     },
     {
       "skill": "kb-curator",
@@ -929,8 +929,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "1fd105ed06cab5a64545b9989e57096989c44bdc",
-      "content_sha256": "e7e46c1e9e60156c7357239865fc3893166c432ead6bd2ec2af8b9a403e50746"
+      "skill_md_git_blob": "6db787514b6d4b5b8906affbf1c945bdf417fcef",
+      "content_sha256": "1312bb8cf734a3204ae4ac48a9070c97718a17cadbb996d94c5367e515e3396c"
     },
     {
       "skill": "save-conversation",
@@ -938,8 +938,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "c11977b7598de19fc116f01c65f234599f182b75",
-      "content_sha256": "e3a2ed00ecf3021b9b98c2344c71f611cd40cf5e9b18635d9f38665f98f78936"
+      "skill_md_git_blob": "f8fc26c4f36d4a78db3187efa2fde1f69329fce6",
+      "content_sha256": "ee756058cfca686c1e24c548f1e91e1593112c4a1f7cfb5bb70a39673d394677"
     },
     {
       "skill": "task-registrar",
@@ -965,8 +965,8 @@
       "files": [
         "SKILL.md"
       ],
-      "skill_md_git_blob": "c9a579f3f3e5a72f9f5e9bb8962f0f6946296eb0",
-      "content_sha256": "e08996d8bc1bbea50afecaee219b816456a43d76681b9b4be388bb065646f62e"
+      "skill_md_git_blob": "bd8d2fc05a287509092e65015cbf826d3042ba16",
+      "content_sha256": "c959b1560e50b296286c9d963debe48b45a2a15bf1aa1ae174c7e8863f218388"
     },
     {
       "skill": "vm-doctor",

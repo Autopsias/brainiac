@@ -1,5 +1,5 @@
-default_install_hook_types: [pre-commit, post-merge]
-# Without this every hook below would also run at post-merge; only merge-gate should.
+default_install_hook_types: [pre-commit, post-merge, post-commit]
+# Without this every hook below would also run at post-merge or post-commit; only merge-gate should.
 default_stages: [pre-commit]
 repos:
   - repo: https://github.com/semgrep/pre-commit
@@ -206,10 +206,10 @@ repos:
       # makes no commit: the hook prints "run make gate" and records nothing.
       # verbose: pre-commit hides a passing hook's output otherwise.
       - id: merge-gate
-        name: post-merge gate runs the check for the new master HEAD in the background
+        name: post-merge and post-commit gate runs the check for the new master HEAD in the background
         entry: sh -c '[ -f tools/merge_gate.py ] || exit 0; exec python3 tools/merge_gate.py'
         language: system
-        stages: [post-merge]
+        stages: [post-merge, post-commit]
         always_run: true
         pass_filenames: false
         verbose: true

@@ -176,16 +176,17 @@ Present exactly one question with three options:
    comes back `signed: true` / `indexed: true` and the note is retrievable at
    once; there is no draft to drain and no host `brain sync` owed. Report the
    `id` the tool returned, never your intent to capture.
-2. **Reindex — always required.** `brain write` signs and commits the
-   Markdown file but does **not** touch the search index itself; the note is
-   not retrievable until the next `brain sync` (or `brain rebuild`) runs:
+2. **Reindex — always required on the host.** `brain write` signs and commits
+   the Markdown file but does **not** touch the search index itself; the note
+   is not retrievable until the next `brain sync` (or `brain rebuild`) runs:
    ```bash
-   brain --vault "$BRAIN_VAULT" sync --publish
+   brain --vault "$BRAIN_VAULT" sync
    ```
-   Run this immediately after a host `write` so the promotion is actually
-   findable, not just on disk. A VM draft needs the same host `brain sync`
-   to become durable AND searchable (the drain, the sign, and the index
-   update all happen in that one call).
+   **Host vs `--role vm` (draft and publish, AGENTS.md §6).** On the host,
+   run `sync` immediately after `write` so the promotion is findable (add
+   `--publish` — host only, for pre-cutover workspaces — only when the owner
+   still uses a pre-cutover snapshot). With `--role vm`, stage the draft and
+   stop; only host `brain sync` drains, signs, and publishes it.
 3. **Cross-link.** Add at least one wikilink from the new note to a related
    existing note (`[[related-id]]`), and consider whether `vault/brain/
    index.md` needs a one-line pointer. Density of links is how this

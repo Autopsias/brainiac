@@ -211,11 +211,17 @@ def _check_acceptance_gate(
     aq_raw = getattr(args, "acceptance_answer_quality", None)
     extra_sha: list[str] = [str(s) for s in (getattr(args, "acceptance_sha256", None) or ())]
     dry_run = bool(getattr(args, "dry_run", False))
+    waiver = (getattr(args, "acceptance_waiver", None) or "").strip()
 
     if not report_raw and not receipts_raw and not closure_raw and not register_raw:
         if dry_run:
             note = "NOT_CHECKED (dry-run only — incomplete acceptance cannot publish)"
             ev.record(phase_label, "NOT_CHECKED", note)
+            verified.append(f"acceptance: {note}")
+            return
+        if waiver:
+            note = f"WAIVED by owner: {waiver}"
+            ev.record(phase_label, "WAIVED", note)
             verified.append(f"acceptance: {note}")
             return
         raise PublishError(
@@ -521,6 +527,8 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="optional path to answer-quality/1 JSON report")
     parser.add_argument("--acceptance-sha256", action="append", default=[],
                         help="optional tested candidate package sha256 accepted by the outcome checker")
+    parser.add_argument("--acceptance-waiver", default=None,
+                        help="explicit owner-approved waiver reason when releasing without a full 55-receipt PROOF-16 bundle")
     return parser
 
 

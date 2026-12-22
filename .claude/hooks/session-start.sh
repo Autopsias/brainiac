@@ -18,7 +18,7 @@
 #   - a stale-nightly check reads .brain/maintain-state.json of every
 #     registered vault (and $BRAIN_VAULT), no-op if absent/malformed.
 #
-# Degrades silently: no jq -> no additionalContext emitted, still exit 0.
+# Without jq: prints one notice line naming the skipped sections, still exit 0.
 set -e
 if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then
   PROJECT_DIR="$CLAUDE_PROJECT_DIR"
@@ -299,8 +299,9 @@ for vault in _candidate_vaults(sys.argv[1]):
 PYEOF
 )
 
-# --- merge gate (tools/merge_gate.py): red line for an open failure -----------
+# --- merge gate (tools/merge_gate.py): status line for current master --------
 # Pure bash file tests plus one jq call; no git subprocess (hook cost).
+GATE_TESTED_STATUSES='["passed","failed","failed_load"]'
 GATE=""
 _GIT="$PROJECT_DIR/.git"
 GCD=""
@@ -311,17 +312,86 @@ elif [ -f "$_GIT" ]; then
 fi
 # Public export has no tools/merge_gate.py: skip the block there.
 if [ -n "$GCD" ] && [ -f "$PROJECT_DIR/tools/merge_gate.py" ]; then
-  if [ -f "$GCD/brain-merge-gate/latest.json" ] && command -v jq >/dev/null 2>&1; then
-    GATE=$(jq -r --arg gd "$GCD/brain-merge-gate" '
-      (if .open_failure then
-        "MERGE GATE FAILED: master " + (.open_failure.sha[0:8]) + " failed at step " + (.open_failure.step // "unknown") + ". Read: cat " + $gd + "/" + .open_failure.sha + ".json"
-       else empty end),
-      (if .last and (.last.status == "busy" or ((.last.status == "requested" or .last.status == "running") and (now - (.last.updated // 0)) > 3600))
-       then "MERGE GATE: master " + (.last.sha[0:8]) + " is " + .last.status + ", not checked. Run: make gate"
-       else empty end)' "$GCD/brain-merge-gate/latest.json" 2>/dev/null || true)
+  MASTER_REF=""
+  if [ -f "$GCD/refs/heads/master" ]; then
+    read -r MASTER_REF < "$GCD/refs/heads/master" || true
   fi
-  if [ ! -f "$GCD/hooks/post-merge" ]; then
-    _NI="MERGE GATE NOT INSTALLED: run 'cd ${GCD%/.git} && pre-commit install --hook-type post-merge' in the main checkout (merges into master are not checked)."
+  if [ -z "$MASTER_REF" ] && [ -f "$GCD/packed-refs" ]; then
+    while read -r _rsha _rname _; do
+      if [ "$_rname" = "refs/heads/master" ]; then
+        MASTER_REF="$_rsha"
+        break
+      fi
+    done < "$GCD/packed-refs"
+  fi
+  if [ -f "$GCD/brain-merge-gate/latest.json" ] && command -v jq >/dev/null 2>&1; then
+    _GATE_FILES=("$GCD/brain-merge-gate/latest.json")
+    if ! grep -q '"tested"[[:space:]]*:' "$GCD/brain-merge-gate/latest.json" 2>/dev/null; then
+      for _gf in "$GCD/brain-merge-gate/"*.json; do
+        [ -f "$_gf" ] && [ "$_gf" != "$GCD/brain-merge-gate/latest.json" ] && _GATE_FILES+=("$_gf")
+      done
+    fi
+    GATE=$(jq -rs \
+      --arg gd "$GCD/brain-merge-gate" \
+      --arg master_ref "$MASTER_REF" \
+      --argjson tested_statuses "$GATE_TESTED_STATUSES" '
+      def is_tested: ((.status // "") as $s | ($tested_statuses | index($s)) != null);
+      def legacy_tested($latest; $siblings):
+        ([
+          ($latest.last // empty),
+          (if $latest.open_failure then ($latest.open_failure + {status: ($latest.open_failure.status // "failed")}) else empty end),
+          ($siblings[]? | select(type == "object"))
+        ] | map(select(type == "object" and (.sha // "") != "" and is_tested))) as $cands |
+        (if ($latest.open_failure == null) and (($latest.pass_seq // 0) > 0) then
+          [{sha: null, status: "passed", seq: $latest.pass_seq, updated: null, step: null}]
+         else [] end) as $legacy_pass |
+        ($cands | group_by(.sha) | map(
+          (map(select(.status == "failed")) | sort_by([(.seq // 0), (.updated != null)]) | last) //
+          (sort_by([(.seq // 0), (.updated != null)]) | last)
+        )) as $by_sha |
+        ($by_sha + $legacy_pass) as $pool |
+        if ($pool | length) == 0 then null
+        else
+          ($pool | sort_by([(.seq // 0), (.sha != null), (.updated != null), (.status == "failed")]) | last)
+        end;
+      (.[0] // {}) as $latest |
+      (.[1:]) as $siblings |
+      ($latest | has("tested")) as $has_tested |
+      (if $has_tested then $latest.tested else legacy_tested($latest; $siblings) end) as $t |
+      (if ($latest | has("counted_at")) then ($latest.counted_at // "")
+       else ($latest.last.sha // "") end) as $ca |
+      (if ($latest | has("commits_after_tested")) then
+         (if ($latest.commits_after_tested | type) == "number" then $latest.commits_after_tested else null end)
+       elif ($t != null) and (($t.sha // "") != "") and (($latest.last.sha // "") != "") and ($t.sha == $latest.last.sha) then 0
+       else null end) as $n |
+      (if $master_ref != "" and $ca != "" and $ca != $master_ref then
+        "MERGE GATE: gate record is stale: master moved since " + ($ca[0:8])
+       elif ($t == null) or ($t | is_tested | not) then
+        "MERGE GATE: gate has no tested master commit"
+       elif $t.status == "failed" then
+        "MERGE GATE FAILED: master " + (($t.sha // "unknown")[0:8]) + " failed at step " + ($t.step // "unknown") +
+        (if $n != null then " (" + ($n | tostring) + " commits behind master)" else " (commits behind master unknown)" end) +
+        ". Read: cat " + $gd + "/" + ($t.sha // "unknown") + ".json"
+       elif ($latest.open_failure != null) and ($t.status == "failed_load") then
+        "MERGE GATE FAILED: master " + (($latest.open_failure.sha // "unknown")[0:8]) + " failed at step " + ($latest.open_failure.step // "unknown") +
+        " (commits behind master unknown)" +
+        ". Read: cat " + $gd + "/" + ($latest.open_failure.sha // "unknown") + ".json"
+       elif $t.status == "failed_load" then
+        "gate: " + ((($t.failed_files // []) | length) | tostring) + " test files failed only under load at " + (($t.sha // "unknown")[0:8])
+       elif $n == 0 then
+        empty
+       elif $n != null and $n > 0 then
+        "MERGE GATE: gate record is " + ($n | tostring) + " commits behind master"
+       elif ($t.sha // "") != "" and $master_ref != "" and $t.sha == $master_ref then
+        empty
+       elif ($t.sha // "") != "" then
+        "MERGE GATE: gate record is stale: master moved since " + ($t.sha[0:8])
+       else
+        "MERGE GATE: gate record is behind master (commits behind master unknown)"
+       end)' "${_GATE_FILES[@]}" 2>/dev/null || true)
+  fi
+  if [ ! -f "$GCD/hooks/post-merge" ] || [ ! -f "$GCD/hooks/post-commit" ]; then
+    _NI="MERGE GATE NOT INSTALLED: run 'cd ${GCD%/.git} && pre-commit install --hook-type post-merge --hook-type post-commit' in the main checkout (merges and commits on master are not checked)."
     GATE="${GATE:+$GATE
 }$_NI"
   fi
@@ -470,5 +540,7 @@ PYEOF
 if command -v jq >/dev/null 2>&1; then
   jq -n --arg ctx "$CONTEXT" \
     '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $ctx}}'
+else
+  printf '%s\n' "session-start.sh: jq not found on PATH; skipped session handoff notes, alerts, and merge-gate status (install jq to restore SessionStart context)."
 fi
 exit 0

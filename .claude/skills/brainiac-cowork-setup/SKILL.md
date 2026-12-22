@@ -11,31 +11,45 @@ further prompts except an explicit human gate: "Which folder is your Cowork
 workspace?" (the folder Cowork will mount) and "Where does the vault live?"
 (the directory holding `brain/ raw/ overlay/`).
 
-Both questions matter because the vault and the workspace are two different
-places: a vault one level inside the attached folder puts every note body on
-the Cowork mount (VULN-3385). Keep them separate even when today they happen
-to be the same tree.
+Both questions matter because the vault and the Cowork workspace are two
+separate, disjoint directories — the vault lives outside the attached Cowork
+workspace folder, and the workspace never lives inside the vault (matching
+`/brainiac-install`). Putting the vault inside `<workspace>` (for example at
+`<workspace>/vault`) exposes every note body, overlay file, and
+`index.snapshot.sqlite` on the Cowork VirtioFS mount, where a Cowork agent can
+read Restricted/MNPI notes straight off disk and bypass the host broker's
+classification filter and fail-closed read audit log — and it disables the
+installer's snapshot-on-mount refusal guard (VULN-3385; see
+`docs/security/vuln-3385-risk-reduction.md`). Keep `<vault>` and `<workspace>`
+disjoint (default workspace `~/CoworkWorkspaces/<vault-basename>`), even when
+today they happen to be the same tree.
 
 This skill is standalone — reusable any time, not just as a branch of
-`/brainiac-install`. (A vault can also be born FROM a Cowork session with no
-host session at all: `brain --role vm provision-request` stages a marker the
-host's hourly nightly completes — PRV-10, see AGENTS.md §6. This skill is
-the host-side path for wiring an existing vault into a workspace.) It assumes
+`/brainiac-install`. New vaults are created on the host via `/brainiac-install`
+so `<vault>` stays outside the attached Cowork workspace (do not use sandbox
+`provision-request`, which creates a co-located vault under `<workspace>/vault`
+and exposes note bodies on the mount — VULN-3385). This skill is the host-side
+path for wiring an existing vault into a separate Cowork workspace. It assumes
 the host install already happened (`brain --version` succeeds); if `brain`
 is not on PATH, tell the user to run `/brainiac-install` first and stop.
 
-## Step 0 — split-brain guard (run BEFORE wiring anything)
+## Step 0 — split-brain and mount-leak guard (run BEFORE wiring anything)
 
-Check whether `<workspace>` itself was previously scaffolded as a vault
-(top-level `brain/`, `raw/`, or `overlay/` directly inside it, or a
-`target: host` entry in `~/.brainiac/workspaces.json` whose `vault_path` is
-`<workspace>` itself rather than `<workspace>/vault`). If so, **STOP and
-reconcile before wiring `<workspace>/vault`** — otherwise you produce two
-divergent vaults (one at the workspace root, one at `/vault`) with the
-registry and the nightly task pointing at different ones. Reconcile by
-moving the vault content (`brain/ raw/ overlay/`) into `<workspace>/vault/`
-and fixing the registry's host entry to `<workspace>/vault`, confirming with
-the user first. Only then continue.
+Resolve both `<vault>` and `<workspace>` (symlinks and `.` / `..`) and verify
+they are **disjoint** — neither `<vault>` inside `<workspace>` (including
+`<workspace>` itself holding `brain/`, `raw/`, or `overlay/`, or `<vault>` at
+`<workspace>/vault`) nor `<workspace>` inside `<vault>` (such as
+`<vault>/raw`), and no `target: host` entry in `~/.brainiac/workspaces.json`
+pointing at `<workspace>`. If they overlap, **STOP and reconcile before
+wiring** — attaching a folder that overlaps the vault exposes note bodies on
+the Cowork mount (VULN-3385) and risks creating a split-brain vault. Keep the
+vault at its host-only path outside the attached folder, confirm detaching any
+existing Cowork attachment that contains the vault, and pick a separate Cowork
+workspace directory (for example `~/CoworkWorkspaces/<vault-basename>`). If
+`<workspace>` already exists, check that it is empty or holds only Brainiac
+runtime files (`CLAUDE.md`, `deliverables/`, `vault/.brain/`); stop on
+unexpected contents and offer a fresh directory without deleting anything.
+Only then continue.
 
 ## Step 1 — the one command
 
@@ -79,7 +93,7 @@ registered but stopped — that's why the printed line runs `bootout` first.
 Brainiac Cowork setup report
 -----------------------------
 ✅/❌/⏳ wire 1 — init (scaffold, audit key, nightly registration)
-✅/❌/⏳ wire 2 — Cowork workspace staging (engine + model + skills + snapshot)
+✅/❌/⏳ wire 2 — Cowork workspace staging (engine + model + skills; no snapshot on mount)
 ✅/❌/⏳ wire 3 — host registry row
 ✅/❌/⏳ wire 4 — cowork-vm registry row
 ✅/❌/⏳ wire 5 — Claude Desktop brain-mcp entry
@@ -103,8 +117,7 @@ entry until they `chflags nouchg` it back.
 Then print, in the chat, exactly these three things:
 
 **(a) The folder to add in Cowork** — `<workspace>` (the folder Cowork must
-mount). The staged runtime lives inside it; the vault does not, unless the
-two are still co-located.
+mount). The staged runtime lives inside it; the vault does not.
 
 **(b) The full contents of the ENGINE's own copy** of the session prompt —
 `docs/install/cowork-session-prompt.md` in the engine checkout wire 2 staged

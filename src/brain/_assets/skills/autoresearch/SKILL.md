@@ -106,7 +106,7 @@ artifact — this skill stops at "here is what the data says," on purpose.
 
 ## The real interface (verified against this repo, not assumed)
 
-- **`eval/golden_set.json`** — 66 graded queries (EN/PT/ES + 5 strata),
+- **`eval/golden_set.json`** — graded queries (EN/PT/ES + 5 strata),
   qrels keyed on the **real, private owner vault's** relative paths (see its
   own docstring / `eval/build_golden_set.py`) — this is NOT the small
   dogfood `vault/` committed to this repo. Point `--vault` at whichever vault

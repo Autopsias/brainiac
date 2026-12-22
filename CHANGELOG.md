@@ -7,6 +7,26 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.28.0] — 2026-12-22
+### Added
+- **Opt-in change-scoped test selector for `make check`.** Added `tools/select_tests.py` and an opt-in selection flag on `tools/run_check.py` (used by `make check`; `make check-full` and the merge gate keep the default full suite). Falls back to the full run on unknown, deleted, renamed, or config changes or selections above 50%.
+- **Pinned installer downloads with SHA-256 verification.** Added `tools/package_installer_pins.py` (wired into `tools/package_clients.py`) to stamp and validate a release tag and SHA-256 digests for `install.sh` and `install.ps1` across all install docs and skill mirrors.
+- **Explicit `--acceptance-waiver` release flag.** Added `--acceptance-waiver` to `tools/publish_public.py` for owner-waived routine releases.
+
+### Changed
+- **Relocated vault layout as the single default.** Updated `brainiac-install` and `brainiac-cowork-setup` (and all generated mirrors) to prescribe placing the vault outside the attached Cowork workspace folder (VULN-3385), removing the conflicting sandbox `provision-request` path.
+- **Unified capture skills and `save-conversation` filter.** Aligned `vault-ingestion`, `promote`, and `save-conversation` on VM `draft-capture` only (host-only `--publish` and signing), guarded against filename collisions, and repaired the `save-conversation` filter syntax.
+- **Dependency upper bounds below next major.** Capped `pypdf>=6.21.4,<7`, `huggingface-hub>=0.20,<2`, and `cryptography>=49,<51` in `pyproject.toml` and `uv.lock` with no third-party version changes.
+- **Removed dead doc references and `_STALE` blanket allowlist.** Cleaned up stale references in `docs/` and skills, and tightened `tests/test_docs_cited_paths_exist.py`.
+
+### Fixed
+- **Missing or blank index reports `index_not_built`.** Read commands on a vault with no built index now return `index_not_built` with `next_step: brain sync` (exit 3) without creating an index file, instead of raising a raw `OperationalError` or returning an empty list.
+- **Fail-closed health reporting and missing-`jq` fallback.** `brainiac-health`'s `health_report.py` now reports `VERDICT: BROKEN` (exit 2) on crashes, blank output, invalid UTF-8, JSON error payloads, empty `{}` rows, and exit 2+ while preserving `DEGRADED` for valid actionable exit-1 `brain doctor` findings; `session-start.sh` prints a fallback line when `jq` is absent.
+- **Branch-switch and recursive-scan command guards.** Closed bypass forms in `.claude/hooks/block-main-checkout-branch-switch.py` and `.claude/hooks/block-vault-recursive-scan.py` while keeping quoted commit-message text and stated controls unchanged.
+- **Merge-gate status truth and load-failure triage.** Added direct-commit recording, `commits_after_tested` tracking, and focused rerun classification (`failed_load` vs `failed`) in `tools/merge_gate.py` and `.claude/hooks/session-start.sh`.
+- **`brainiac-uninstall` parity with install.** Expanded uninstall coverage across all 3 mirrors to handle the weekly synthesis job, optional care job, `SessionStart` hook, and Windows registry entry.
+- **CI type diagnostics and post-verify wheel check.** Reduced `src/brain` type diagnostics below 19 and aligned the post-verify wheel envelope check.
+
 ## [0.27.0] — 2026-12-20
 ### Added
 - **MCP SDK 2.3.0 upgrade and host-selected tool profiles.** Upgraded the MCP SDK dependency to `mcp==2.3.0` with dual-era compatibility, added structured tool-catalog descriptions with host-enforced profiles, structured outputs and response sanitization, and automatic tool/skill refresh across engine releases.

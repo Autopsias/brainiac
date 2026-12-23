@@ -1,20 +1,20 @@
 {
-  "approved_at": "2026-12-23T00:18:07Z",
-  "approver_note": "Owner-approved publish v0.28.1 (owner in chat, 2026-12-22 D1 and 2026-12-23 E1): real macOS clean_install, 0.28.0->0.28.1 upgrade, and corrupt-index recovery pilot verified",
+  "approved_at": "2026-12-23T08:34:53Z",
+  "approver_note": "Owner-approved publish v0.28.2 (owner in chat, 2026-12-23: H1): real macOS clean_install, 0.28.1->0.28.2 upgrade, and corrupt-index recovery pilot verified",
   "artifacts": {
-    "export_sha256": "6aa7e5c9a2bf67f8bb10fc5bca14b59f7e04ecc073ac57c7fcc8c5fc92153780",
-    "npm_package_sha256": "49f04db4af95e1f922c2e8cf05db85a245fb4b728ccc611ec0cc260d79ee025c",
-    "npm_tarball_content_sha256": "35900b8af182577025e1e109fe5710d084d6cabb4d4964ab0eab6a7e8a2f98c8",
-    "npm_tarball_filename": "brainiac-install-0.28.1.tgz",
-    "npm_tarball_sha256": "67e07c42a45c85a9a2581450a4a292fb83c73e5eff238703741010c01a4735a9",
-    "sdist_content_sha256": "14fa03a913998488401e49e406b94f584d35a952ab4873f3f259c424a1b9ccf0",
-    "sdist_filename": "brainiac_cli-0.28.1.tar.gz",
-    "sdist_sha256": "4f1d36042ca4fcda1ec24fbb33c7dd3b7468969b85c0f564965af785c4d0959c",
-    "wheel_content_sha256": "ef33f0d47f0dad8a2d40bedf74a8dff9d05b66c8b921a62a5b831136bfc4c0f1",
-    "wheel_filename": "brainiac_cli-0.28.1-py3-none-any.whl",
-    "wheel_sha256": "b4091d40060da50d695dfcc176660cba052c38e5b828f1ff77e297e0763420be",
-    "workspace_archive_sha256": "c6f9fcd8c79949917a6fcc9446dfbca3fa60223a8a2762476232e89a5360a3dd",
-    "workspace_release_sha256": "60e57ac9129c5f24903c2c18c439260a742db84f5f589bce7d00095c27107316"
+    "export_sha256": "eae5f23ecdaeac06fcf5d8f07482eb5bf7c1135c4dc87b65a812c31af7f90a30",
+    "npm_package_sha256": "35dd224bad6e634c88e7818f8e822ce93ba6d3a6a4b9748d50034ce9439ee775",
+    "npm_tarball_content_sha256": "826bf86b9287e2f1033a8ad3b886615fb429c1589f0918cabb4347e0e6d86719",
+    "npm_tarball_filename": "brainiac-install-0.28.2.tgz",
+    "npm_tarball_sha256": "2a780a9b66035e31fb812288e381f6e623ae4e3928c127a856b273fe02079b3e",
+    "sdist_content_sha256": "3d2bd9ca8a9a715411b106d7784d900f6dbf20ac182404c8247b772e97aa8c7e",
+    "sdist_filename": "brainiac_cli-0.28.2.tar.gz",
+    "sdist_sha256": "b3b4e6368f4ca8873c803939c2b662e98e023c6a0c375a2a30d212d758a04216",
+    "wheel_content_sha256": "f55a2019b6c7aa2eab4d09888e345486aae4b66b22d234c5f8ff67112d4720e9",
+    "wheel_filename": "brainiac_cli-0.28.2-py3-none-any.whl",
+    "wheel_sha256": "5e56a9402004464cfdd3d48a51224056b59bec3f9fce355b64e449072537d649",
+    "workspace_archive_sha256": "c3f3279ac468b182028fc2ca670e160380afb5e9cca9d3fda4ae79cc087acf5b",
+    "workspace_release_sha256": "1210a0fd1a8c4419e05fb567daedce12589d0ad1e4e2103cd4f32dc0b76a1047"
   },
   "authority_role": "pilot-approval",
   "pilot_summary": {
@@ -24,22 +24,22 @@
     ],
     "receipt_count": 3,
     "receipt_sha256s": [
-      "3e56f7378c0a5e16b11a261ce64f639a1c0abd0952e0c0475b6de1533c1a74a8",
-      "ba9a8fa000a1e391fd0f1c815610790f12f7a678caf984dde472884031de2b46",
-      "cf2e1bc11f637f3f136e0be561d3a9e4004ecc769f01813df1925eb4f483f518"
+      "6f044aea84cd524b91b83e9351d542b8593ffdda6a77ea7436b03b1da7c23f55",
+      "9ebf4296eddb6001a0c9ea678c33da6c4cce72fd8486f56fe667d6ee737208c8",
+      "c1ca689ce8fea2a354fa7e23b4fdc467e512add7a689f7598e480c43115cbc2b"
     ],
     "scenarios": [
       "clean_install",
       "previous_version_upgrade",
       "recovery"
     ],
-    "scope_waiver_reason": "Owner-approved macOS-only pilot scope for v0.28.1 (owner in chat, 2026-12-23: E1); native Linux and Windows pilot receipts pending"
+    "scope_waiver_reason": "Owner-approved macOS-only pilot scope for v0.28.2 (owner in chat, 2026-12-23: H1); native Linux and Windows pilot receipts pending"
   },
   "public_key": "1b4ef88a39c779cea0b4100fc47346b70381ecd7ebc6ca64a75b2d56684d093d",
   "rehearsal": false,
   "schema": "release-pilot-approval/1",
-  "signature": "3e60274e86ea0278deaefbd0eae9aa07ed5af853887481ebb07e420db6bb15a9b724c049e848754a5d6b0270e00c5b89f31d42c5c4016572a8fe0d01d8e82b02",
-  "source_date_epoch": 1797980560,
-  "tag": "v0.28.1",
-  "version": "0.28.1"
+  "signature": "00da3e672aa099811ba86d341637334cecba0095a63f151b42b682e19671e219d36cd81e846f506cb0a39d10e9086ef057ccee1f781ff77f602b477848eaca0f",
+  "source_date_epoch": 1798013226,
+  "tag": "v0.28.2",
+  "version": "0.28.2"
 }

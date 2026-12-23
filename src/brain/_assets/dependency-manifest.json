@@ -31,7 +31,7 @@
     "primary_package": {
       "excluded_from_transitive": true,
       "name": "brainiac-cli",
-      "version": "0.28.1"
+      "version": "0.28.2"
     },
     "targets": {
       "py3.10:linux-arm64:audit": {
@@ -43,7 +43,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -290,12 +290,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -399,7 +399,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -646,12 +646,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -755,7 +755,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -1002,12 +1002,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -1112,7 +1112,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -1407,12 +1407,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -1535,7 +1535,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -1782,12 +1782,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -1891,7 +1891,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -2138,12 +2138,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -2249,7 +2249,7 @@
           "openpyxl>=3.1",
           "pillow>=12.3.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -2625,12 +2625,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -2806,7 +2806,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -3054,12 +3054,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -3173,7 +3173,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -3420,12 +3420,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -3529,7 +3529,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -3776,12 +3776,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -3885,7 +3885,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -4132,12 +4132,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -4242,7 +4242,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -4489,12 +4489,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -4599,7 +4599,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -4846,12 +4846,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -4957,7 +4957,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -5253,12 +5253,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -5382,7 +5382,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -5629,12 +5629,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -5739,7 +5739,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -5986,12 +5986,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -6098,7 +6098,7 @@
           "openpyxl>=3.1",
           "pillow>=12.3.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -6474,12 +6474,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -6656,7 +6656,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -6904,12 +6904,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -7024,7 +7024,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -7271,12 +7271,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -7381,7 +7381,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -7628,12 +7628,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -7738,7 +7738,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -7983,12 +7983,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -8093,7 +8093,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -8338,12 +8338,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -8448,7 +8448,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -8693,12 +8693,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -8804,7 +8804,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -9098,12 +9098,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -9227,7 +9227,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -9472,12 +9472,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -9582,7 +9582,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -9827,12 +9827,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -9939,7 +9939,7 @@
           "openpyxl>=3.1",
           "pillow>=12.3.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -10313,12 +10313,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -10495,7 +10495,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -10741,12 +10741,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -10861,7 +10861,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -11106,12 +11106,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -11216,7 +11216,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -11461,12 +11461,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -11571,7 +11571,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -11817,12 +11817,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -11927,7 +11927,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -12173,12 +12173,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -12283,7 +12283,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -12529,12 +12529,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -12640,7 +12640,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -12935,12 +12935,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -13064,7 +13064,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -13310,12 +13310,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -13420,7 +13420,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -13666,12 +13666,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -13778,7 +13778,7 @@
           "openpyxl>=3.1",
           "pillow>=12.3.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -14153,12 +14153,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -14335,7 +14335,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -14582,12 +14582,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -14702,7 +14702,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -14948,12 +14948,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -15058,7 +15058,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -15304,12 +15304,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -15415,7 +15415,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -15731,12 +15731,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -15864,7 +15864,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -16180,12 +16180,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -16313,7 +16313,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -16629,12 +16629,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -16763,7 +16763,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -17130,12 +17130,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -17289,7 +17289,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -17605,12 +17605,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -17738,7 +17738,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -18054,12 +18054,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -18189,7 +18189,7 @@
           "openpyxl>=3.1",
           "pillow>=12.3.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -18635,12 +18635,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -18847,7 +18847,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -19164,12 +19164,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -19307,7 +19307,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -19623,12 +19623,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -19756,7 +19756,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=12.3.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -20072,12 +20072,12 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [
               "typing-extensions==4.16.0"
             ],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -20204,7 +20204,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -20442,10 +20442,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -20542,7 +20542,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -20780,10 +20780,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -20880,7 +20880,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -21118,10 +21118,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -21219,7 +21219,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -21505,10 +21505,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -21624,7 +21624,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -21862,10 +21862,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -21962,7 +21962,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -22200,10 +22200,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -22302,7 +22302,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -22668,10 +22668,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -22839,7 +22839,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -23078,10 +23078,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -23188,7 +23188,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -23426,10 +23426,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -23526,7 +23526,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -23764,10 +23764,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -23864,7 +23864,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -24102,10 +24102,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -24202,7 +24202,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -24440,10 +24440,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -24540,7 +24540,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -24778,10 +24778,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -24879,7 +24879,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -25166,10 +25166,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -25285,7 +25285,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -25523,10 +25523,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -25623,7 +25623,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -25861,10 +25861,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -25963,7 +25963,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -26329,10 +26329,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -26500,7 +26500,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -26739,10 +26739,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -26849,7 +26849,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -27087,10 +27087,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -27187,7 +27187,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -27425,10 +27425,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -27525,7 +27525,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -27759,10 +27759,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -27860,7 +27860,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -28094,10 +28094,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -28195,7 +28195,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -28429,10 +28429,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -28531,7 +28531,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -28814,10 +28814,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -28934,7 +28934,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -29168,10 +29168,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -29269,7 +29269,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -29503,10 +29503,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -29606,7 +29606,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -29968,10 +29968,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -30140,7 +30140,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -30375,10 +30375,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -30486,7 +30486,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -30720,10 +30720,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -30821,7 +30821,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -31055,10 +31055,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -31156,7 +31156,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -31390,10 +31390,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -31491,7 +31491,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -31725,10 +31725,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -31826,7 +31826,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -32060,10 +32060,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -32162,7 +32162,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -32445,10 +32445,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -32565,7 +32565,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -32799,10 +32799,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -32900,7 +32900,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -33134,10 +33134,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -33237,7 +33237,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -33599,10 +33599,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -33771,7 +33771,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -34006,10 +34006,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -34117,7 +34117,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -34351,10 +34351,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -34452,7 +34452,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -34686,10 +34686,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -34788,7 +34788,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -35093,10 +35093,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -35217,7 +35217,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -35522,10 +35522,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -35646,7 +35646,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -35951,10 +35951,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -36076,7 +36076,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -36432,10 +36432,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -36582,7 +36582,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -36887,10 +36887,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -37011,7 +37011,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -37316,10 +37316,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -37442,7 +37442,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -37876,10 +37876,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -38078,7 +38078,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -38384,10 +38384,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -38518,7 +38518,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -38823,10 +38823,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -38947,7 +38947,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -39252,10 +39252,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -39375,7 +39375,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -39613,10 +39613,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -39713,7 +39713,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -39951,10 +39951,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -40051,7 +40051,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -40289,10 +40289,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -40390,7 +40390,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -40676,10 +40676,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -40795,7 +40795,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -41033,10 +41033,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -41133,7 +41133,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -41371,10 +41371,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -41473,7 +41473,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -41839,10 +41839,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -42010,7 +42010,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -42249,10 +42249,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -42359,7 +42359,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -42597,10 +42597,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -42697,7 +42697,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -42935,10 +42935,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -43035,7 +43035,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -43273,10 +43273,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -43373,7 +43373,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -43611,10 +43611,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -43711,7 +43711,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -43949,10 +43949,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -44050,7 +44050,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -44337,10 +44337,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -44456,7 +44456,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -44694,10 +44694,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -44794,7 +44794,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -45032,10 +45032,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -45134,7 +45134,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -45500,10 +45500,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -45671,7 +45671,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -45910,10 +45910,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -46020,7 +46020,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -46258,10 +46258,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -46358,7 +46358,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -46596,10 +46596,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -46696,7 +46696,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -46930,10 +46930,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -47031,7 +47031,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -47265,10 +47265,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -47366,7 +47366,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -47600,10 +47600,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -47702,7 +47702,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -47985,10 +47985,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -48105,7 +48105,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -48339,10 +48339,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -48440,7 +48440,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -48674,10 +48674,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -48777,7 +48777,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -49139,10 +49139,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -49311,7 +49311,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -49546,10 +49546,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -49657,7 +49657,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -49891,10 +49891,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -49992,7 +49992,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -50226,10 +50226,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -50327,7 +50327,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -50561,10 +50561,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -50662,7 +50662,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -50896,10 +50896,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -50997,7 +50997,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -51231,10 +51231,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -51333,7 +51333,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -51616,10 +51616,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -51736,7 +51736,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -51970,10 +51970,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -52071,7 +52071,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -52305,10 +52305,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -52408,7 +52408,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -52770,10 +52770,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -52942,7 +52942,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -53177,10 +53177,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -53288,7 +53288,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -53522,10 +53522,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -53623,7 +53623,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -53857,10 +53857,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -53959,7 +53959,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -54245,10 +54245,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -54362,7 +54362,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -54648,10 +54648,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -54765,7 +54765,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -55051,10 +55051,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -55169,7 +55169,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -55506,10 +55506,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -55649,7 +55649,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -55935,10 +55935,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -56052,7 +56052,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -56338,10 +56338,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -56457,7 +56457,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -56872,10 +56872,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -57067,7 +57067,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -57354,10 +57354,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -57481,7 +57481,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -57767,10 +57767,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -57884,7 +57884,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -58170,10 +58170,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -58286,7 +58286,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -58524,10 +58524,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -58624,7 +58624,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -58862,10 +58862,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -58962,7 +58962,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -59200,10 +59200,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -59301,7 +59301,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -59587,10 +59587,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -59706,7 +59706,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -59944,10 +59944,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -60044,7 +60044,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -60282,10 +60282,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -60384,7 +60384,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -60749,10 +60749,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -60918,7 +60918,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -61157,10 +61157,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -61267,7 +61267,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -61505,10 +61505,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -61605,7 +61605,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -61843,10 +61843,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -61943,7 +61943,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -62181,10 +62181,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -62281,7 +62281,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -62519,10 +62519,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -62619,7 +62619,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -62857,10 +62857,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -62958,7 +62958,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -63245,10 +63245,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -63364,7 +63364,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -63602,10 +63602,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -63702,7 +63702,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -63940,10 +63940,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -64042,7 +64042,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -64407,10 +64407,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -64576,7 +64576,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -64815,10 +64815,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -64925,7 +64925,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -65163,10 +65163,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -65263,7 +65263,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -65501,10 +65501,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -65601,7 +65601,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -65835,10 +65835,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -65936,7 +65936,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -66170,10 +66170,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -66271,7 +66271,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -66505,10 +66505,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -66607,7 +66607,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -66890,10 +66890,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -67010,7 +67010,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -67244,10 +67244,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -67345,7 +67345,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -67579,10 +67579,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -67682,7 +67682,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -68043,10 +68043,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -68213,7 +68213,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -68448,10 +68448,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -68559,7 +68559,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -68793,10 +68793,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -68894,7 +68894,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -69128,10 +69128,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -69229,7 +69229,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -69463,10 +69463,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -69564,7 +69564,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -69798,10 +69798,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -69899,7 +69899,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -70133,10 +70133,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -70235,7 +70235,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -70518,10 +70518,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -70638,7 +70638,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -70872,10 +70872,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -70973,7 +70973,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -71207,10 +71207,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -71310,7 +71310,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -71671,10 +71671,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -71841,7 +71841,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -72076,10 +72076,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pytesseract": {
             "hashes": [
@@ -72187,7 +72187,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -72421,10 +72421,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -72522,7 +72522,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -72756,10 +72756,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "python-docx": {
             "hashes": [
@@ -72858,7 +72858,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -73144,10 +73144,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -73261,7 +73261,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -73547,10 +73547,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -73664,7 +73664,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -73950,10 +73950,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -74068,7 +74068,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -74405,10 +74405,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -74548,7 +74548,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -74834,10 +74834,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -74951,7 +74951,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -75237,10 +75237,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -75356,7 +75356,7 @@
           "openpyxl>=3.1",
           "pillow>=13.0.0",
           "pyjwt>=2.15.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -75770,10 +75770,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -75963,7 +75963,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "pytesseract>=0.3.10",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
@@ -76250,10 +76250,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -76377,7 +76377,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -76663,10 +76663,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -76780,7 +76780,7 @@
           "onnxruntime>=1.17",
           "openpyxl>=3.1",
           "pillow>=13.0.0",
-          "pypdf<7,>=6.21.4",
+          "pypdf<8,>=7.2.0",
           "python-docx>=1.1",
           "python-pptx>=0.6.23",
           "pyyaml>=6",
@@ -77066,10 +77066,10 @@
           },
           "pypdf": {
             "hashes": [
-              "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
+              "sha256:3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
             ],
             "requires": [],
-            "version": "6.21.4"
+            "version": "7.4.0"
           },
           "pyreadline3": {
             "hashes": [
@@ -77175,6 +77175,6 @@
       }
     }
   },
-  "public_key": "8b5bcbd037a675f263b100b82d44fd231ca9495208121b451f7081857df750ee",
-  "signature": "5ad9997aca2f032e51da8d783c2411ec4e686223996926a54a6557b188639cb0bf10bb0f7018eab8bf69a4fb703609d6391e30ea1343d181d9f081bbebc9f004"
+  "public_key": "7ede3d65f618e55b66116ceba142695fe4b55154aef5f4f0c2618a9a61d9a78a",
+  "signature": "99c196bcc7e315ccb95acee819a90a8a358120c534697953ef1cd4295d96b2e4013cc6665150d412ed3028b122a2cfd9de6e8e74b1f1c624d7568d0505bba60a"
 }

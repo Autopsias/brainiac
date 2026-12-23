@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 # check. The IMPORT package stays `brain` and the console script stays
 # `brain` — only the distribution/project name changes.
 name = "brainiac-cli"
-version = "0.28.1"
+version = "0.28.2"
 description = "Brainiac — local any-LLM second-brain core engine + brain CLI (Markdown truth, derived SQLite index)."
 readme = "README.md"
 license = "Apache-2.0"
@@ -37,12 +37,12 @@ dependencies = [
     # DEFAULT full-capacity install — pip-installable, pure-ish Python only,
     # NO system binaries (no poppler/tesseract; OCR degrades gracefully absent
     # a local binary, never cloud OCR). `[ingest]` below is a subset alias.
-    # >=6.15.0: CVE-2026-71852 / CVE-2026-71870 (memory exhaustion in
-    # PDF text extraction) are fixed there. The FLOOR, not just the lock,
+    # >=7.2.0: CVE-2026-150312 (memory exhaustion from a crafted font map) is
+    # fixed there; 6.15.0 fixed CVE-2026-71852 / CVE-2026-71870. The FLOOR, not just the lock,
     # because requirements.lock is CI/audit-only -- a plain
     # `pip install brainiac-cli` reads THIS constraint, and >=4.0 let the
     # vulnerable 6.14.2 survive an upgrade to 0.20.5 on a real host.
-    "pypdf>=6.21.4,<7",
+    "pypdf>=7.2.0,<8",
     "python-docx>=1.1",
     "python-pptx>=0.6.23",
     "openpyxl>=3.1",
@@ -97,7 +97,7 @@ yaml = ["PyYAML>=6"]
 # message hints valid even though a default install already has these. Absent,
 # `brain ingest` degrades per-handler (reports which extensions are
 # unavailable) rather than crashing.
-ingest = ["pypdf>=6.21.4,<7", "python-docx>=1.1", "python-pptx>=0.6.23", "openpyxl>=3.1", "Pillow>=13.0.0; python_version >= '3.11'", "Pillow>=12.3.0; python_version < '3.11'"]
+ingest = ["pypdf>=7.2.0,<8", "python-docx>=1.1", "python-pptx>=0.6.23", "openpyxl>=3.1", "Pillow>=13.0.0; python_version >= '3.11'", "Pillow>=12.3.0; python_version < '3.11'"]
 # pytest-xdist/-timeout back the documented parallel suite run (AGENTS.md §8,
 # "Running the test suite"): ~15 min sequential -> ~6 min at `-n 8`. Both are
 # pytest-dev org, actively maintained. Declared here so a fresh checkout can

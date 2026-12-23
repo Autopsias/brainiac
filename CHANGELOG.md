@@ -7,6 +7,16 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.28.2] — 2026-12-23
+### Security
+- **The PDF library is updated: pypdf 7.4.0, and at least 7.2.0 is required.**
+  CVE-2026-150312: a crafted PDF could make 6.21.4 use a large amount of memory.
+  Checked on 864 real PDFs: the same words, the same scan result for each file,
+  and fewer words split or joined by mistake.
+### Fixed
+- Two tests no longer fail for reasons outside the code: one reused a compiled
+  file from the same second, and one inherited a variable from the merge hook.
+
 ## [0.28.1] — 2026-12-22
 ### Security
 - **Hidden text that names a web or email address is now blocked at ingest.** A

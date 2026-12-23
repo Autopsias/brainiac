@@ -13,6 +13,7 @@ from typing import Any
 from .base import (
     ExtractResult, Handler, density_gate, encrypted_office_gate, ooxml_expansion_gate,
 )
+from ...security.concealment import SheetWalk
 from .tables import rows_to_markdown
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,7 @@ def _sheet_rows(
     formulas_sheet: Any | None,
     name: str,
     warnings: list[str],
+    walk: SheetWalk,
 ) -> list[list[object]]:
     rows: list[list[object]] = []
     if formulas_sheet is not None:
@@ -76,10 +78,13 @@ def _sheet_rows(
         if row_index > MAX_ROWS_PER_SHEET:
             warnings.append(f"sheet {name!r} truncated at {MAX_ROWS_PER_SHEET} rows")
             break
-        rows.append([
+        shown = [
             _cell_value(cell.value, formula_row, column_index)
             for column_index, cell in enumerate(value_row)
-        ])
+        ]
+        for cell, value in zip(value_row, shown):
+            walk.cell(cell, value)
+        rows.append(shown)
     return rows
 
 
@@ -95,10 +100,12 @@ def _cell_value(value: object, formula_row: Any | None, column_index: int) -> ob
 def _render_workbooks(values: Any, formulas: Any | None) -> ExtractResult:
     sections: list[str] = []
     warnings: list[str] = []
+    walk = SheetWalk()
     try:
-        for name in values.sheetnames:
+        for number, name in enumerate(values.sheetnames, start=1):
+            walk.sheet(values[name], number)
             formula_sheet = formulas[name] if formulas is not None else None
-            rows = _sheet_rows(values[name], formula_sheet, name, warnings)
+            rows = _sheet_rows(values[name], formula_sheet, name, warnings, walk)
             sections.append(f"## Sheet: {name}\n\n" + rows_to_markdown(rows))
     except Exception as exc:  # noqa: BLE001 — quarantines the file as xlsx_extraction_error, admitting no text
         return ExtractResult.quarantine(
@@ -116,7 +123,7 @@ def _render_workbooks(values: Any, formulas: Any | None) -> ExtractResult:
     return ExtractResult(
         markdown=body,
         warnings=warnings,
-        metadata={"sheet_count": len(sections)},
+        metadata={"sheet_count": len(sections), "concealed": walk.runs},
     )
 
 

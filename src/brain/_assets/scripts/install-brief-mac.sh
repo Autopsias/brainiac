@@ -204,6 +204,19 @@ CARE_TX_PENDING=0
 CARE_TX_HAD_PLIST=0
 CARE_DST="$LAUNCH_AGENTS_DIR/com.brainiac.care.plist"
 
+# `bootout` returns before launchd has stopped the job, and a load in that window
+# fails with "5: Input/output error". Retry for up to 5 s, then show the error.
+bootstrap_job() {
+    local _try _err="" _rc=0
+    for _try in 1 2 3 4 5 6 7 8 9 10; do
+        _err="$(launchctl bootstrap "gui/$(id -u)" "$1" 2>&1)" && return 0 || _rc=$?
+        [ "$_rc" = 5 ] || break
+        sleep 0.5
+    done
+    echo "$_err" >&2
+    return 1
+}
+
 restore_mac_plist() {
     local _dst="$1" _bak="$2" _had="$3" _lbl="$4" _reload="$5" _tmp
     if [ -L "$LAUNCH_AGENTS_DIR" ] || [ -L "$_dst" ]; then
@@ -214,7 +227,7 @@ restore_mac_plist() {
         if [ -n "$_tmp" ] && cp "$_bak" "$_tmp" && chmod 600 "$_tmp" && mv -f "$_tmp" "$_dst"; then
             if [ "$_reload" = "1" ] && [ "${BRAIN_LAUNCHD_DRY_RUN:-0}" != "1" ]; then
                 launchctl bootout "gui/$(id -u)/$_lbl" 2>/dev/null || true
-                launchctl bootstrap "gui/$(id -u)" "$_dst" 2>/dev/null || true
+                bootstrap_job "$_dst" 2>/dev/null || true
             fi
         else
             rm -f "${_tmp:-}" 2>/dev/null || true
@@ -538,7 +551,7 @@ else
         _mac_reg_ep="$(date +%s)"
         MAC_TX_RELOAD=1
         launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-        if ! launchctl bootstrap "gui/$(id -u)" "$PLIST_DST"; then
+        if ! bootstrap_job "$PLIST_DST"; then
             echo "repair: bootstrap of $LABEL failed — restoring previous plist and reloading" >&2
             exit 1
         fi
@@ -661,7 +674,7 @@ elif [ -f "$CARE_ENROLL" ] && [ ! -L "$CARE_ENROLL" ] && [ -f "$CARE_SRC" ] && [
                 echo "DRY-RUN — care monitor plist written, launchd NOT reloaded."
             else
                 launchctl bootout "gui/$(id -u)/com.brainiac.care" 2>/dev/null || true
-                if ! launchctl bootstrap "gui/$(id -u)" "$CARE_DST"; then
+                if ! bootstrap_job "$CARE_DST"; then
                     echo "care: bootstrap of com.brainiac.care failed — restoring previous plist" >&2
                     exit 1
                 fi

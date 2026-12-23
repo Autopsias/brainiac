@@ -135,6 +135,15 @@ finding fairly caught is that AGENTS.md rule 2 described the signed VM clamp
 without saying it binds only the VM's own CLI, so the Cowork agent reported
 its cap as `Internal`; that paragraph now names the broker's ceiling.
 
+**Raised a third time in a risk assessment (received 2026-12-22), with
+VULN-3420 (Info): note content reaches the model provider.** Owner ruling the
+same day: Brainiac gets no tier limit of its own. A file a user attaches to the
+assistant and a note the assistant reads from Brainiac reach the same provider,
+so ONE data rule, the assistant's, covers both. `BRAIN_MAX_EGRESS_TIER` stays
+available for a deployment that wants a cap. What the ruling does not cover is
+prompt injection (A-06): a poisoned document kept in a vault comes back in later
+answers, which an attachment does not.
+
 **This ruling superseded the vendor posture register (M-5, 2026-09-04).**
 `docs/harness-allowlist.json` and `docs/operations/egress-provider-posture.md`
 §4 said all three AI harnesses were unverified PENDING and should run only

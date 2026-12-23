@@ -221,7 +221,8 @@ def compute_archive_content_sha256(archive_path: Path) -> str:
 
 
 def _zip_date_time(epoch: int) -> tuple[int, int, int, int, int, int]:
-    clamped = max(315532800, int(epoch))  # ZIP minimum 1980-01-01
+    # ZIP DOS timestamps have 2-second precision; round down so odd epochs verify consistently.
+    clamped = max(315532800, int(epoch)) & ~1  # ZIP minimum 1980-01-01
     tm = time.gmtime(clamped)
     return (tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
 

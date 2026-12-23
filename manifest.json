@@ -761,6 +761,7 @@
     "src/brain/security/concealment_ledger.py",
     "src/brain/security/concealment_office.py",
     "src/brain/security/concealment_pdf.py",
+    "src/brain/security/concealment_xlsx.py",
     "src/brain/security/encryption.py",
     "src/brain/security/exceptions_verify.py",
     "src/brain/security/injection_fold.py",
@@ -909,5 +910,5 @@
     "vault/raw/2026-06-27-arctic-vs-e5-benchmark.md",
     "vault/raw/README.md"
   ],
-  "count": 908
+  "count": 909
 }

@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Any
 
 from xml.parsers.expat import ExpatError
@@ -434,6 +435,21 @@ def _bootout_service(domain: str, label: str, *, run: Any = None) -> None:
         pass
 
 
+def _bootstrap_service(domain: str, definition: Path, *, run: Any = None) -> Any:
+    """``launchctl bootstrap``, retried for up to 5 s on error 5.
+
+    ``bootout`` returns before launchd has finished stopping the job, and a load
+    in that window fails with "5: Input/output error". An undo that hit it left
+    the hourly job unloaded (3 of 16 runs on a loaded Mac, 2026-12-22).
+    """
+    for attempt in range(11):
+        boot = _run_launchctl(["/bin/launchctl", "bootstrap", domain, str(definition)], run=run, timeout=15)
+        if getattr(boot, "returncode", 1) != 5 or attempt == 10:
+            break
+        time.sleep(0.5)
+    return boot
+
+
 def _is_not_found_print(proc: Any) -> bool:
     if getattr(proc, "returncode", None) == 113:
         return True
@@ -521,7 +537,7 @@ def _restore_previous_service(
     if not _atomic_write_owned(def_canon, prev_bytes, prev_mode, vault):
         return False
     try:
-        boot = _run_launchctl(["/bin/launchctl", "bootstrap", domain, str(def_canon)], run=run, timeout=15)
+        boot = _bootstrap_service(domain, def_canon, run=run)
         if getattr(boot, "returncode", 1) != 0:
             return False
         verify = _run_launchctl(["/bin/launchctl", "print", f"{domain}/{label}"], run=run, timeout=10)
@@ -619,7 +635,7 @@ def _bootstrap_pinned_job(
             return _fail("restored job files changed before launchctl bootstrap", allow_restore=True)
 
     try:
-        boot = _run_launchctl(["/bin/launchctl", "bootstrap", domain, str(def_canon)], run=run, timeout=15)
+        boot = _bootstrap_service(domain, def_canon, run=run)
     except (OSError, subprocess.SubprocessError) as exc:
         _bootout_service(domain, label, run=run)
         return _fail(f"launchctl failed: {exc}", allow_restore=True)

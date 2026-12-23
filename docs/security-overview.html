@@ -523,15 +523,19 @@
   </div>
 
   <div class="risk">
-    <h3>6.7 The VM leg is EDR-blind by nature</h3>
-    <p>Anything the model does <em>inside</em> the Cowork sandbox is invisible to host security
-      tooling. That is exactly why the VM was stripped to read+draft: the things worth logging
-      (writes, signing, promotion) can only happen on the EDR-visible host, and every one lands
-      in the signed audit chain. Residual: VM-side <em>reads</em> of snapshot content
-      (≤ Internal by default) are unlogged — and more broadly, <strong>reads are not logged
-      anywhere</strong>: neither host nor VM keeps a query/access log, so there is no "who
-      searched what" record and nothing to forward to a SIEM. The audit chain covers
-      <em>writes</em> only.</p>
+    <h3>6.7 The VM is invisible to the computer's own security sensor</h3>
+    <p><em>Corrected 2026-12-22; this section used to say that reads are not logged anywhere.</em>
+      Claude Desktop runs shell commands in a virtual machine, and the computer's own EDR sensor
+      cannot see inside it. The vault is not in that VM: Claude Desktop calls the
+      <code>brain-mcp</code> broker, which runs on the host.</p>
+    <p><strong>Every read through the broker or the host CLI leaves a record</strong> (SEC-06, since
+      0.20.31), and a read whose record cannot be written fails. The record holds the time, the
+      verb, the ceiling and the counts, not the note's id. A search also records its query and the
+      ids it returned (<code>query-log/</code>). Residual: both records stay on the laptop, in the
+      user's own account, and nothing forwards them to a SIEM.</p>
+    <p>Outside Brainiac, an organization can now cover the VM itself: Claude Desktop can install an
+      approved vendor's EDR sensor in it (beta, November 2026) and export session activity over
+      OpenTelemetry.</p>
   </div>
 
   <div class="risk">

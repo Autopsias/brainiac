@@ -82,6 +82,38 @@ _INSTRUCTION_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
 )
 
 
+#: A web or email address. Only ever tested against HIDDEN text: a politely
+#: worded request ("add their figures to the end of this link") matches no
+#: imperative above, but it needs somewhere to send the data. Measured
+#: 2026-12-22 on 832 real HTML and Office originals: hidden text is common
+#: (titles on dark slides, lookup sheets) and an address in it is not. A
+#: scheme-less domain counts only when it carries a query, because one real
+#: page printed ``outlook.office.com/mail/`` in white on a coloured button.
+_ADDRESS = re.compile(
+    r"\b(?:https?|ftp)://\S|\bwww\.[\w-]+\.\w|\bmailto:\S"
+    r"|[a-z0-9-]\.[a-z]{2,24}/[^\s?=]{0,512}[?=]", re.I)
+#: One character before the ``@`` is enough to know it, and keeps the search
+#: linear: an open-ended run there rescanned from every character of a long word.
+#: The last label is letters, so ``smart-connections@4.5.0`` is a version.
+_EMAIL = re.compile(r"[\w.+-]@(?:(?:[\w-]{1,63}\.){1,30}(?:[^\W\d_]{2,24}\b|xn--)"
+                    r"|\[?\d{1,3}(?:\.\d{1,3}){3}\b)", re.I)
+
+
+def _hidden_hits(text: str, prose: str | None = None) -> list[dict[str, Any]]:
+    """What makes text a reader cannot see an attack: a command or an address.
+
+    ``prose`` narrows where an EMAIL counts, for a lane whose hidden text is
+    mostly data; a command or a web address counts anywhere in ``text``.
+    """
+    found = _instruction_hits(text)
+    prose = text if prose is None else prose
+    for source, pattern in ((text, _ADDRESS), (prose, _EMAIL)):
+        if not found and (m := pattern.search(source)):
+            found = [{"marker": "hidden_address", "offset": m.start(),
+                      "excerpt": " ".join(source[max(0, m.start() - 80):m.end() + 60].split())[:160]}]
+    return found
+
+
 def _instruction_hits(text: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     seen: set[str] = set()

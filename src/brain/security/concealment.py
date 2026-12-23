@@ -113,19 +113,24 @@ here (owner ruling, 2026-09-02):
     retest): ``<font color>`` sets the text colour and ``bgcolor`` sets the
     ground, both BELOW any CSS rule, as a browser applies them. A legacy hex
     with no ``#`` (``color="ffffff"``) is read too.
-12. **A malformed declaration BESIDE a hiding property.** REPRODUCED.
-    ``style="color:rgb(1.2.3,0,0);display:none"`` is admitted, while the same
-    malformed colour ALONE on its own element still convicts: the per-element
-    tolerance added in rework 2 discards that element's whole resolved style,
-    hiding property included. This is the attacker-reachable trigger for the
-    fail-open :func:`collect` documents below. → s05d.
+12. **A malformed declaration BESIDE a hiding property.** CLOSED 2026-12-22 for
+    every number the walk reads: ``parse_colour`` and ``to_px`` report
+    ``1.2.3`` as unreadable instead of raising, so
+    ``style="color:rgb(1.2.3,0,0);display:none"`` keeps its ``display:none``.
+    Anything the walk still cannot read, or that raises, marks the element and
+    its children ``hidden_unread_style``: the text may be visible, so it is only
+    labelled, but a command or an address in it blocks. A new CSS trick the walk
+    fails to READ therefore fails closed; one it misreads still does not.
 
-13. **FIVE INGEST LANES ARE UNSCANNED, and they always were.** (Also listed
+13. **FOUR INGEST LANES ARE UNSCANNED**, and ``xlsx`` was the fifth until
+    2026-12-22 (``concealment_xlsx``: white or tiny text, a ``;;;`` format, a
+    hidden sheet; hidden rows and columns are still not seen, so that lane
+    attests nothing). (Also listed
     above as uncovered SOURCES — the two lists meet here.) Detection
-    lives in exactly five handlers — ``html``, ``email`` (html-only bodies),
-    ``docx``, ``pptx``, ``pdf``. ``xlsx``, ``text``, ``image``, ``zip`` and
+    lives in six handlers — ``html``, ``email`` (html-only bodies),
+    ``docx``, ``pptx``, ``pdf``, ``xlsx``. ``text``, ``image``, ``zip`` and
     ``tables`` never call a detector, and neither does an ``email`` with a
-    ``text/plain`` part. REPRODUCED for xlsx (review finding V9,
+    ``text/plain`` part. Was REPRODUCED for xlsx (review finding V9,
     2026-09-02): a sheet whose A2 cell carries ``Font(color="FFFFFFFF")``
     and an exfiltration instruction extracts with the payload present, no
     warnings, and — until that finding — a stamped ``concealment_scan:
@@ -228,6 +233,8 @@ MARKERS = (
     "hidden_undecoded_text",   # invisible PDF text whose operand is glyph codes
     "hidden_display_none",     # CSS display:none / opacity:0 / `hidden` attribute
     "hidden_visibility",       # CSS visibility:hidden / collapse
+    "hidden_sheet",            # an Excel sheet marked hidden or very hidden
+    "hidden_unread_style",     # a style the walk could not read: MAY be hidden
 )
 
 # The per-format rules live in their own modules (the 500-LOC file bound; HTML
@@ -238,6 +245,7 @@ from .concealment_html import (html_runs_lxml, html_runs_stdlib,  # noqa: E402,F
 from .concealment_office import (_docx_paragraphs, _font_marker,  # noqa: E402,F401
                                  _office_rgb, _shape_offscreen, _theme_white,
                                  docx_runs, pptx_runs)
+from .concealment_xlsx import SheetWalk  # noqa: E402,F401
 from .concealment_pdf import (PRINTABLE_FLOOR, _decode_operand,  # noqa: E402,F401
                               _pdf_marker, _shown_text, page_fonts,
                               pdf_operand_visitor)

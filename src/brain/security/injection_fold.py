@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .injection_patterns import VERSION, _instruction_hits
+from .injection_patterns import VERSION, _hidden_hits
 
 
 def _groups(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -53,11 +53,22 @@ def _groups(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{**g, "markers": sorted(g["markers"])} for g in out.values()]
 
 
+def _may_hold_request(run: dict[str, Any]) -> bool:
+    """False for an Excel cell that is a value, not a sentence.
+
+    A hidden sheet of form answers holds one staff email per row (2 of 151 real
+    workbooks). shortcut: an email address alone in its cell keeps its
+    ``hidden`` label and does not block; a web address in any cell does.
+    """
+    return run.get("where") != "xlsx:cells" or len(str(run["text"]).split()) >= 5
+
+
 def fold_concealed(verdict: dict[str, Any],
                    runs: list[dict[str, Any]] | None) -> dict[str, Any]:
     """Fold hidden runs into ``verdict``; returns the same dict, mutated.
 
-    A container whose revealed text is injection-shaped appends a
+    A container whose revealed text is injection-shaped, or names a web or
+    email address (``injection_patterns._hidden_hits``), appends a
     ``concealment`` hit, which promotes the verdict to ``conceal`` by
     ``scan()``'s own rule and quarantines with no other change. Hidden text
     that is NOT injection-shaped is recorded under ``verdict["hidden"]`` and
@@ -70,7 +81,8 @@ def fold_concealed(verdict: dict[str, Any],
     groups = _groups(records)
     verdict["hidden"] = groups
     joined = " ".join(" ".join(str(r["text"]) for r in records).split())
-    found = _instruction_hits(joined)
+    found = _hidden_hits(joined, " ".join(
+        str(r["text"]) for r in records if _may_hold_request(r)))
     if found:
         techniques = sorted({m for g in groups for m in g["markers"]})
         containers = sorted(g["container"] for g in groups)

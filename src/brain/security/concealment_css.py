@@ -103,6 +103,19 @@ WHITE = (255, 255, 255)
 # Shared vocabulary: colour, size, offset.
 # --------------------------------------------------------------------------
 def parse_colour(value: str) -> tuple[int, int, int, float] | None:
+    """:func:`_parse_colour`, with a malformed number REPORTED and not raised.
+
+    A raise cost the element its whole resolved style, so
+    ``color:rgb(1.2.3,0,0);display:none`` hid text from the walk (gap 12).
+    """
+    try:
+        return _parse_colour(value)
+    except (ValueError, OverflowError, RecursionError):
+        note_degraded()
+        return None
+
+
+def _parse_colour(value: str) -> tuple[int, int, int, float] | None:
     """``(r, g, b, alpha)`` for a CSS colour, or ``None`` if it names none.
 
     Handles ``#rgb``/``#rrggbb``, ``rgb()``/``rgba()``, ``hsl()``/``hsla()``
@@ -115,6 +128,8 @@ def parse_colour(value: str) -> tuple[int, int, int, float] | None:
         return None
     if v == "transparent":
         return (0, 0, 0, 0.0)
+    if v.startswith("color-mix("):
+        return _colour_mix(v)
     name = v.split("!")[0].strip(_CSS_WS)
     if name in _NAMED:
         h = _NAMED[name]
@@ -138,6 +153,102 @@ def parse_colour(value: str) -> tuple[int, int, int, float] | None:
         a = int(h[3] * 2, 16) / 255 if len(h) == 4 else 1.0
         return (int(h[0] * 2, 16), int(h[1] * 2, 16), int(h[2] * 2, 16), a)
     return None
+
+
+def _split_top(text: str) -> list[str]:
+    """Comma-separated arguments, ignoring commas inside parentheses."""
+    out, depth, start = [], 0, 0
+    for i, ch in enumerate(text):
+        depth += (ch == "(") - (ch == ")")
+        if ch == "," and depth == 0:
+            out.append(text[start:i])
+            start = i + 1
+    return [part.strip(_CSS_WS) for part in (*out, text[start:])]
+
+
+def _colour_mix(value: str) -> tuple[int, int, int, float] | None:
+    """``color-mix(in <space>, A p%, B q%)``.
+
+    shortcut: mixed in sRGB whatever space is named; exact when both sides are
+    the same colour or one side is 100%, which is how it hides text.
+    """
+    parts = _split_top(value[len("color-mix("):].rsplit(")", 1)[0])
+    if len(parts) != 3:
+        return None
+    sides = []
+    for part in parts[1:]:
+        # CSS takes the share on either side: ``white 30%`` or ``30% white``.
+        first, last = part.split(None, 1), part.rsplit(None, 1)
+        share = None
+        if len(last) == 2 and last[1].endswith("%"):
+            part, share = last[0], float(last[1][:-1])
+        elif len(first) == 2 and first[0].endswith("%"):
+            part, share = first[1], float(first[0][:-1])
+        colour = _parse_colour(part)
+        if colour is None:
+            return None
+        sides.append((colour, share))
+    (a, p), (b, q) = sides
+    p = p if p is not None else (100 - q if q is not None else 50.0)
+    q = q if q is not None else 100 - p
+    if p + q <= 0:
+        return None
+    w = p / (p + q)
+    mixed = [w * a[i] + (1 - w) * b[i] for i in range(4)]
+    # Shares that total under 100% make the result that much more transparent.
+    return (round(mixed[0]), round(mixed[1]), round(mixed[2]),
+            mixed[3] * min(1.0, (p + q) / 100))
+
+
+_CUSTOM = re.compile(r"(?:^|[;{\s])(--[^\s:;{}]+)[ \t\n\r\f]*:[ \t\n\r\f]*([^;}]+)")
+
+
+#: Longest custom property read, and longest value ``var()`` may grow to.
+_MAX_CUSTOM, _MAX_VALUE = 1024, 4096
+#: What is left where a ``var()`` could not be resolved.
+UNREAD_VAR = "var(?)"
+
+
+def custom_properties(style: str | None) -> dict[str, str]:
+    """``{"--name": value}``; names are case-sensitive and may hold digits,
+    which :func:`declarations` cannot read."""
+    if "--" not in (style or ""):
+        return {}
+    found = ((k, v.strip(_CSS_WS)) for k, v in _CUSTOM.findall(_strip_css_comments(style or "")))
+    return {k: v if len(v) <= _MAX_CUSTOM else UNREAD_VAR for k, v in found}
+
+
+def _closing(text: str, start: int) -> int:
+    """Index of the ``)`` that closes the bracket opened before ``start``, or -1."""
+    depth = 1
+    for i in range(start, len(text)):
+        depth += (text[i] == "(") - (text[i] == ")")
+        if depth == 0:
+            return i
+    return -1
+
+
+def resolve_vars(value: str, custom: dict[str, str]) -> str:
+    """``value`` with each ``var(--x, fallback)`` replaced by the property, or by
+    the fallback only when the property is not defined.
+
+    64 replacements and ``_MAX_VALUE`` bound a self-reference and a doubling
+    chain; past either, the value reads as :data:`UNREAD_VAR`.
+    """
+    for _ in range(64):
+        at = value.lower().find("var(")
+        if at < 0:
+            return value
+        end = _closing(value, at + 4)
+        if end < 0 or value.startswith(UNREAD_VAR, at):
+            return UNREAD_VAR
+        name, comma, fallback = value[at + 4:end].partition(",")
+        # Defined but EMPTY is a real value: ``--e:;display:var(--e) none`` hides.
+        new = custom.get(name.strip(_CSS_WS), fallback.strip(_CSS_WS) if comma else UNREAD_VAR)
+        value = value[:at] + new + value[end + 1:]
+        if len(value) > _MAX_VALUE:
+            break
+    return UNREAD_VAR
 
 
 def _alpha(raw: str | None) -> float:
@@ -226,7 +337,11 @@ def to_px(value: str) -> float | None:
     v = (value or "").strip(_CSS_WS)
     m = _SIZE.search(v)
     if m:
-        return float(m.group(1)) * _UNIT_PX[m.group(2).lower()]
+        try:
+            return float(m.group(1)) * _UNIT_PX[m.group(2).lower()]
+        except ValueError:  # ``1.2.3px``: a browser drops it; see parse_colour
+            note_degraded()
+            return None
     m = _BARE.match(v)
     return float(m.group(1)) if m else None
 

@@ -268,8 +268,12 @@ if mode == "throttle":
         if hst == "claimed":
             sys.exit(1)
         if hst == "applied":
+            # STARTED, not finished: an old run still going when the repair is
+            # applied ends after it, and must not stand in for the new job's
+            # first run. Starts are whole seconds, so a run from the same second
+            # reads as older and costs one extra run.
             ap = finite_num(hoff.get("applied_epoch"))
-            if ap is None or fin < ap:
+            if ap is None or last < ap:
                 sys.exit(1)
     age = start_epoch - last_int
     if last_int >= floor and 0 <= age < 3000:

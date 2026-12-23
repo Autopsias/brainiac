@@ -514,8 +514,11 @@ def load_response(ndjson_path: Path):
             continue
         if event.get("type") == "assistant":
             blocks = (event.get("message") or {}).get("content") or []
+            # `--json-schema` makes the CLI deliver the answer through its own
+            # StructuredOutput tool; every other tool call still refuses.
             if isinstance(blocks, list) and any(
-                isinstance(b, dict) and b.get("type") == "tool_use" for b in blocks
+                isinstance(b, dict) and b.get("type") == "tool_use"
+                and b.get("name") != "StructuredOutput" for b in blocks
             ):
                 raise ValueError("Unexpected tool use in proposal-only run; refuse commit")
         item = event.get("item")

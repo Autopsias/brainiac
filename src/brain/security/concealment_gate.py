@@ -128,7 +128,7 @@ STATE_KEY = "concealment_scan"
 _LOCAL = threading.local()
 
 
-def note_degraded() -> None:
+def note_degraded(*, render_known: bool = False) -> None:
     """An inner tolerance layer just swallowed one failure (V12, 2026-09-02).
 
     Until this existed, only the OUTER :func:`collect` catch warned, so a
@@ -137,8 +137,18 @@ def note_degraded() -> None:
     produced it. Counting here keeps the fail-open contract intact (a
     detector still never fails an extraction) while making the damage
     reach the document's scan state as ``incomplete``.
+
+    ``render_known`` marks a value a browser is certain to DROP, so the text's
+    look is known although the walk could not use the value.
     """
     _LOCAL.degraded = getattr(_LOCAL, "degraded", 0) + 1
+    if not render_known:
+        _LOCAL.unread = getattr(_LOCAL, "unread", 0) + 1
+
+
+def unread_count() -> int:
+    """The running count of failures that leave a text's real look unknown."""
+    return getattr(_LOCAL, "unread", 0)
 
 
 def take_degraded() -> int:

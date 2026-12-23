@@ -170,10 +170,11 @@
       copy that physically omits them (the gate alone is an egress decision; the projection is
       containment).</td>
       <td><span class="pill done">DONE</span> engine · <span class="pill open">ORG</span> set the ceiling</td></tr>
-    <tr><td>3.9c</td><td><strong>Accept, in writing, that VM-side activity is EDR-blind and
-      unlogged.</strong> Host security tooling cannot see what happens inside the sandbox, and reads
-      are not logged there (nor on the host — §5). What the VM can reach is exactly what the host
-      staged into the workspace folder, so the staging decision IS the exposure decision. The original
+    <tr><td>3.9c</td><td><strong>Decide, in writing, how the VM is monitored.</strong> The computer's own
+      sensor cannot see inside the sandbox. Claude Desktop can install an approved vendor's EDR
+      sensor there (beta, November 2026) and export session activity over OpenTelemetry. Reads of
+      the vault go through the host broker and each leaves a record on the laptop
+      (<code>docs/security-overview.html</code> §6.7; corrected 2026-12-22). The original
       reviews recommended severing this leg as the simplest path; deploying it is a deliberate scope
       choice and is the part of this memo that most wants the reviewer's own judgment.</td>
       <td><span class="pill open">ORG</span> <span class="pill gate">GATE</span></td></tr>
@@ -211,10 +212,10 @@
     <li><strong>Elevation is a CLI flag, not an enforced human gate</strong>; real containment for any
       untrusted leg is a filtered projection, which §3.9 defers.</li>
     <li><strong>Availability is best-effort</strong> (watchdogs, no HA) — acceptable for a single-user tool.</li>
-    <li><strong>The sandbox-VM leg is EDR-blind and its reads are unlogged</strong> (§3.9c). The
-      containment is architectural — read-only snapshot, no signing key, host-only writes — not
-      observational: if the requirement is "security tooling must see everything the assistant reads",
-      this leg does not meet it, and no configuration makes it meet it.</li>
+    <li><strong>The computer's own sensor cannot see inside the sandbox VM</strong> (§3.9c). Vault
+      reads do not happen there: they go through the host broker, which records each one on the
+      laptop. The record names the verb and the counts, not the note, and nothing forwards it to a
+      SIEM.</li>
   </ul>
   <p class="rule">These are documented in full in <code>docs/security-overview.html</code> §6, which was
     corrected in this review cycle to remove earlier overstatements.</p>

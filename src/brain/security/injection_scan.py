@@ -40,6 +40,7 @@ from typing import Any
 from .injection_patterns import (  # noqa: F401  (facade re-export)
     VERSION as VERSION,
     _INSTRUCTION_PATTERNS as _INSTRUCTION_PATTERNS,
+    _hidden_hits as _hidden_hits,
     _instruction_hits as _instruction_hits,
 )
 
@@ -119,13 +120,11 @@ def _hidden_style_offsets(text: str) -> list[int]:
             if any(m.start() <= f < m.end() for f in found):
                 continue  # a literal already marked this attribute
             decl = c.declarations("".join(g or "" for g in m.groups()))
-            try:
-                hidden = bool(
-                    c.colour_marker(c.parse_colour(decl.get("color", "")), None)
-                    or c.is_tiny(c.to_px(decl.get("font-size", ""))))
-            except (ValueError, OverflowError):
-                hidden = True  # unparseable: fail closed, the instruction check decides
-            if hidden:
+            c.take_degraded()
+            hidden = (c.colour_marker(c.parse_colour(decl.get("color", "")), None)
+                      or c.is_tiny(c.to_px(decl.get("font-size", ""))))
+            # Unparseable: fail closed, the instruction check decides.
+            if c.take_degraded() or hidden:
                 found.add(m.start())
     return sorted(found)
 
@@ -195,7 +194,7 @@ def _walked_html_hits(text: str) -> list[dict[str, Any]]:
     except Exception:  # unparseable: fail closed, the instruction check decides  # noqa: BLE001 — fail closed: the whole text goes to the instruction check
         runs = [{"text": text}]
     joined = " ".join(r["text"] for r in runs)
-    found = _instruction_hits(joined) if joined else []
+    found = _hidden_hits(joined) if joined else []
     if not found:
         return []
     return [{"marker": "hidden_styled_instruction", "revealed": found[0]["marker"],
@@ -211,7 +210,8 @@ def _concealment_hits(text: str) -> list[dict[str, Any]]:
     """
     out: list[dict[str, Any]] = []
     for offset, body in _html_comments(text):
-        found = _instruction_hits(body)
+        # A bare link in a comment is a source note; a sentence with one is not.
+        found = _hidden_hits(body) if len(body.split()) >= 5 else _instruction_hits(body)
         if found:
             out.append({
                 "marker": "html_comment_instruction",

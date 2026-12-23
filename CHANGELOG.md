@@ -7,6 +7,39 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.28.1] — 2026-12-22
+### Security
+- **Hidden text that names a web or email address is now blocked at ingest.** A
+  politely worded hidden request matched no command pattern, so it was only
+  labelled. The same rule now covers a sentence with an address in an HTML
+  comment. Checked on 1,675 real originals and 8,585 notes: none newly blocked.
+- **Four more ways to hide text on a page are seen**, in both HTML parsers and in
+  HTML inside a note: `-webkit-text-fill-color`, `var()`, `color-mix()` and
+  `filter:opacity()`. A colour the scan cannot read (`oklch()`, an undefined
+  variable) makes the note read `incomplete`, never `clean`.
+- **A malformed number in a style no longer hides text from the scan.**
+  `color:rgb(1.2.3,0,0);display:none` made the scan drop the whole style of that
+  element, `display:none` included.
+- **Text whose style the scan cannot read now fails closed.** It is labelled as
+  possibly hidden, and blocked when it holds a command or an address. Before, it
+  passed with an `incomplete` mark.
+- **Excel files are scanned for hidden text**: white or tiny text, the `;;;`
+  number format and hidden sheets. A hidden sheet of ordinary data is labelled
+  and admitted. Hidden rows and columns are not seen yet.
+### Fixed
+- **The weekly synthesis runs again.** It refused the tool the Claude CLI uses to
+  deliver a structured answer, so every run failed. Every other tool still
+  refuses.
+- **An update no longer skips the new version's first hourly run.** An old run
+  that finished just after the update counted as the new version's own.
+- **Undoing an update no longer leaves the hourly job unloaded.** On a busy Mac
+  the job was loaded before launchd had stopped the old one; the load now retries
+  for up to 5 seconds.
+- The release check no longer rejects a package built at an odd second: ZIP times
+  have a two-second step, and both sides now round the same way.
+- The security overview and the authorization memo said that reads are not
+  logged. They are, since 0.20.31, and both pages now say what the record holds.
+
 ## [0.28.0] — 2026-12-22
 ### Added
 - **Opt-in change-scoped test selector for `make check`.** Added `tools/select_tests.py` and an opt-in selection flag on `tools/run_check.py` (used by `make check`; `make check-full` and the merge gate keep the default full suite). Falls back to the full run on unknown, deleted, renamed, or config changes or selections above 50%.

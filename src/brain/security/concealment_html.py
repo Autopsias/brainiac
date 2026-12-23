@@ -48,15 +48,17 @@ What this file resolves, and the ceiling on each (rework 2, after review):
 from __future__ import annotations
 
 import html.parser
+import math
 import re
 from typing import Any, Callable
 
 from .concealment_css import (
-    WHITE, _CSS_WS, _strip_css_comments, collapsed, colour_marker, declarations,
-    is_tiny, normalise, parse_colour, to_px,
+    UNREAD_VAR, WHITE, _CSS_WS, _strip_css_comments, collapsed, colour_marker,
+    custom_properties, declarations, is_tiny, normalise, parse_colour,
+    resolve_vars, to_px,
     OFFSCREEN_PX, _OFFSET_PROPS,
 )
-from .concealment_gate import note_degraded, run_record
+from .concealment_gate import note_degraded, run_record, unread_count
 
 #: A clip narrower or shorter than this paints nothing a reader can read. Not
 #: exactly zero: the ``clip: rect(1px,1px,1px,1px)`` idiom is the same trick as
@@ -83,6 +85,7 @@ _VOID_TAGS = frozenset({
 #: An alpha this low is invisible on any ground. Not exactly zero: a real
 #: attacker writes ``opacity:.01`` and a real designer never does.
 OPACITY_FLOOR = 0.05
+_FILTER_OPACITY = re.compile(r"\bopacity\(((?:[^()]|\([^()]*\))*)\)", re.I)
 
 _STYLE_OPEN = re.compile(r"<style", re.I)
 _STYLE_CLOSE = re.compile(r"</style>", re.I)
@@ -162,7 +165,7 @@ def stylesheet(raw_html: str) -> dict[str, str]:
         for selectors, decls in _rules(_strip_css_comments(block)):
             for sel in selectors.split(","):
                 sel = sel.strip(_CSS_WS).lower()
-                if not sel or _COMPLEX_SELECTOR.search(sel):
+                if not sel or (sel != ":root" and _COMPLEX_SELECTOR.search(sel)):
                     continue
                 out[sel] = f"{out.get(sel, '')};{decls}"
     return out
@@ -179,6 +182,18 @@ def _sheet_decls(sheet: dict[str, str], tag: str, attrs: dict[str, Any]) -> dict
         if sel in sheet:
             own.update(declarations(sheet[sel]))
     return own
+
+
+def _sheet_custom(sheet: dict[str, str], tag: str, attrs: dict[str, Any]) -> dict[str, str]:
+    """Custom properties the matching stylesheet rules set on this element."""
+    if not sheet:
+        return {}
+    out: dict[str, str] = {}
+    for sel in (tag, *(f".{c.lower()}" for c in str(attrs.get("class") or "").split()),
+                f"#{str(attrs.get('id') or '').lower()}"):
+        if sel in sheet:
+            out.update(custom_properties(sheet[sel]))
+    return out
 
 
 _LEGACY_HEX = re.compile(r"[0-9a-f]{6}|[0-9a-f]{3}", re.I)
@@ -200,12 +215,37 @@ def _presentational(tag: str, attrs: dict[str, Any]) -> str:
     return ";".join(out)
 
 
+_FUNCTION = re.compile(r"([a-z-]{1,32})\(", re.I)
+_COLOUR_FUNCTIONS = frozenset({"rgb", "rgba", "hsl", "hsla", "color-mix"})
+
+
+def _text_colour(raw: str) -> Any:
+    """A text colour, or ``None``; one this walk cannot read is REPORTED.
+
+    ``oklch()``, ``lab()``, ``light-dark()`` and an undefined ``var()`` leave the
+    real colour unknown, so the note must not read as fully searched.
+    """
+    # A colour regex must not match INSIDE a function this walk does not know.
+    known = all(name.lower() in _COLOUR_FUNCTIONS for name in _FUNCTION.findall(raw))
+    colour = parse_colour(raw) if known else None
+    if colour is None and "(" in raw:
+        note_degraded()
+    return colour
+
+
 def _apply_paint(out: "_Style", own: dict[str, str]) -> None:
     """Fold colour, background and font-size declarations into ``out``."""
     if "color" in own:
-        c = parse_colour(own["color"])
+        c = _text_colour(own["color"])
         if c is not None:
             out.colour = c
+    # Paints the glyphs INSTEAD of `color`, and is inherited on its own.
+    # Only these two words undo it; an invalid value leaves it as inherited.
+    fill = own.get("-webkit-text-fill-color", "")
+    if fill.strip(_CSS_WS).lower() in ("currentcolor", "initial"):
+        out.fill = None
+    elif fill:
+        out.fill = _text_colour(fill) or out.fill
     for bg in ("background-color", "background"):
         if bg in own:
             c = parse_colour(own[bg])
@@ -230,14 +270,36 @@ def _apply_visibility(out: "_Style", own: dict[str, str]) -> None:
 class _Style:
     """A resolved style, inherited down the element tree."""
 
-    __slots__ = ("colour", "ground", "size", "offscreen", "undisplayed", "invisible")
+    __slots__ = ("colour", "ground", "size", "offscreen", "undisplayed", "invisible",
+                 "fill", "custom", "unread")
 
     def __init__(self, colour: Any = (0, 0, 0, 1.0), ground: Any = (*WHITE, 1.0),
                  size: float = 16.0, offscreen: bool = False,
-                 undisplayed: bool = False, invisible: bool = False) -> None:
+                 undisplayed: bool = False, invisible: bool = False,
+                 fill: Any = None, custom: dict[str, str] | None = None) -> None:
         self.colour, self.ground, self.size = colour, ground, size
         self.offscreen, self.undisplayed = offscreen, undisplayed
         self.invisible = invisible
+        self.fill, self.custom = fill, custom or {}
+        self.unread = False
+
+    def child(self, style_attr: str | None, tag: str, attrs: dict[str, Any],
+              sheet: dict[str, str] | None) -> "_Style":
+        """The style of a child element; FAILS CLOSED on anything it cannot read.
+
+        An unread value, or an error, leaves the child's real look unknown. Its
+        text is then ``hidden_unread_style``: labelled, and blocked only when it
+        holds a command or an address (2 of 832 real originals carry any).
+        """
+        before = unread_count()
+        try:
+            out = self.resolve(style_attr, tag, attrs, sheet)
+        except Exception:  # noqa: BLE001 — counted, and the element is marked unread below
+            note_degraded()
+            out = _Style(self.colour, self.ground, self.size, self.offscreen,
+                         self.undisplayed, self.invisible, self.fill, self.custom)
+        out.unread = self.unread or unread_count() > before
+        return out
 
     def resolve(self, style_attr: str | None, tag: str = "",
                 attrs: dict[str, Any] | None = None,
@@ -247,8 +309,13 @@ class _Style:
         own.update(_sheet_decls(sheet or {}, tag, attrs))
         if style_attr:
             own.update(declarations(style_attr))
+        mine = {**_sheet_custom(sheet or {}, tag, attrs), **custom_properties(style_attr)}
+        custom = {**self.custom, **mine} if mine else self.custom
+        own = {k: resolve_vars(v, custom) for k, v in own.items()}
+        if any(UNREAD_VAR in v for v in own.values()):
+            note_degraded()
         out = _Style(self.colour, self.ground, self.size, self.offscreen,
-                     self.undisplayed, self.invisible)
+                     self.undisplayed, self.invisible, self.fill, custom)
         _apply_paint(out, own)
         for prop in _OFFSET_PROPS:
             px = to_px(own.get(prop, ""))
@@ -264,12 +331,14 @@ class _Style:
             return "hidden_display_none"
         if self.invisible:
             return "hidden_visibility"
-        why = colour_marker(self.colour, self.ground)
+        why = colour_marker(self.fill or self.colour, self.ground)
         if why:
             return why
         if is_tiny(self.size):
             return "hidden_tiny_text"
-        return "hidden_offscreen_text" if self.offscreen else None
+        if self.offscreen:
+            return "hidden_offscreen_text"
+        return "hidden_unread_style" if self.unread else None
 
 
 def _length_px(raw: str) -> float | None:
@@ -361,22 +430,34 @@ def _undisplayed(own: dict[str, str], attrs: dict[str, Any]) -> bool:
     # `<div hidden>` as not hidden, which is the bug this comment prevents.
     if "hidden" in attrs:
         return True
-    raw = own.get("opacity", "").strip(_CSS_WS)
-    if raw:
-        is_pct = raw.endswith("%")
-        num = raw[:-1] if is_pct else raw
-        try:
-            if not num.isascii() or any(c.isspace() for c in num):
-                raise ValueError(raw)
-            return float(num) / (100.0 if is_pct else 1.0) <= OPACITY_FLOOR
-        except ValueError:
-            # An opacity this walk cannot resolve. A browser drops the
-            # declaration too, so `False` matches the render — but the walk
-            # no longer knows this element's opacity, and saying so is what
-            # keeps `full` honest (V14 audit, 2026-09-03).
-            note_degraded()
-            return False
-    return False
+    # Each one multiplies: two fades to 20% paint the text at 4%.
+    shown = _opacity(own.get("opacity", ""))
+    for faded in _FILTER_OPACITY.finditer(own.get("filter", "")):
+        shown *= _opacity(faded.group(1))
+    return shown <= OPACITY_FLOOR
+
+
+def _opacity(raw: str) -> float:
+    """An ``opacity`` value as a fraction; 1.0 when absent or unreadable."""
+    raw = raw.strip(_CSS_WS)
+    if not raw:
+        return 1.0
+    num = raw[:-1] if raw.endswith("%") else raw
+    try:
+        if not num.isascii() or any(c.isspace() for c in num):
+            raise ValueError(raw)
+        shown = float(num) / (100.0 if raw.endswith("%") else 1.0)
+        if not math.isfinite(shown):
+            raise ValueError(raw)
+        return min(1.0, max(0.0, shown))  # as a browser clamps it
+    except ValueError:
+        # An opacity this walk cannot resolve. A browser drops the
+        # declaration too, so opaque matches the render — but the walk
+        # no longer knows this element's opacity, and saying so is what
+        # keeps `full` honest (V14 audit, 2026-09-03).
+        # `calc(0)` or `1e999` is a value a browser USES, so that look is unknown.
+        note_degraded(render_known="(" not in raw and "e" not in raw.lower())
+        return 1.0
 
 
 def html_runs_lxml(doc: Any, raw_html: str = "",
@@ -398,13 +479,7 @@ def html_runs_lxml(doc: Any, raw_html: str = "",
 
     def walk(el: Any, inherited: _Style, container: str) -> None:
         tag = str(el.tag).lower() if isinstance(el.tag, str) else ""
-        # Per-ELEMENT tolerance: one unparseable declaration loses this
-        # element's own styling, never the rest of the document's runs.
-        try:
-            style = inherited.resolve(el.get("style"), tag, el.attrib, sheet)
-        except Exception:  # noqa: BLE001 — notes degraded coverage and uses the inherited style
-            note_degraded()
-            style = inherited
+        style = inherited.child(el.get("style"), tag, el.attrib, sheet)
         if tag in _CONTAINER_TAGS:
             counter[0] += 1
             container = f"html:b{counter[0]}"
@@ -428,7 +503,7 @@ def html_runs_lxml(doc: Any, raw_html: str = "",
             if why and tail:
                 runs.append(run_record(why, container, "html:document", tail))
 
-    walk(doc, _Style(), "html:b0")
+    walk(doc, _Style(custom=custom_properties(sheet.get(":root"))), "html:b0")
     return runs
 
 
@@ -454,7 +529,8 @@ class _ConcealedHtmlParser(html.parser.HTMLParser):
                  seen: Callable[[str], None] | None = None) -> None:
         super().__init__(convert_charrefs=True)
         self.runs: list[dict[str, Any]] = []
-        self._stack: list[tuple[str, _Style, str]] = [("", _Style(), "html:b0")]
+        root = _Style(custom=custom_properties((sheet or {}).get(":root")))
+        self._stack: list[tuple[str, _Style, str]] = [("", root, "html:b0")]
         self._skip = 0
         self._open: dict[str, int] = {}  # open frames per tag, in step with _stack
         self._n = 0
@@ -469,12 +545,7 @@ class _ConcealedHtmlParser(html.parser.HTMLParser):
         if tag in _VOID_TAGS:
             return
         _, parent, container = self._stack[-1]
-        try:
-            style = parent.resolve(dict(attrs).get("style"), tag,
-                                   dict(attrs), self._sheet)
-        except Exception:  # noqa: BLE001 — notes degraded coverage and uses the parent style
-            note_degraded()
-            style = parent
+        style = parent.child(dict(attrs).get("style"), tag, dict(attrs), self._sheet)
         if tag in _CONTAINER_TAGS:
             self._n += 1
             container = f"html:b{self._n}"

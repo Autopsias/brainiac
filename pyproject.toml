@@ -27,7 +27,7 @@ dependencies = [
     "numpy>=1.24,<3",
     "sqlite-vec>=0.1.6",
     "huggingface-hub>=0.20,<2",
-    "cryptography>=49,<51",
+    "cryptography>=49,<52",
     "PyYAML>=6",
     "regex>=2023.0.0",
     # Windows Credential Manager backend for the audit signing key
@@ -67,7 +67,7 @@ dependencies = [
 vec = ["sqlite-vec>=0.1.6"]
 # Ed25519 audit chain (CORE-03). Without it the audit hook is unavailable and
 # write_note fails closed rather than writing an unsigned record.
-audit = ["cryptography>=49,<51"]
+audit = ["cryptography>=49,<52"]
 # Alternate fastembed-based embedder (NOT installed by default — the default
 # semantic path is the direct-ONNX bge-m3-int8 embedder in the core deps).
 embed = ["fastembed>=0.3"]
@@ -87,7 +87,7 @@ corporate = [
     "numpy>=1.24,<3",
     "sqlite-vec>=0.1.6",
     "huggingface-hub>=0.20,<2",
-    "cryptography>=49,<51",
+    "cryptography>=49,<52",
     "PyYAML>=6",
 ]
 # YAML frontmatter (optional; a stdlib mini-parser is the fallback).

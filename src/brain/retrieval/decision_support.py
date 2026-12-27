@@ -13,7 +13,7 @@ import re
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .. import classification as cls
 from .. import config
@@ -28,6 +28,7 @@ from .decision_summary import (
     build_compact_summary as _build_compact_summary,
     build_version_comparison as _build_version_comparison,
     enforce_compact_limit as _enforce_compact_limit,
+    json_bytes as _json_bytes,
 )
 
 DECISION_SUPPORT_ENV = "BRAIN_DECISION_SUPPORT_DISABLED"
@@ -212,7 +213,7 @@ def score_decision_candidates(
         return None, "disabled"
     try:
         reranker = rerank_mod.resolve_cached_reranker(index)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 — the dossier reports the reranker as errored
         return None, "error"
     if isinstance(reranker, rerank_mod.NoopReranker):
         if (
@@ -252,7 +253,7 @@ def _dense_cross_lingual_scores(
         if len(d_vecs) != len(texts):
             return None
         return [_cosine(q_vec, dv) for dv in d_vecs]
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 — no scores; grading continues without them
         return None
 
 
@@ -429,8 +430,28 @@ def _vm_snapshot_is_stale(vault_path: Path) -> bool:
             created_epoch is not None
             and (time.time() - float(created_epoch)) > _snapshot_stale_seconds()
         )
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 — an unreadable manifest is not proof of staleness
         return False
+
+
+# path -> (file stamp, content hash). Per process: a one-shot CLI call gains nothing.
+_NOTE_HASHES: dict[str, tuple[tuple[int, ...], str]] = {}
+
+
+def _note_hash(path: Path) -> str:
+    key = str(path)
+    stamp = rerank_mod._stat_stamp(key)
+    cached = _NOTE_HASHES.get(key)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    digest = sha256_text(path.read_text(encoding="utf-8"))
+    if (
+        stamp is not None
+        and rerank_mod._is_settled(stamp)
+        and rerank_mod._stat_stamp(key) == stamp
+    ):
+        _NOTE_HASHES[key] = (stamp, digest)
+    return digest
 
 
 def _disk_notes_differ(vault_path: Path, indexed_rel: dict[str, str]) -> bool:
@@ -451,10 +472,10 @@ def _disk_notes_differ(vault_path: Path, indexed_rel: dict[str, str]) -> bool:
         return True
     for rel_key, path in on_disk.items():
         try:
-            text = path.read_text(encoding="utf-8")
+            digest = _note_hash(path)
         except OSError:
             return True
-        if sha256_text(text) != indexed_rel.get(rel_key, ""):
+        if digest != indexed_rel.get(rel_key, ""):
             return True
     return False
 
@@ -476,7 +497,7 @@ def _index_is_stale(core: Any) -> bool:
         return False
     try:
         rows = conn.execute("SELECT path, content_hash FROM notes").fetchall()
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 — an unreadable index gives no staleness claim
         return False
     vault_resolved = vault_path.resolve()
     indexed_rel = {
@@ -493,8 +514,16 @@ def _embedder_problem(core: Any) -> bool:
         return False
     try:
         return bool(fn())
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 — a failing probe counts as a problem
         return True
+
+
+def _withheld_decisions_hint(count: int, max_tier: str, *, suppress_elevation: bool, surface: str) -> str:
+    hint = f"{count} decision note(s) were withheld above the {max_tier} cap"
+    if max_tier == cls.TIERS[-1] or suppress_elevation:
+        return f"{hint}."
+    tier_arg = "max_tier" if surface == "mcp" else "--max-tier"
+    return f"{hint} — re-run with a higher {tier_arg} before concluding no decision exists."
 
 
 def build_dossier_outcome(
@@ -553,19 +582,14 @@ def build_dossier_outcome(
         }
 
     if decision_withheld > 0:
-        tier_arg = "max_tier" if surface == "mcp" else "--max-tier"
-        if max_tier != cls.TIERS[-1] and not suppress_elevation_hint:
-            hint = (
-                f"{decision_withheld} decision note(s) were withheld above the {max_tier} cap — "
-                f"re-run with a higher {tier_arg} before concluding no decision exists."
-            )
-        else:
-            hint = f"{decision_withheld} decision note(s) were withheld above the {max_tier} cap."
         return {
             **base,
             "status": "restricted_access",
             "reason": "withheld_above_max_tier",
-            "hint": hint,
+            "hint": _withheld_decisions_hint(
+                decision_withheld, max_tier,
+                suppress_elevation=suppress_elevation_hint, surface=surface,
+            ),
         }
 
     return {
@@ -614,6 +638,37 @@ def merge_dossier_egress(
     return merged
 
 
+def _surface_reserve(
+    payload: dict[str, Any], reports: list[dict[str, Any]], *, max_tier: str,
+    outcome_hint: str,
+) -> int:
+    """Bytes from this surface's reply to the widest wording of either surface.
+
+    Each part that one surface words or carries alone is BUILT in its widest form
+    and measured, never searched for: caller text may hold the same words. It is
+    built from this reply alone, so measuring reads no note. The freshness hint is
+    left out, because it leaves with its block."""
+    widest = {"egress": merge_dossier_egress(reports, max_tier=max_tier, include_hint=True)}
+    variants = payload.get("variants")
+    if variants is not None:
+        used = variants["used"]
+        widest["variants"] = {**variants, "issued": used, "fanout": len(used) > 1}
+    outcome = payload.get("outcome") or {}
+    if outcome.get("status") == "restricted_access" and outcome["hint"] != outcome_hint:
+        widest["outcome"] = {**outcome, "hint": outcome_hint}
+        # The summary repeats this hint: as one whole warning and as the next action.
+        summary = payload["decision_summary"]
+        widest["decision_summary"] = {
+            **summary,
+            "safety_warnings": [
+                outcome_hint if warning == outcome["hint"] else warning
+                for warning in summary["safety_warnings"]
+            ],
+            "next_action": outcome_hint,
+        }
+    return sum(_json_bytes(part) - _json_bytes(payload[key]) for key, part in widest.items())
+
+
 def finalize_dossier(
     core: Any,
     query: str,
@@ -629,12 +684,15 @@ def finalize_dossier(
     variants_summary: dict[str, Any] | None = None,
     coverage_limit: dict[str, Any] | None = None,
     compact_limit_bytes: int = COMPACT_DOSSIER_LIMIT_BYTES,
+    add_signals: Callable[[dict[str, Any]], int] | None = None,
 ) -> dict[str, Any]:
     """Apply egress gating FIRST, then grade visible decisions, tensions, and outcome.
 
     Shared by CLI ``_run_dossier`` and MCP ``dispatch_dossier`` so both surfaces
     emit identical decisions, unconfirmed_decisions, egress counts, and outcomes
     without letting withheld above-ceiling decisions influence ranking or gaps.
+    ``add_signals`` sees the complete gated rows, before the one byte-limit trim,
+    and returns the ``freshness_reserve`` of that trim.
     """
     visible_decisions, drep = gate_fn(raw.get("decisions", []), max_tier)
     sources, srep = gate_fn(raw.get("sources", []), max_tier)
@@ -701,6 +759,9 @@ def finalize_dossier(
         )
         payload["comparison"] = comparison
     if compact:
+        payload["decision_summary"] = {}  # keeps its place before the signals
+    freshness_reserve = add_signals(payload) if add_signals is not None else 0
+    if compact:
         payload["decision_summary"] = _build_compact_summary(
             core,
             payload,
@@ -708,5 +769,16 @@ def finalize_dossier(
             coverage_limit=coverage_limit,
             comparison=comparison,
         )
-        _enforce_compact_limit(payload, compact_limit_bytes)
+        _enforce_compact_limit(
+            payload, compact_limit_bytes,
+            reserve=_surface_reserve(
+                payload, reports, max_tier=max_tier,
+                # "cli" words this hint the longest: ``--max-tier``, not ``max_tier``.
+                outcome_hint=_withheld_decisions_hint(
+                    decision_withheld, max_tier,
+                    suppress_elevation=suppress_elevation_hint, surface="cli",
+                ),
+            ),
+            freshness_reserve=freshness_reserve,
+        )
     return payload

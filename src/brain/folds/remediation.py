@@ -29,6 +29,7 @@ from .remediation_bookkeeping import (
     apply_intents,
     heal_streaks as heal_streaks,
     in_shadow,
+    note_levels,
     record_extract_retry_run,
     record_failure,
     record_run,
@@ -353,8 +354,20 @@ class RemediationFoldsService(CoreBound):
                     "this document's extraction keeps failing after "
                     f"{rf.EXTRACT_RETRY_MAX_ATTEMPTS} retries. Manually re-extract "
                     "or replace the archived original (see the note's `origin:` "
-                    "frontmatter) with a better-quality source, then move it "
-                    "into `inbox/` and run `brain sync`")
+                    "frontmatter) with a better-quality source. Never put it in "
+                    "`inbox/`: a file there is signed as Internal. Use a folder under "
+                    "`inbox/_deliverables/` (never that folder itself) that holds no "
+                    "other file: a deliverable's project folder when it is empty, else "
+                    "a new folder. The level of each note: "
+                    f"{note_levels(Path(self._host.vault), targets)}. If the "
+                    "`.classification` file that applies there (its own, else the one in "
+                    "`inbox/_deliverables/`) says less than the level of the note, note "
+                    "what the folder's own file says, if it has one, and write the level "
+                    "of the note into it. Never write a lower level. No such file means "
+                    "MNPI, which is safe. Then add the replacement and run `brain sync`: "
+                    "it is signed at that level from the start. When the file has left "
+                    "the folder, put its own "
+                    "`.classification` file back as it was (delete it if there was none)")
             else:
                 remedy = _mr._QUARANTINE_REMEDY.get(
                     reason, "inspect the file and its `.reason.txt` sidecar, fix "

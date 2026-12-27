@@ -69,6 +69,12 @@ class OrganizationFoldsService(CoreBound):
                 result.get("ingest", {}), Path(self._host.vault)
             )
         )
+        # SEC-07: a deliverable that could not be imported, never silent.
+        run.action_required.extend(
+            maintenance.held_deliverable_findings(
+                result.get("ingest", {}), Path(self._host.vault)
+            )
+        )
         # A deliverable admitted BELOW the lane's MNPI default was
         # declassified by a control file in the drop tree — which anything
         # able to write the vault can plant. Honoured, and reported the run

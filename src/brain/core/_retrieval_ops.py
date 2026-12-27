@@ -11,7 +11,7 @@ from typing import Any
 from .. import frontmatter
 from ..index import Hit, rerank_gate_enabled
 from ..retrieval import search_deadline
-from ..retrieval.rerank import RERANK_TOP_DEFAULT
+from ..retrieval.rerank import RERANK_TOP_DEFAULT, RERANK_TOP_MAX
 from .._support.core_protocols import CoreBound
 
 
@@ -233,7 +233,8 @@ def _collect_variant_hits(
         hits = core.hybrid_search(
             query,
             k=plan.per_query_k,
-            rerank=rerank,
+            # PERF-01: the fused pass scores the pool again, so skip this one.
+            rerank=rerank and not plan.rerank_fused,
             rerank_top=rerank_top,
             rrf_k=rrf_k,
             rerank_gate=rerank_gate,
@@ -322,7 +323,7 @@ def _pin_original_identity(
 
 
 def _rerank_pooled_hits(
-    core: Any, plan: FanoutPlan, hits: list[Hit], fused_pool: int
+    core: Any, plan: FanoutPlan, hits: list[Hit], fused_pool: int, *, rerank: bool
 ) -> list[Hit]:
     """Rerank the pooled candidates unless the pooled identity pin decides it."""
     if not plan.rerank_fused or not hits:
@@ -344,9 +345,17 @@ def _rerank_pooled_hits(
             else "no_pooled_unique_identity_pin"
         ),
     }
+    pinned: list[Hit] = []
     if skip:
-        return hits
-    reranked = core.index._apply_rerank(plan.variants[0], hits, None, fused_pool)
+        if not rerank or len(hits) < 2:
+            return hits
+        # No per-variant pass ran, so ranks 2+ get the asked-for rerank here.
+        plan.trace["rerank_gate"]["reason"] = "pooled_unique_identity_pin_tail_reranked"
+        pinned, hits = hits[:1], hits[1:]
+    # This pass replaces the per-variant ones, so it must read what they read: at
+    # window 20 it dropped graded notes on the gold set (nDCG@10 -0.036, PERF-01).
+    pool = RERANK_TOP_MAX if rerank else fused_pool
+    reranked = pinned + core.index._apply_rerank(plan.variants[0], hits, None, pool)
     count = len(reranked)
     return [
         replace(hit, score=float(count - index)) for index, hit in enumerate(reranked)
@@ -422,7 +431,9 @@ class RetrievalOpsService(CoreBound):
         )
         hits = _rank_variant_hits(plan, fused)
         hits = _pin_original_identity(plan, hits, original_top)
-        hits = _rerank_pooled_hits(self._host, plan, hits, fused_pool)
+        hits = _rerank_pooled_hits(
+            self._host, plan, hits, fused_pool, rerank=rerank
+        )
         if not plan.trace["pin"]["applied"] and hits:
             from ..index_stages.search_finalization import promote_single_chain_for_query
 

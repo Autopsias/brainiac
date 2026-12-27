@@ -156,13 +156,3 @@ def expire_questions(
             e["expired"] = expired
             closed += 1
     return entries, closed
-
-
-def summary_line(entries: list[dict[str, Any]]) -> str:
-    """One-line push summary for the SessionStart hook (empty when the queue is
-    empty). Deliberately terse — it's injected into every session."""
-    n = len(open_questions(entries))
-    if not n:
-        return ""
-    return (f"{n} owner decision(s) pending — the assistant will walk you "
-            f"through them (~{n} min).")

@@ -19,7 +19,9 @@ from typing import Any
 from .. import classification as _cls
 from .. import config
 from .._support.containment import contained_in as _contained_in
+from .._support.regular_file import read_regular_text
 from ..atomic_temp import atomic_temp_path
+from ..notes import _vault_root_id, read_note_text_safe
 from ..notes import sha256_text as _sha256_text
 from ..retrieval.review_relevance import (
     RELATION_RANK,
@@ -75,7 +77,7 @@ def read_note_content_state(core: Any, note_id: str, rel_p: str = "") -> dict[st
         target = vpath / rel_p
         if any(_contained_in(target, vpath / z) for z in ("brain", "raw")) and target.is_file():
             try:
-                raw_text = target.read_text(encoding="utf-8")
+                raw_text = read_regular_text(target)
                 disk_digest = _sha256_text(raw_text)
                 disk_body = _FRONTMATTER_RE.sub("", raw_text, count=1)
             except (OSError, UnicodeDecodeError):
@@ -644,12 +646,14 @@ def _named_targets(vault: Any, sid: str) -> list[tuple[str, str]]:
     orphan's id."""
     have = " " + " ".join(_words(sid)) + " "
     out: list[tuple[str, str]] = []
+    root = Path(vault)
+    vault_id = _vault_root_id(root)
     for area in ("projects", "areas"):
-        for p in sorted((Path(vault) / "brain" / area).glob("*.md")):
-            try:
-                meta, _ = parse_text(p.read_text(encoding="utf-8"))
-            except OSError:
+        for p in sorted((root / "brain" / area).glob("*.md")):
+            text = read_note_text_safe(p, root, vault_id)
+            if text is None:
                 continue
+            meta, _ = parse_text(text)
             for name in [meta.get("title")] + list(meta.get("aliases") or []):
                 w = _words(str(name or ""))
                 w = w[1:] if w[:1] == ["project"] and len(w) > 1 else w
@@ -741,8 +745,7 @@ def _orphan_candidates(core: Any, state: dict[str, Any], today: _dt.date,
     from 2026-09-23 on while notes 7 and 8 each had three places to go."""
     from ..invariants.coverage import LINK_LANE_RELPATH  # noqa: PLC0415
     try:
-        lane = json.loads((Path(core.vault) / LINK_LANE_RELPATH)
-                          .read_text(encoding="utf-8"))
+        lane = json.loads(read_regular_text(Path(core.vault) / LINK_LANE_RELPATH))
     except (OSError, ValueError):
         return
     yielded = searched = 0

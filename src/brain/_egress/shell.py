@@ -46,6 +46,7 @@ from ._common import (
     _GIT_RISKY_CONFIG_KEYS as _GIT_RISKY_CONFIG_KEYS,
     _INLINE_NET_RE as _INLINE_NET_RE,
     _OUTBOUND_BINS as _OUTBOUND_BINS,
+    _TOO_MANY_PATHS as _TOO_MANY_PATHS,
     _UPLOAD_EQ_PREFIXES as _UPLOAD_EQ_PREFIXES,
     _UPLOAD_FLAGS as _UPLOAD_FLAGS,
     _URL_RE as _URL_RE,
@@ -53,11 +54,13 @@ from ._common import (
     _at_path as _at_path,
     _bin_name as _bin_name,
     _collect_attachments as _collect_attachments,
+    _exhausted,
     _extract_inline_attachment as _extract_inline_attachment,
     _is_git_outbound as _is_git_outbound,
     _read_all_attachments as _read_all_attachments,
     _resolve_dir_change as _resolve_dir_change,
 )
+from .control import Cwds, TooManyPaths, Values, bash_paths
 from .lexer import (
     _IGNORED_REDIRECT_TARGETS,
     _check_forbidden_bash,
@@ -72,6 +75,7 @@ from .lexer import (
     _unwrap_group_tokens,
 )
 from .paths import (
+    Reach,
     is_contained_write,
 )
 
@@ -107,6 +111,7 @@ class _SegResult(NamedTuple):
     cd_changed: bool = False
     exits_branch: bool = False
     resolved: tuple[str, ...] = ()
+    words: tuple[Reach, ...] = ()
 
 
 def _strip_env_prefixes(argv: list[str]) -> list[str]:
@@ -342,19 +347,16 @@ def _classify_find_execs(
     heredoc_text: str,
     deadline: float,
     depth: int,
-) -> tuple[bool, str | None, list[tuple[str, str | None]], str, list[str]]:
+) -> _SegResult:
     if depth >= _MAX_UNWRAP_DEPTH:
-        return (
-            False,
-            "wrapper nesting depth exceeded — REFUSING, fail-closed.",
-            [],
-            "",
-            [],
+        return _SegResult(
+            False, "wrapper nesting depth exceeded — REFUSING, fail-closed."
         )
     outbound = False
     atts: list[tuple[str, str | None]] = []
     extras: list[str] = []
     resolved: list[str] = []
+    words: list[Reach] = []
     for sub_argv in exec_cmds:
         res = _classify_argv(
             sub_argv,
@@ -366,13 +368,21 @@ def _classify_find_execs(
             depth=depth + 1,
         )
         if res.deny:
-            return (False, res.deny, [], "", [])
+            return _SegResult(False, res.deny)
         outbound = outbound or res.outbound
         atts.extend(res.atts)
         if res.extra:
             extras.append(res.extra)
         resolved.extend(res.resolved)
-    return (outbound, None, atts, "\n".join(extras), resolved)
+        words.extend(res.words)
+    return _SegResult(
+        outbound,
+        None,
+        tuple(atts),
+        "\n".join(extras),
+        resolved=tuple(resolved),
+        words=tuple(words),
+    )
 
 
 def _classify_shell_c(
@@ -407,6 +417,7 @@ def _classify_shell_c(
         False,
         False,
         sub.resolved_paths,
+        sub.words,
     )
 
 
@@ -447,7 +458,7 @@ def _classify_argv(
         return _SegResult(False, "`eval` is not supported — REFUSING, fail-closed.")
     if name == "find":
         if exec_cmds := _extract_find_execs(unwrapped[1:]):
-            f_out, f_deny, f_atts, f_extra, f_res = _classify_find_execs(
+            found = _classify_find_execs(
                 exec_cmds,
                 cmd_cwd=cmd_cwd,
                 trusted_cwd=trusted_cwd,
@@ -456,16 +467,7 @@ def _classify_argv(
                 deadline=deadline,
                 depth=depth,
             )
-            return _SegResult(
-                f_out,
-                f_deny,
-                atts + tuple(f_atts),
-                f_extra,
-                shell_cwd,
-                False,
-                False,
-                tuple(f_res),
-            )
+            return found._replace(atts=atts + found.atts, cand_cwd=shell_cwd)
     cd_changed = name in ("cd", "pushd")
     cand_cwd = (
         _resolve_dir_change(shell_cwd, _extract_cd_target(unwrapped[1:]))
@@ -507,6 +509,8 @@ def _classify_segment(
     deadline: float,
     depth: int,
 ) -> tuple[_SegResult, int]:
+    if _exhausted(deadline, shell_cwds[0]):
+        return (_SegResult(False, _TOO_MANY_PATHS), open_braces)
     pre_tokens, open_braces = _unwrap_group_tokens(
         [_tok_pair(t) for t in tokens], open_braces
     )
@@ -541,6 +545,7 @@ def _classify_segment(
             res.cd_changed,
             res.exits_branch,
             res.resolved,
+            res.words,
         ),
         open_braces,
     )
@@ -617,6 +622,43 @@ def _prepare_bash_segments(
     return (segments, "\n".join(b for b, _ in heredoc_items), None)
 
 
+def _nested_words(
+    text: str,
+    cwds: Cwds,
+    given: Values,
+    guard_vault: str,
+    deadline: float,
+    depth: int,
+) -> list[Reach] | None:
+    """Paths that shell text inside a command reaches (``sudo sh -c``, a pipe to ``sh``).
+
+    None when the analysis cannot read the text.
+    """
+    if depth > _MAX_UNWRAP_DEPTH:
+        raise TooManyPaths
+    # A substitution that the analysis refuses to read still runs its commands.
+    plain = re.sub(r"[\"']", "", re.sub(r"\$\(|<\(|[`)]", ";", text))
+    out: list[Reach] = []
+    for cwd in dict.fromkeys(None if c is None or "$" in c else c for c in cwds):
+        for source in (text, plain):
+            sub = analyze_bash(
+                source,
+                cwd=cwd,
+                guard_vault=guard_vault,
+                deadline=deadline,
+                depth=depth,
+                given=given,
+            )
+            if sub.deny_reason == _TOO_MANY_PATHS:
+                raise TooManyPaths
+            out.extend(sub.words)
+            if not sub.deny_reason:
+                break
+        else:
+            return None
+    return out
+
+
 def analyze_bash(
     command: str,
     *,
@@ -625,6 +667,7 @@ def analyze_bash(
     deadline: float,
     depth: int = 0,
     trusted_cwd: str | None = None,
+    given: Values | None = None,
 ) -> ShellAnalysis:
     """Analyze a Bash command; return outbound flag, fail-closed deny reason, and extra text."""
     segments, heredoc_text, prep_err = _prepare_bash_segments(command)
@@ -635,6 +678,8 @@ def analyze_bash(
     all_attachments: list[tuple[str, str | None]] = []
     extra_parts: list[str] = []
     all_resolved: list[str] = []
+    words: list[Reach] = []
+    walked: list[tuple[list[tuple[str, bool]], list[str | None], str]] = []
     cur_cwd: str | None = cwd
     alt_cwds: list[str | None] = []
     in_pipe = False
@@ -652,9 +697,11 @@ def analyze_bash(
             subshell_stack.append((cur_cwd, alt_cwds, or_pending))
             in_pipe = False
             or_pending = (False, None)
+        shell_cwds = list(dict.fromkeys([cur_cwd, *alt_cwds]))
+        walked.append((seg, shell_cwds, sep))
         res, open_braces = _classify_segment(
             seg,
-            shell_cwds=list(dict.fromkeys([cur_cwd, *alt_cwds])),
+            shell_cwds=shell_cwds,
             open_braces=open_braces,
             trusted_cwd=root_cwd,
             guard_vault=guard_vault,
@@ -673,16 +720,29 @@ def analyze_bash(
         any_outbound = any_outbound or res.outbound
         all_attachments.extend(res.atts)
         all_resolved.extend(res.resolved)
+        words.extend(res.words)
         if res.extra:
             extra_parts.append(res.extra)
 
+    def nested(text: str, cwds: Cwds, assigned: Values) -> list[Reach] | None:
+        return _nested_words(text, cwds, assigned, guard_vault, deadline, depth + 1)
+
+    try:
+        words.extend(bash_paths(walked, heredoc_text, deadline, given, nested))
+    except (TooManyPaths, RecursionError):
+        return ShellAnalysis(False, _TOO_MANY_PATHS, "")
+    all_words = tuple(dict.fromkeys(words))
     if not any_outbound:
-        return ShellAnalysis(False, None, "", tuple(dict.fromkeys(all_resolved)))
+        return ShellAnalysis(
+            False, None, "", tuple(dict.fromkeys(all_resolved)), all_words
+        )
     if decoded_text := "\n".join(" ".join(t for t, _ in seg) for seg, _ in segments):
         extra_parts.append(decoded_text)
     if heredoc_text:
         extra_parts.append(heredoc_text)
-    return _read_all_attachments(all_attachments, deadline, extra_parts, all_resolved)
+    return _read_all_attachments(
+        all_attachments, deadline, extra_parts, all_resolved
+    )._replace(words=all_words)
 
 
 def analyze_shell(

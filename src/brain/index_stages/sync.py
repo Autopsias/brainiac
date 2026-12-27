@@ -5,10 +5,13 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from ..notes import Note, scan_vault
 from ..runtime.progress import ProgressReporter
+
+if TYPE_CHECKING:
+    from ..index.protocols import IndexHost
 
 
 @dataclass
@@ -31,14 +34,14 @@ class SyncCounts:
         }
 
 
-def _clear_search_caches(index: Any) -> None:
+def _clear_search_caches(index: IndexHost) -> None:
     index._title_phrase_records_cache = None
     index._identity_owner_cache.clear()
     index._title_phrase_match_cache.clear()
     index._literal_text_cache.clear()
 
 
-def _announce_escalation(index: Any, reason: str, detail: str) -> None:
+def _announce_escalation(index: IndexHost, reason: str, detail: str) -> None:
     """Say — before it starts — that a `sync` has become a full rebuild.
 
     This line is NOT gated on `progress_enabled()`, unlike the per-batch
@@ -60,7 +63,7 @@ def _announce_escalation(index: Any, reason: str, detail: str) -> None:
     )
 
 
-def _upgrade_schema_in_place(index: Any, vault: Path) -> int | None:
+def _upgrade_schema_in_place(index: IndexHost, vault: Path) -> int | None:
     """Format 4 -> 5 without re-embedding; the notes filled, or None.
 
     Format 5 added ONE nullable column, ``notes.frontmatter`` (PV-01). Its
@@ -108,7 +111,7 @@ def _upgrade_schema_in_place(index: Any, vault: Path) -> int | None:
 
 
 def _fallback_rebuild(
-    index: Any, vault: Path, json_mode: bool, **guard: Any
+    index: IndexHost, vault: Path, json_mode: bool, **guard: Any
 ) -> dict[str, Any] | None:
     if not index._schema_ready():
         _upgrade_schema_in_place(index, vault)
@@ -137,7 +140,7 @@ def _fallback_rebuild(
 
 
 def _scan_sync_inputs(
-    index: Any, vault: Path
+    index: IndexHost, vault: Path
 ) -> tuple[dict[str, Note], dict[str, tuple[int, str, str]], dict[str, int]]:
     scan_stats: dict[str, int] = {}
     on_disk = {
@@ -153,7 +156,7 @@ def _scan_sync_inputs(
 
 
 def _rebase_moved_notes(
-    index: Any,
+    index: IndexHost,
     on_disk: dict[str, Note],
     local_indexed: dict[str, tuple[int, str, str]],
     *,
@@ -187,7 +190,7 @@ def _rebase_moved_notes(
     return rebased
 
 
-def _indexed_rows_by_id(index: Any) -> dict[str, list[tuple[int, str, str]]]:
+def _indexed_rows_by_id(index: IndexHost) -> dict[str, list[tuple[int, str, str]]]:
     """Group every indexed note row by id so duplicate-id rows cannot hide a
     stricter classification floor based on SQLite row order."""
     by_id: dict[str, list[tuple[int, str, str]]] = {}
@@ -241,7 +244,7 @@ def _protected_stale_paths(
 
 
 def _delete_stale_notes(
-    index: Any,
+    index: IndexHost,
     on_disk: dict[str, Note],
     local_indexed: dict[str, tuple[int, str, str]],
     *,
@@ -386,7 +389,7 @@ def _refusal_record(
 class _LiveRows:
     """Live rowid <-> (path, id, normalized tier) view kept in sync during upsert."""
 
-    def __init__(self, index: Any) -> None:
+    def __init__(self, index: IndexHost) -> None:
         from ..classification import normalize
 
         self._index = index
@@ -477,7 +480,7 @@ from .floors import (  # noqa: F401
 
 
 def _seed_floors_from_notes(
-    index: Any,
+    index: IndexHost,
     vault: Path,
     floor_by_id: dict[str, str],
     floor_by_path: dict[str, str],
@@ -652,7 +655,7 @@ def _initial_prior_tiers(
 
 
 def _upsert_notes(
-    index: Any,
+    index: IndexHost,
     on_disk: dict[str, Note],
     local_indexed: dict[str, tuple[int, str, str]],
     *,
@@ -738,7 +741,7 @@ def _upsert_notes(
 
 
 def _apply_durable_conflict_floors(
-    index: Any,
+    index: IndexHost,
     on_disk: dict[str, Note],
     *,
     vault: Path,
@@ -777,7 +780,7 @@ def _apply_durable_conflict_floors(
 
 
 def _project_concealment(
-    index: Any,
+    index: IndexHost,
     on_disk: dict[str, Note],
 ) -> int:
     """Fill the M-3b verdict on rows the ALTER TABLE migration left NULL.
@@ -827,7 +830,7 @@ def _project_concealment(
     return len(rows)
 
 
-def _commit_vault_fingerprint(index: Any, vault: Path) -> None:
+def _commit_vault_fingerprint(index: IndexHost, vault: Path) -> None:
     fingerprint = index._vault_fingerprint_projection(
         (str(path), str(content_hash or ""))
         for path, content_hash in index.conn.execute(
@@ -845,7 +848,7 @@ def _commit_vault_fingerprint(index: Any, vault: Path) -> None:
 
 
 def _do_sync(
-    index: Any,
+    index: IndexHost,
     on_disk: dict[str, Note],
     indexed: dict[str, tuple[int, str, str]],
     *,
@@ -891,7 +894,7 @@ def _do_sync(
 
 
 def sync_index(
-    index: Any,
+    index: IndexHost,
     vault: Path,
     *,
     json_mode: bool,

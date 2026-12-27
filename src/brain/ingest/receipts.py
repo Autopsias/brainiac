@@ -20,6 +20,7 @@ from typing import Any
 from .. import classification as cls
 from .. import config
 from .._support.quarantine_remedy import _QUARANTINE_REMEDY
+from .._support.regular_file import read_regular_text
 from . import handlers as H
 from . import pipeline_files as files
 from .receipt_store import (
@@ -240,7 +241,7 @@ def _destination_classification(vault: Path, dest_rel: str, requested: str) -> s
             break
         if control.is_file():
             try:
-                raw = control.read_text(encoding="utf-8").strip()
+                raw = read_regular_text(control).strip()
             except (OSError, UnicodeDecodeError):
                 raw = ""
             lane_tier = raw if raw in cls.RANK else cls.DEFAULT_DENY_TIER
@@ -615,7 +616,7 @@ def _match_signed_note_for_original_sha(
         try:
             if sha256_file(note_path) != signed_csha:
                 continue
-            text = note_path.read_text(encoding="utf-8")
+            text = read_regular_text(note_path)
         except (OSError, UnicodeDecodeError):
             continue
         meta, _ = fm.parse_text(text)

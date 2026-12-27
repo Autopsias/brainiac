@@ -59,6 +59,7 @@ from typing import Any
 
 from . import LinkGraph
 from .graphify_edges import build_inferred_edges as build_inferred_edges_impl
+from .._support.regular_file import read_regular_text
 
 GRAPH_SCHEMA_VERSION = 1
 PROVENANCE = "graphify-derived (discovery-only)"
@@ -303,7 +304,7 @@ def read_published_inferred_edges(graph_json_path) -> list[tuple[str, str]]:
 
     p = Path(graph_json_path)
     try:
-        artifact = _json.loads(p.read_text(encoding="utf-8"))
+        artifact = _json.loads(read_regular_text(p))
     except (OSError, ValueError):
         return []
     if not isinstance(artifact, dict):

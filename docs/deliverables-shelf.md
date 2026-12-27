@@ -232,17 +232,20 @@ lines.
 
 ### 5.5 Absorb the owner's folder — through the ordinary drop lane
 
-Copy each approved file into `vault/inbox/_deliverables/<project>/` and run the
-normal drain (`deliverables_absorb.absorb`). No bespoke import path: a second
+Copy each approved file into the drop lane's claim folder and run the normal
+drain (`deliverables_absorb.absorb`). No bespoke import path: a second
 ingest route is a second thing to keep correct forever.
 
 - **Copy, never move.** The owner's folder is left exactly as found; the undo is
   that the original was never touched.
-- The row's tier is declared to the lane the only way the lane accepts one — a
-  `.classification` file beside the payload. That marker is **folder-wide**, so
-  the preflight refuses if the lane holds any payload this batch did not stage,
-  and the marker is restored in a `finally` so a failed copy cannot leave one
-  governing the folder.
+- Each row's copy goes into a claim folder of its own, whose path holds the row's
+  tier and project. It replaces no waiting file and declares nothing for other
+  drops. The drain empties the whole lane, so the preflight still refuses if a drop
+  folder holds any payload this batch did not stage. A deliverable that waits after
+  a failed import is taken too, at its own tier; a row whose bytes were signed below
+  the row's tier is refused, and its copy is kept in `inbox/_held/`.
+- A row whose import fails waits there for the next run. One that cannot be
+  imported is kept in `inbox/_held/`, and its result names the place.
 - A **byte-identical duplicate is not re-ingested, and not simply skipped
   either**: it still needs the brain-zone anchor that puts it on the shelf.
   "Already present" describes the payload, never the outcome.

@@ -29,7 +29,12 @@ _PY_NOARG_FLAGS = frozenset({"-I", "-s", "-S", "-E", "-u", "-B", "-O", "-OO", "-
 def _wrapped_program(command: Any) -> Path | None:
     """The program a timing-wrapper command runs, or None for any other shape."""
     m = _WRAPPER.fullmatch(str(command or "").strip())
-    return _program_path(m.group(1)) if m else None
+    # The wrapper double-quotes the path: the shell expands `$HOME` there but never `~`,
+    # so a `~` entry names a hook that does not run. Any other expansion is ambiguous.
+    token = m.group(1) if m else ""
+    if token.startswith("$HOME/"):
+        token = str(Path.home()) + token[len("$HOME"):]
+    return _program_path(token) if token.startswith("/") and not set(token) & set("$`\\") else None
 
 
 def _write_json_atomic(path: Path, payload: Any) -> None:
@@ -310,7 +315,7 @@ def _registration(groups: list[Any], spec: HookSpec,
 
 def _already_registered(groups: list[Any], spec: HookSpec = HOOKS[0],
                         dests: set[Path] | None = None,
-                        *, windows: bool | None = None) -> bool:
+                        *, windows: bool | None = None, allow_wrapper: bool = False) -> bool:
     """True only when this spec's entry sits under THE MATCHER IT SHIPS.
 
     Path alone is not registration. Claude Code decides which tool calls reach
@@ -321,7 +326,8 @@ def _already_registered(groups: list[Any], spec: HookSpec = HOOKS[0],
     on every machine that already had the guard (adversarial review, s06
     round 1, H-1).
     """
-    present, matcher = _registration(groups, spec, dests, windows=windows)
+    present, matcher = _registration(
+        groups, spec, dests, windows=windows, allow_wrapper=allow_wrapper)
     return present and _matcher_ok(matcher, spec)
 
 

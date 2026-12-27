@@ -283,6 +283,7 @@ _EXACT: dict[str, Remedy] = {
         OWNER, note="no cap is enforced on remediation spend; this is a "
                     "trend/floor alert only, never a throttle"),
     # The banner class.
+    "deliverable-held": Remedy(BANNER, note="SEC-07: only the owner can drop a held file again"),
     **security_banners(Remedy, BANNER),
     "blocked": Remedy(BANNER),
     "fault:index-damaged": Remedy(BANNER, note="CARE-07: damaged search index; one safe owner step"),

@@ -93,7 +93,7 @@ def win_task_name(vault: str | None) -> str:
 
 
 def load_manifest(path: Path) -> dict:
-    with path.open() as f:
+    with path.open(encoding="utf-8") as f:
         d = json.load(f)
     locked = d.get("locked_counts", {})
     # THE LOCK, amended 2026-07-11 and 2026-07-20 (owner ruling): host budget is 3 --
@@ -185,34 +185,52 @@ def host_probe_linux(unit: str) -> tuple[bool | None, str]:
 def care_state(vault: str | None, registered: bool) -> str:
     """ready | pending-first-run | not-registered for a supported host.
 
-    `ready` needs the runner's own record of a run whose indexing completed
-    (brain-brief.sh / the Windows task write it), never the probe alone."""
+    `ready` needs a success that `brain alerts` counts too (this computer's own
+    records first, then the vault's), never the probe alone."""
     if not registered:
         return "not-registered"
+    if not vault:
+        return "pending-first-run"
     try:
-        record = Path(vault or "", ".brain", "scheduled-last-success.json")
-        epoch = json.loads(record.read_text(encoding="utf-8"))["started_epoch"]
-        import math
-        import time
-        valid = bool(vault) and isinstance(epoch, (int, float)) and not isinstance(epoch, bool)
-        # Same rule as brain.alerts.scheduled._record: finite, and not past now + 300 s.
-        valid = valid and math.isfinite(epoch) and epoch <= time.time() + 300
-        # A success older than this registration (earlier install, copied vault) is not this job's.
-        reg = Path(vault or "", ".brain", "scheduled-registration.json")
-        if valid and reg.exists():
-            valid = epoch >= float(json.loads(reg.read_text(encoding="utf-8"))["registered_epoch"])
-    except (OSError, ValueError, KeyError, TypeError, OverflowError):
-        valid = False
-    return "ready" if valid else "pending-first-run"
+        from brain.alerts.scheduled import counted_success
+        ready = counted_success(Path(vault))[0] is not None
+    except Exception:  # noqa: BLE001 — no proof of a success, so never "ready"
+        ready = False
+    return "ready" if ready else "pending-first-run"
+
+
+def _stamp_enrollment(vault: str) -> None:
+    """The same stamp on this computer's own enrollment, which a VM cannot write.
+    It never looks at the mounted record, so nothing there can prevent it."""
+    import stat
+    import time
+    try:
+        from brain._support.launch_jobs import _atomic_write_owned
+        from brain.alerts.scheduled import _care_record_path, _number, _read_plain_json, clock_stamp
+        path = _care_record_path(Path(vault), "enrollment")
+        data = _read_plain_json(path) if path is not None else None
+        if path is None or data is None or "awake_clock" in data:
+            return
+        epoch = _number(data.get("registered_epoch"))
+        if epoch is None or abs(time.time() - epoch) >= 300:
+            return
+        data["awake_clock"] = clock_stamp(now=epoch)
+        if data["awake_clock"] is not None:  # Windows has no awake clock
+            payload = (json.dumps(data, sort_keys=True) + "\n").encode("utf-8")
+            _atomic_write_owned(path, payload, stat.S_IMODE(path.stat().st_mode), vault)
+    except (ImportError, OSError, ValueError):
+        return
 
 
 def stamp_registration(vault: str | None) -> None:
-    """Add the awake clock to a registration record the installer just wrote,
+    """Add the awake clock to the registration records the installer just wrote,
     so `brain alerts` can count awake time exactly from it (sleep before
     registration no longer hides the alert). Best effort: without it the alert
-    uses its lower bound."""
+    counts wall time from the enrollment, or its lower bound from the mounted record."""
     import secrets
     import time
+    if vault:
+        _stamp_enrollment(vault)
     path = Path(vault or "", ".brain", "scheduled-registration.json")
     try:
         from brain.alerts.scheduled import clock_stamp
@@ -587,7 +605,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.save_cowork_prompt:
             dest = Path(args.save_cowork_prompt)
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text(prompt)
+            dest.write_text(prompt, encoding="utf-8")
             out["cowork"]["saved_to"] = str(dest)
 
     if args.json:

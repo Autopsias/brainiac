@@ -161,6 +161,10 @@ def uses_alias(block: str) -> bool:
     return False
 
 
+#: The line ends YAML itself honours.
+_YAML_BREAK = re.compile("\r\n|[\r\n\x85\u2028\u2029]")
+
+
 def parse(block: str) -> dict[str, Any]:
     """Parse a frontmatter block. PyYAML if importable, else a flat mini-parser.
 
@@ -179,7 +183,7 @@ def parse(block: str) -> dict[str, Any]:
         pass
     data: dict[str, Any] = {}
     block_aliases = False
-    for line in block.splitlines():
+    for line in _YAML_BREAK.split(block):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         stripped = line.strip()
@@ -271,12 +275,17 @@ def _block_lines(block: str) -> list[str]:
 
     :func:`split` returns everything between the two ``---`` markers, which
     always begins with the newline that ended the opening marker — so
-    ``splitlines()`` leads with an empty element that is punctuation, not
+    splitting leads with an empty element that is punctuation, not
     content. Dropping it here (rather than filtering every blank line, as
     ``set_keys``/``drop_keys`` used to) is what lets a REAL blank line inside
     the block survive a rewrite, which "every other line is preserved
-    byte-for-byte" already claimed."""
-    lines = block.splitlines()
+    byte-for-byte" already claimed.
+
+    Only the breaks YAML itself honours end a line. A "\\n"-only split would let
+    a key hidden behind "\\r" or U+2028 survive a rewrite and win in the reader."""
+    lines = _YAML_BREAK.split(block)
+    if lines[-1] == "":
+        lines.pop()
     return lines[1:] if lines and lines[0] == "" else lines
 
 

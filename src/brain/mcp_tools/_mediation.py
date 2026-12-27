@@ -23,9 +23,9 @@ table, the trust gate and the FastMCP subclass; this module owns what happens
 AROUND one call — resetting the per-task egress tally, flushing the SEC-06 read
 record fail-closed, and telling the four recording outcomes apart.
 
-It is a LEAF: at module scope it imports only the stdlib, and lazily inside the
-functions ``egress``/``read_log``/``querylog`` — nothing from
-``mcp_adapter``. ``mcp_adapter``
+It is a LEAF: at module scope it imports only the stdlib and the zero-import
+:mod:`brain._support.mcp_profiles`, and lazily inside the functions
+``egress``/``read_log``/``querylog`` — nothing from ``mcp_adapter``. ``mcp_adapter``
 re-exports every public name here, so ``mcp_adapter.mediate``,
 ``mcp_adapter.BODYLESS_TOOLS`` and the two exception classes remain the
 addresses callers and tests already use.
@@ -47,11 +47,13 @@ import contextlib as _contextlib
 import contextvars as _contextvars
 import time as _time
 
-from typing import Any, Generator
+from typing import Any, Callable, Generator
+
+from .._support import mcp_profiles as _mcp_profiles
 
 __all__ = [
-    "ReadRecordError", "UngatedToolError", "BODYLESS_TOOLS", "mediate",
-    "read_log_regime",
+    "ReadRecordError", "UngatedToolError", "BODYLESS_TOOLS", "declared_bodyless",
+    "mediate", "read_log_regime",
 ]
 
 
@@ -136,9 +138,32 @@ class UngatedToolError(RuntimeError):
 #: skill_guide reads only engine assets, never vault content.
 #: receipt_status reads host-private receipt status projections gated by the
 #: canonical local principal and live classification tier, never note bodies.
-BODYLESS_TOOLS = frozenset({
-    "alerts", "exceptions", "inbox", "capture", "skill_guide", "receipt_status",
-})
+#:
+#: The declaration itself is ``bodyless=True`` in
+#: :data:`brain._support.mcp_profiles.TOOL_POLICIES`; this is its public address.
+BODYLESS_TOOLS = _mcp_profiles.BODYLESS_TOOLS
+
+
+#: One more set :func:`declared_bodyless` must agree with. ``mcp_adapter`` sets
+#: it to read its own re-export, because this leaf must not import that module.
+_narrowing_source: Callable[[], frozenset[str]] | None = None
+
+
+def set_bodyless_narrowing(source: Callable[[], frozenset[str]]) -> None:
+    """Register the extra set. It is only intersected, so it can never exempt a tool."""
+    global _narrowing_source
+    _narrowing_source = source
+
+
+def declared_bodyless() -> frozenset[str]:
+    """The exempt tools, read at CALL time from the registry, this module and
+    the source given to :func:`set_bodyless_narrowing`, if there is one.
+
+    All must agree, so narrowing any one name takes effect on every route and
+    widening only one of them can never exempt a tool.
+    """
+    declared = BODYLESS_TOOLS & _mcp_profiles.BODYLESS_TOOLS
+    return declared if _narrowing_source is None else declared & _narrowing_source()
 
 
 #: True while a call is already inside :func:`mediate`. The nested
@@ -242,8 +267,8 @@ def mediate(
         raise UngatedToolError(
             f"{cmd}: returned without ever calling egress.apply_gate, so its "
             "result was never filtered and would not have been recorded. Route "
-            "the handler through mcp_adapter.dispatch, or declare the tool in "
-            "mcp_adapter.BODYLESS_TOOLS if it genuinely surfaces no note bodies"
+            "the handler through mcp_adapter.dispatch, or declare the tool bodyless "
+            "in mcp_profiles.TOOL_POLICIES if it genuinely surfaces no note bodies"
         )
 
 

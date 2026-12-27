@@ -122,11 +122,13 @@ def _staged_versions(root: Path) -> set[str]:
         if m:
             found.add(m.group(1) if _VERSION_RE.fullmatch(m.group(1))
                       else UNRECOGNISED_STAMP)
+    except UnicodeDecodeError:  # the Cowork VM can write these files
+        found.add(UNRECOGNISED_STAMP)
     except OSError:
         pass
     try:
         for stamp in sorted((root / "bin").glob("brain-linux-*.version")):
-            v = stamp.read_text(encoding="utf-8").strip()
+            v = stamp.read_text(encoding="utf-8", errors="replace").strip()
             if v:
                 found.add(v if _VERSION_RE.fullmatch(v) else UNRECOGNISED_STAMP)
     except OSError:

@@ -50,6 +50,8 @@ from __future__ import annotations
 import html.parser
 import math
 import re
+from collections import ChainMap
+from functools import lru_cache
 from typing import Any, Callable
 
 from .concealment_css import (
@@ -171,6 +173,12 @@ def stylesheet(raw_html: str) -> dict[str, str]:
     return out
 
 
+@lru_cache(maxsize=64)
+def _parsed(decls: str) -> tuple[dict[str, str], dict[str, str]]:
+    """A stylesheet rule, read once and not again for each element. Do not change the result."""
+    return declarations(decls), custom_properties(decls)
+
+
 def _sheet_decls(sheet: dict[str, str], tag: str, attrs: dict[str, Any]) -> dict[str, str]:
     """Parse matching stylesheet rules independently so one rule cannot bleed across boundaries."""
     own: dict[str, str] = {}
@@ -180,7 +188,7 @@ def _sheet_decls(sheet: dict[str, str], tag: str, attrs: dict[str, Any]) -> dict
                  f"#{str(attrs.get('id') or '').lower()}"]
     for sel in selectors:
         if sel in sheet:
-            own.update(declarations(sheet[sel]))
+            own.update(_parsed(sheet[sel])[0])
     return own
 
 
@@ -192,7 +200,7 @@ def _sheet_custom(sheet: dict[str, str], tag: str, attrs: dict[str, Any]) -> dic
     for sel in (tag, *(f".{c.lower()}" for c in str(attrs.get("class") or "").split()),
                 f"#{str(attrs.get('id') or '').lower()}"):
         if sel in sheet:
-            out.update(custom_properties(sheet[sel]))
+            out.update(_parsed(sheet[sel])[1])
     return out
 
 
@@ -266,21 +274,44 @@ def _apply_visibility(out: "_Style", own: dict[str, str]) -> None:
         out.invisible = False
 
 
+#: Custom properties that one element and its ancestors may hold, about 100 MB. Normal
+#: pages hold a few thousand; past this the element counts as unread (fail closed).
+MAX_HELD_PROPERTIES = 1_000_000
+
+
+def _scoped(outer: ChainMap[str, str], mine: dict[str, str]) -> ChainMap[str, str]:
+    """``outer`` with the custom properties ``mine`` set over it, sharing its maps.
+
+    A full copy for each element took memory with the square of a deep page. Here a
+    map is merged only into one at least as large, so an entry is copied few times
+    and the list of maps stays short.
+    """
+    kept = 0
+    for inherited in outer.maps:
+        if len(inherited) > len(mine):
+            break
+        mine = {**inherited, **mine}
+        kept += 1
+    return ChainMap(mine, *outer.maps[kept:])
+
+
 # --------------------------------------------------------------------------
 class _Style:
     """A resolved style, inherited down the element tree."""
 
     __slots__ = ("colour", "ground", "size", "offscreen", "undisplayed", "invisible",
-                 "fill", "custom", "unread")
+                 "fill", "custom", "held", "unread")
 
     def __init__(self, colour: Any = (0, 0, 0, 1.0), ground: Any = (*WHITE, 1.0),
                  size: float = 16.0, offscreen: bool = False,
                  undisplayed: bool = False, invisible: bool = False,
-                 fill: Any = None, custom: dict[str, str] | None = None) -> None:
+                 fill: Any = None, custom: ChainMap[str, str] | None = None, held: int = 0) -> None:
         self.colour, self.ground, self.size = colour, ground, size
         self.offscreen, self.undisplayed = offscreen, undisplayed
         self.invisible = invisible
-        self.fill, self.custom = fill, custom or {}
+        self.fill = fill
+        self.custom = ChainMap() if custom is None else custom
+        self.held = held
         self.unread = False
 
     def child(self, style_attr: str | None, tag: str, attrs: dict[str, Any],
@@ -297,7 +328,8 @@ class _Style:
         except Exception:  # noqa: BLE001 — counted, and the element is marked unread below
             note_degraded()
             out = _Style(self.colour, self.ground, self.size, self.offscreen,
-                         self.undisplayed, self.invisible, self.fill, self.custom)
+                         self.undisplayed, self.invisible, self.fill, self.custom,
+                         self.held)
         out.unread = self.unread or unread_count() > before
         return out
 
@@ -310,12 +342,18 @@ class _Style:
         if style_attr:
             own.update(declarations(style_attr))
         mine = {**_sheet_custom(sheet or {}, tag, attrs), **custom_properties(style_attr)}
-        custom = {**self.custom, **mine} if mine else self.custom
+        custom, held = self.custom, self.held
+        if mine:
+            custom = _scoped(custom, mine)
+            held += len(custom.maps[0]) + len(custom.maps)
         own = {k: resolve_vars(v, custom) for k, v in own.items()}
+        if held > MAX_HELD_PROPERTIES:  # its children do not get them
+            custom, held = self.custom, self.held
+            note_degraded()
         if any(UNREAD_VAR in v for v in own.values()):
             note_degraded()
         out = _Style(self.colour, self.ground, self.size, self.offscreen,
-                     self.undisplayed, self.invisible, self.fill, custom)
+                     self.undisplayed, self.invisible, self.fill, custom, held)
         _apply_paint(out, own)
         for prop in _OFFSET_PROPS:
             px = to_px(own.get(prop, ""))
@@ -503,7 +541,7 @@ def html_runs_lxml(doc: Any, raw_html: str = "",
             if why and tail:
                 runs.append(run_record(why, container, "html:document", tail))
 
-    walk(doc, _Style(custom=custom_properties(sheet.get(":root"))), "html:b0")
+    walk(doc, _Style(custom=ChainMap(custom_properties(sheet.get(":root")))), "html:b0")
     return runs
 
 
@@ -529,7 +567,7 @@ class _ConcealedHtmlParser(html.parser.HTMLParser):
                  seen: Callable[[str], None] | None = None) -> None:
         super().__init__(convert_charrefs=True)
         self.runs: list[dict[str, Any]] = []
-        root = _Style(custom=custom_properties((sheet or {}).get(":root")))
+        root = _Style(custom=ChainMap(custom_properties((sheet or {}).get(":root"))))
         self._stack: list[tuple[str, _Style, str]] = [("", root, "html:b0")]
         self._skip = 0
         self._open: dict[str, int] = {}  # open frames per tag, in step with _stack

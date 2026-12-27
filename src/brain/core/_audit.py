@@ -203,14 +203,19 @@ class CoreAuditService(CoreBound):
         log = Path(audit_log) if audit_log else None
         # Resolve signing key without silently importing legacy OS keychain creds.
         # Archives with signed history require it; legacy archives without history do not.
+        pub_pem: bytes | None = None
+        key_error: Exception | None = None
         try:
-            pub_pem: bytes | None = _audit_mod.public_key_pem(allow_legacy_import=False)
-        except Exception:  # noqa: BLE001 — checked below if archive carries signed history
-            pub_pem = None
-        res = _backup.restore_backup(
-            Path(archive), Path(dest_dir), audit_log=log,
-            source_vault=Path(self._host.vault), source_audit_log=self._host.audit.log_path,
-            source_index=self._host.index.db_path, public_key_pem=pub_pem)
+            pub_pem = _audit_mod.public_key_pem(allow_legacy_import=False)
+        except Exception as exc:  # noqa: BLE001 — raised below if the archive carries signed history
+            key_error = exc
+        try:
+            res = _backup.restore_backup(
+                Path(archive), Path(dest_dir), audit_log=log,
+                source_vault=Path(self._host.vault), source_audit_log=self._host.audit.log_path,
+                source_index=self._host.index.db_path, public_key_pem=pub_pem)
+        except _backup.SigningKeyRequired as exc:
+            raise _backup.SigningKeyRequired(f"{exc} ({key_error})") from key_error
         restored_dest = Path(res["dest"])
         res["next_steps"] = [
             f"to use the restored folder as your notes folder, point Brainiac at {restored_dest} "

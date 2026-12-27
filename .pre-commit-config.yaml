@@ -138,6 +138,15 @@ repos:
       # v0.20.14 and only the RELEASE gate caught it, a day later. Same scan,
       # at commit time. Skips itself (announced) when the external denylist is
       # absent, as on CI.
+      # A new broad-except suppression (`noqa: BLE001`) must give its reason.
+      # Scans all of src/ and eval/.
+      - id: ble001-reasons
+        name: every BLE001 suppression says why
+        entry: python3 tools/check_ble001_reasons.py
+        language: system
+        pass_filenames: false
+        files: '^((src|eval)/.*\.py|tools/check_ble001_reasons\.py)$'
+
       - id: client-names
         name: no staged file carries a denylisted client name
         entry: python3 tools/check_client_names.py

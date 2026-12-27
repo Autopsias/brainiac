@@ -16,6 +16,13 @@ Without them a vault whose job never ran stayed silent: no
 ``maintain-state.json`` reads as "nothing ever ran, nothing to say". This check
 is independent of the job itself, so a job that cannot start still shows up at
 the next ``brain alerts``.
+
+A VM can write those files, so they are only the fallback for an older install.
+Once this computer holds its own record off the mount (the enrollment, the
+completion receipt or the private maintain state), a mounted record can only
+bring the alert forward. Only the receipt proves a success: the engine saves the
+maintain state on failed and manual runs too, so it only limits how new a
+mounted record can claim to be.
 """
 
 from __future__ import annotations
@@ -57,6 +64,10 @@ _WIN_TASK_NOT_FOUND_HRESULTS = frozenset({0x80070002, 0x80070003, 0x8004130B})
 
 # (seconds awake since boot, seconds since boot including sleep), or None.
 Clocks = Callable[[], "tuple[float, float] | None"]
+# (epoch, the awake clock reading taken then).
+Stamped = tuple["float | None", Any]
+# In place of a reading: count wall time. An object, so no JSON record can hold it.
+WALL_TIME = object()
 
 
 def _system_clocks() -> tuple[float, float] | None:
@@ -91,26 +102,29 @@ def awake_seconds_since(epoch: float, *, now: float | None = None,
     """How long this computer was awake since ``epoch``.
 
     With a ``stamp`` (``clock_stamp()`` taken at ``epoch``) from this boot the
-    answer is exact. Otherwise it is a lower bound: time between ``epoch`` and
+    answer is exact, but never below the bound that needs no stamp, because a VM
+    can forge a stamp. Otherwise it is a lower bound: time between ``epoch`` and
     boot counts as asleep, and awake time after boot before ``epoch`` is
-    subtracted at its maximum. The bound can be late, never early."""
+    subtracted at its maximum. The bound can be late, never early. ``WALL_TIME``
+    as the stamp counts all time since ``epoch``: early after a sleep, never late."""
     now = time.time() if now is None else now
     wall = max(0.0, now - epoch)
     measured = (clocks or _system_clocks)()
-    if measured is None:
+    if measured is None or stamp is WALL_TIME:
         # shortcut: no awake clock (Windows) counts wall time, so a long sleep
         # can raise the alert; read the Windows idle log if that proves noisy.
         return wall
     awake_since_boot, since_boot = measured
     boot_at = now - since_boot
-    if isinstance(stamp, dict):
-        boot, awake = _number(stamp.get("boot_epoch")), _number(stamp.get("awake"))
-        if (boot is not None and awake is not None
-                and abs(boot - boot_at) <= SAME_BOOT_SLACK and 0 <= awake <= awake_since_boot):
-            return min(wall, awake_since_boot - awake)
+    exact = 0.0
+    reading = _reading(stamp)
+    if reading is not None:
+        boot, awake = reading
+        if abs(boot - boot_at) <= SAME_BOOT_SLACK and 0 <= awake <= awake_since_boot:
+            exact = min(wall, awake_since_boot - awake)
     if epoch <= boot_at:
         return min(wall, awake_since_boot)
-    return max(0.0, min(wall, awake_since_boot - (epoch - boot_at)))
+    return max(exact, min(wall, awake_since_boot - (epoch - boot_at)))
 
 
 def _number(value: Any) -> float | None:
@@ -123,6 +137,14 @@ def _number(value: Any) -> float | None:
     except OverflowError:
         return None
     return number if math.isfinite(number) else None
+
+
+def _reading(stamp: Any) -> tuple[float, float] | None:
+    """(boot time, awake seconds) of a ``clock_stamp()``, or None if unusable."""
+    if not isinstance(stamp, dict):
+        return None
+    boot, awake = _number(stamp.get("boot_epoch")), _number(stamp.get("awake"))
+    return None if boot is None or awake is None else (boot, awake)
 
 
 def _record(path: Path, key: str, now: float) -> tuple[float | None, Any]:
@@ -139,9 +161,69 @@ def _registration(state_dir: Path, now: float) -> tuple[float | None, Any]:
     succeeded still raises the alert."""
     path = state_dir / REGISTRATION_FILE
     found = _record(path, "registered_epoch", now)
-    if found[0] is None and path.exists():
+    if found[0] is None and _path_present_fail_closed(path):
         return 0.0, None
     return found
+
+
+def _mounted_records(vault: Path, now: float) -> tuple[Stamped, Stamped]:
+    state_dir = Path(vault) / ".brain"
+    return _registration(state_dir, now), _record(state_dir / SUCCESS_FILE, "started_epoch", now)
+
+
+def _care_record_path(vault: Path, kind: str) -> Path | None:
+    """``autonomous-care/<kind>-<slug>.json``, or None if a VM could reach it."""
+    from .. import config
+
+    care_dir = config.app_data_base() / "autonomous-care"
+    if not _dir_off_all_mounts(care_dir, vault, config, what="autonomous-care dir"):
+        return None
+    return care_dir / f"{kind}-{config.vault_slug8(vault)}.json"
+
+
+def _host_records(vault: Path, now: float) -> tuple[Stamped, Stamped] | None:
+    """(registration, last success) as far as this computer's own off-mount
+    records allow, or None when it holds none yet. A record that exists but
+    cannot be used never reopens the mounted files: the registration then counts
+    as very old."""
+    from .. import config
+
+    epoch, stamp, _, anomalies = host_completion_evidence(vault, now=now)
+    enrollment, receipt = (_care_record_path(vault, k) for k in ("enrollment", "completion"))
+    enrolled = enrollment is not None and _path_present_fail_closed(enrollment)
+    if receipt is not None and _path_present_fail_closed(receipt):
+        done = _collect_care_completion(vault, config.vault_slug8(vault), now, config, anomalies)
+        epoch, stamp = done[0][:2] if done else (None, None)
+    elif enrolled:
+        epoch, stamp = None, None  # the maintain state is not proof of a success
+    elif epoch is not None:
+        (began, clock), (done, done_stamp) = _mounted_records(vault, now)
+        if began is None and done is None:
+            return (epoch, stamp), (None, None)  # the only time there is: an anchor, no success
+        # A success from before the registration stays before it, so it never counts.
+        limit = epoch - 1 if began is not None and done is not None and done < began else epoch
+        return ((None if began is None else min(began, epoch), clock),
+                (None if done is None else min(done, limit), done_stamp))
+    elif not anomalies:
+        return None
+    doc = (_read_plain_json(enrollment) if enrollment is not None and enrolled else None) or {}
+    if doc.get("status") in ("paused", "disabled", "uninstalled"):
+        return (None, None), (None, None)
+    registered = _valid_epoch(doc.get("registered_epoch"), now, "host_enrollment", anomalies)
+    if registered is not None:
+        clock = doc.get("awake_clock")
+        # Without its own clock (an older setup) it never asks the mount for one.
+        return (registered, WALL_TIME if _reading(clock) is None else clock), (epoch, stamp)
+    return (0.0 if enrolled or epoch is None else None, None), (epoch, stamp)
+
+
+def _records(vault: Path, now: float) -> tuple[Stamped, Stamped]:
+    """(registration, counted success): the host's own records, else the mounted
+    ones of an older install. A success before the registration does not count."""
+    registered, success = _host_records(vault, now) or _mounted_records(vault, now)
+    if success[0] is None or (registered[0] is not None and success[0] < registered[0]):
+        success = (None, None)
+    return registered, success
 
 
 def counted_success(vault: Path, now: float | None = None) -> tuple[float | None, Any]:
@@ -149,29 +231,22 @@ def counted_success(vault: Path, now: float | None = None) -> tuple[float | None
     current registration. A success from an earlier install, or copied with
     the vault, is not this job's. The same rule runs in brain-brief.sh, the
     Windows task and register_tasks.care_state."""
-    state_dir = Path(vault) / ".brain"
-    now = time.time() if now is None else now
-    registered, _ = _registration(state_dir, now)
-    success = _record(state_dir / SUCCESS_FILE, "started_epoch", now)
-    if success[0] is None or (registered is not None and success[0] < registered):
-        return None, None
-    return success
+    return _records(vault, time.time() if now is None else now)[1]
 
 
 def scheduled_state(vault: Path, *, now: float | None = None,
                     clocks: Clocks | None = None) -> str | None:
     """``ready``, ``pending-first-run``, ``overdue``, or None (no job registered
     for this vault by an installer that writes the record)."""
-    state_dir = Path(vault) / ".brain"
     now = time.time() if now is None else now
-    registered = _registration(state_dir, now)
-    success = counted_success(vault, now)
+    registered, success = _records(vault, now)
     known: list[tuple[float, Any]] = [
         (t, s) for t, s in (registered, success) if t is not None
     ]
     if not known:
         return None
-    anchor, stamp = max(known, key=lambda r: r[0])
+    # In the same second, a success with its own clock is better than wall time.
+    anchor, stamp = max(known, key=lambda r: (r[0], r[1] is not WALL_TIME))
     if awake_seconds_since(anchor, now=now, clocks=clocks, stamp=stamp) >= OVERDUE_AWAKE_SECONDS:
         return "overdue"
     return "ready" if success[0] is not None else "pending-first-run"
@@ -207,10 +282,19 @@ def _dir_off_all_mounts(directory: Path, vault: Path, cfg: Any, *, what: str) ->
 
 
 def _busy_but_alive(vault: Path, now: float) -> bool:
-    """The last attempt was a recent writer-busy skip, below the count where
-    the writer-busy alert takes over. A job that stops running loses this
-    within 70 minutes, so it never hides a dead job for long."""
-    data = _read_json(Path(vault) / ".brain" / BUSY_FILE)
+    """A writer holds the host lock now, or the last attempt was a recent
+    writer-busy skip, below the count where the writer-busy alert takes over.
+    A job that stops running loses this within 70 minutes, so it never hides a
+    dead job for long. The mounted skip record counts only while this computer
+    holds no record and no lock file of its own."""
+    active, _, lock = writer_lock_pid_alive(vault, now=now)
+    if active:
+        return True
+    if lock == "absent" and _host_records(vault, now) is None:
+        data = _read_json(Path(vault) / ".brain" / BUSY_FILE)
+    else:
+        host_busy = _care_record_path(vault, "busy")
+        data = _read_plain_json(host_busy) if host_busy is not None else None
     if not isinstance(data, dict):
         return False
     at, skips = _number(data.get("epoch")), _number(data.get("consecutive_skips"))
@@ -252,12 +336,16 @@ def job_installed(vault: Path) -> bool:
     if sys.platform != "win32":
         return False
     from .. import config
-    reg = _read_json(Path(vault) / ".brain" / REGISTRATION_FILE)
+    reg_path = Path(vault) / ".brain" / REGISTRATION_FILE
+    reg = _read_json(reg_path)
     # Ask only for the name this host derives for this vault, never for a name
     # the record chooses. Resolve schtasks.exe strictly under System32.
     name = "brain-daily-brief-" + config.vault_slug8(vault)
     schtasks_bin = _windows_system_binary("schtasks.exe")
-    if (not isinstance(reg, dict) or reg.get("label") != name or not schtasks_bin
+    # No record at all says nothing about the task, so ask for it by name.
+    mislabelled = _path_present_fail_closed(reg_path) and (
+        not isinstance(reg, dict) or reg.get("label") != name)
+    if (mislabelled or not schtasks_bin
             or not _dir_off_all_mounts(Path(schtasks_bin).parent, vault, config, what="System32")):
         return True  # cannot tell: keep the alert (rule: never hide a dead job)
     try:
@@ -292,13 +380,21 @@ def scheduled_run_alerts(vault: Path, name: str, *, now: float | None = None,
         return []
     if not (job_installed() if callable(job_installed) else job_installed):
         return []
-    if counted_success(vault, now)[0] is not None:
+    success = counted_success(vault, now)[0]
+    host = _host_records(vault, now)
+    ignored = ""
+    # Compare with every success this computer knows, also one before the registration.
+    if host is not None and "mounted_success_uncorroborated" in (
+            mounted_timestamp_anomalies(vault, now=now, host_epoch=host[1][0])):
+        ignored = (". The vault holds a success record that this computer has "
+                   "no record of, so it was ignored")
+    if success is not None:
         return [_alert("maintain:overdue",
                        "background maintenance has not succeeded in over 2 hours "
-                       "of use. " + _fix_text(), name)]
+                       "of use. " + _fix_text() + ignored, name)]
     return [_alert("maintain:never-ran",
                    "background maintenance was set up but has never completed a "
-                   "run in over 2 hours of use. " + _fix_text(), name)]
+                   "run in over 2 hours of use. " + _fix_text() + ignored, name)]
 
 
 def _parse_iso_epoch(value: Any) -> float | None:
@@ -482,7 +578,8 @@ def _collect_care_completion(
             return []
         ep = _valid_epoch(doc.get("last_completed_epoch"), now, "host_completion", anomalies)
         return [(ep, doc.get("last_completed_awake_clock"), "host_care_completion")] if ep is not None else []
-    raw = doc.get("finished_epoch") if "finished_epoch" in doc else doc.get("started_epoch")
+    # The start decides whether a run belongs to a registration.
+    raw = doc.get("started_epoch") if "started_epoch" in doc else doc.get("finished_epoch")
     ep = _valid_epoch(raw, now, "host_completion", anomalies)
     return [(ep, doc.get("awake_clock"), "host_care_completion")] if ep is not None else []
 
@@ -495,7 +592,7 @@ def _collect_private_maintain_evidence(
         priv_state.name.replace("maintain-state-", "signed-freshness-", 1))
     if fresh_path.exists():
         fdoc = _read_plain_json(fresh_path)
-        if fdoc is None:
+        if not fdoc:
             anomalies.append("host_freshness_malformed")
         else:
             for val in fdoc.values():
@@ -513,13 +610,13 @@ def _collect_private_maintain_evidence(
         ep = _valid_epoch(raw_ep, now, "host_maintain_state", anomalies)
         if ep is not None:
             candidates.append((ep, None, "host_maintain_state"))
-    elif any(isinstance(v, dict) and v.get("last_run") for v in sdoc.values()):
+    else:
         try:
             ep = _valid_epoch(os.lstat(priv_state).st_mtime, now, "host_maintain_state", anomalies)
             if ep is not None:
                 candidates.append((ep, None, "host_maintain_state_mtime"))
         except OSError:
-            pass
+            anomalies.append("host_maintain_state_malformed")
     return candidates
 
 

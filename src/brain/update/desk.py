@@ -281,7 +281,7 @@ async def _worker(version, vault, profile, ready, stop):
     try:
         async with stdio_client(params) as streams, ClientSession(*streams) as session:
             await asyncio.wait_for(session.initialize(), timeout=25)
-            session._brain_package_root = package
+            setattr(session, "_brain_package_root", package)  # private marker, not on the SDK class
             ready.set_result(session)
             await stop.wait()
     finally:

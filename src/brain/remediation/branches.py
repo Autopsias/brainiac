@@ -166,12 +166,15 @@ def _id_owners(core: Any) -> dict[str, int]:
     answer it (an unsigned note may not be indexed yet), so the files are
     counted directly."""
     from .. import frontmatter as _fm
+    from .._support.regular_file import read_regular_text
 
     owners: dict[str, int] = {}
     for zone in ("brain", "raw"):
         for path in (Path(core.vault) / zone).rglob("*.md"):
             try:
-                meta, _body = _fm.parse_text(path.read_text(encoding="utf-8"))
+                # Not read_note_text_safe: it skips linked notes and raw/originals,
+                # and an owner left out here lets a copy be signed.
+                meta, _body = _fm.parse_text(read_regular_text(path))
             except (OSError, ValueError):
                 continue
             nid = str(meta.get("id") or "").strip()

@@ -271,12 +271,6 @@ class MaintenanceStateProtocol(Protocol):
     def pending_engine_feedback(self) -> list[str]: ...
 
 
-class MaintenanceProtocol(Protocol):
-    """Methods MaintenanceService (core._maintenance) gives BrainCore."""
-
-    def maintain(self, *, dry_run: bool=..., today: Any=..., min_score: float=..., near_dup_k: int=..., graphify_runner: Any=..., golden_runner: Any=...) -> dict[str, Any]: ...
-
-
 class DraftDrainProtocol(Protocol):
     """Methods DraftDrainService (drafts.drain) gives BrainCore."""
 
@@ -379,7 +373,7 @@ class InvariantFoldsProtocol(Protocol):
 class MaintenanceOrchestratorProtocol(Protocol):
     """Methods MaintenanceOrchestratorService (folds.orchestrator) gives BrainCore."""
 
-    pass
+    def maintain(self, *, dry_run: bool=..., today: Any=..., min_score: float=..., near_dup_k: int=..., graphify_runner: Any=..., golden_runner: Any=...) -> dict[str, Any]: ...
 
 
 class OrganizationFoldsProtocol(Protocol):
@@ -529,7 +523,6 @@ class CoreHost(
     CoreBriefingProtocol,
     CoreHealthProtocol,
     MaintenanceStateProtocol,
-    MaintenanceProtocol,
     DraftDrainProtocol,
     DailyFoldsProtocol,
     DeliverablesFoldsProtocol,

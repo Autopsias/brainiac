@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from .paths import is_abs_path, read_attachment_bounded, resolve_attachment_path
+from .paths import Reach, is_abs_path, read_attachment_bounded, resolve_attachment_path
 
 
 _OUTBOUND_BINS = frozenset(
@@ -142,11 +143,29 @@ _INLINE_NET_RE = re.compile(
 _URL_RE = re.compile(r"(?:https?|ftp|sftp|ssh)://", re.IGNORECASE)
 
 
+_TOO_MANY_PATHS = (
+    "too many paths to check before the deadline — REFUSING, fail-closed. "
+    "Split it into smaller calls."
+)
+
+
+#: No real directory path is this long (Linux stops at 4096, macOS at 1024). ``cd a &&
+#: cd a && …`` makes a longer one with each step, so past this the command is refused.
+MAX_CWD = 4096
+
+
 class ShellAnalysis(NamedTuple):
     outbound: bool
     deny_reason: str | None
     extra_text: str
     resolved_paths: tuple[str, ...] = ()
+    #: Every path a word can reach, for the control-file check only (see control.py).
+    words: tuple[Reach, ...] = ()
+
+
+def _exhausted(deadline: float, cwd: str | None) -> bool:
+    """True when the command must be refused before its next segment is read."""
+    return time.monotonic() > deadline or len(cwd or "") > MAX_CWD
 
 
 def _bin_name(token: str) -> str:
@@ -281,7 +300,8 @@ def _read_all_attachments(
             return ShellAnalysis(
                 False,
                 f"cannot resolve relative attachment {path_str!r} after dynamic directory "
-                "change — REFUSING, fail-closed.",
+                "change — REFUSING, fail-closed. Rewrite: write the file's full literal path in "
+                "the command, with no variable (`--body-file /full/path/file.md`).",
                 "",
             )
         resolved.append(resolve_attachment_path(path_str, att_cwd or ""))

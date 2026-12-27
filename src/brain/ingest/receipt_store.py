@@ -21,6 +21,7 @@ from typing import Any
 
 from .. import classification as cls
 from .. import config, config_hostpaths
+from .._support.regular_file import read_regular_text
 from ..atomic_temp import write_text_atomic
 from . import pipeline_common as common
 
@@ -659,7 +660,7 @@ def _live_note_classification(vault: Path, note_id: str, *, core: Any = None) ->
     note_path = Path(vault) / "raw" / f"{note_id}.md"
     if note_path.is_file():
         try:
-            meta, _ = fm.parse_text(note_path.read_text(encoding="utf-8"))
+            meta, _ = fm.parse_text(read_regular_text(note_path))
         except (OSError, UnicodeDecodeError):
             return None
         disk_tier = meta.get("classification")

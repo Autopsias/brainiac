@@ -22,7 +22,7 @@ MEM-03/AUT-02 (session s08) add two more pure pieces: recommendations
 lifecycle (open -> aging -> surfaced -> resolved) file-format helpers, and
 markdown renderers for the Sunday curation/promotion-scan findings. The
 renderers and parsers here do no I/O — the ``BrainCore.maintain`` fold mixins
-(``src/brain/folds/``, ``src/brain/core/_maintenance.py``) are the place that read/write `.brain/memory/{recommendations-open.jsonl,
+(``src/brain/folds/``, ``src/brain/core/__init__.py``) are the place that read/write `.brain/memory/{recommendations-open.jsonl,
 recommendations-log.md,hot.md}`, guarded by an idempotency key so a re-run
 never duplicates a hot-queue entry (ADR-0003 Ruling 5/HARDENED:codex).
 """
@@ -106,7 +106,6 @@ from .golden import (  # noqa: E402,F401  (facade re-export)
     GOLDEN_EXIT_REGRESSION as GOLDEN_EXIT_REGRESSION,
     GOLDEN_EXIT_TRANSIENT as GOLDEN_EXIT_TRANSIENT,
     MAX_GOLDEN_CODEX_TIMEOUT_SECONDS as MAX_GOLDEN_CODEX_TIMEOUT_SECONDS,
-    build_codex_golden_prompt as build_codex_golden_prompt,
     golden_attempt_due as golden_attempt_due,
     golden_codex_timeout_seconds as golden_codex_timeout_seconds,
     golden_probes_path as golden_probes_path,
@@ -135,6 +134,7 @@ from .retention import (  # noqa: E402,F401  (facade re-export)
     _sha256_file as _sha256_file,
     _verify_duplicate_provenance as _verify_duplicate_provenance,
     deliverable_declassification_findings as deliverable_declassification_findings,
+    held_deliverable_findings as held_deliverable_findings,
     ingest_quarantine_findings as ingest_quarantine_findings,
     quarantine_summary_due as quarantine_summary_due,
     quarantine_triage_summary as quarantine_triage_summary,

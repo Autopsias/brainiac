@@ -1,6 +1,8 @@
 """Cross-tier corpus metric."""
 from __future__ import annotations
 
+from collections import Counter
+from itertools import chain
 from typing import Any
 
 from .crosstier import (
@@ -89,20 +91,44 @@ def _load_cross_tier_docs(
     }
 
 
+#: How many shared sketch values are counted as mask bits, not posting lists.
+_COMMON_VALUES = 1024
+
+
 def _find_cross_tier_survivors(docs: list[_Doc]) -> list[tuple[int, int]]:
     """Screened pairs, decided on the NORMALIZED tier — unchanged, and it must
     stay that way: two documents sit at different tiers when their EFFECTIVE
     tiers differ, so an unlabelled note is compared as MNPI here exactly as at
     the egress gate. The raw value is carried past this, never used in it."""
+    # The count below is the exact overlap, in two disjoint parts. Template words
+    # sit in nearly every sketch and make posting lists long, so the most common
+    # shared values are bits of one mask per document; the rest are posting
+    # lists. Only OTHER tiers are read, and a gate is >= 1, so 0 never passes.
+    held = Counter(chain.from_iterable(doc[3] for doc in docs))
+    bits = {value: 1 << place for place, (value, count)
+            in enumerate(held.most_common(_COMMON_VALUES)) if count > 1}
+    earlier: dict[str, tuple[list[tuple[int, int, int]],
+                             dict[int, list[int]]]] = {}
     survivors: list[tuple[int, int]] = []
-    for index, (_, tier, _raw, sketch) in enumerate(docs):
-        for other_index in range(index + 1, len(docs)):
-            _, other_tier, _other_raw, other_sketch = docs[other_index]
-            if other_tier == tier:
+    for other_index, (_, other_tier, _raw, other_sketch) in enumerate(docs):
+        mask = sum(bits.get(value, 0) for value in other_sketch)
+        rare = [value for value in other_sketch
+                if value not in bits and held[value] > 1]
+        size = len(other_sketch)
+        for tier, (rows, postings) in earlier.items():
+            if tier == other_tier:
                 continue
-            if len(sketch & other_sketch) >= screen_gate(
-                    len(sketch), len(other_sketch)):
-                survivors.append((index, other_index))
+            listed = Counter(chain.from_iterable(
+                postings.get(value, ()) for value in rare))
+            for index, other_mask, other_size in rows:
+                overlap = (mask & other_mask).bit_count() + listed.get(index, 0)
+                if overlap and overlap >= screen_gate(other_size, size):
+                    survivors.append((index, other_index))
+        rows, postings = earlier.setdefault(other_tier, ([], {}))
+        rows.append((other_index, mask, size))
+        for value in rare:
+            postings.setdefault(value, []).append(other_index)
+    survivors.sort()
     return survivors
 
 

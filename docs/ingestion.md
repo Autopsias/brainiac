@@ -15,7 +15,8 @@ extracted Markdown is committed through the audited `write_note` path while
 the untouched original is archived immutably under
 `raw/originals/<date>-<slug>/`. A handler that can't make sense of a file
 returns a quarantine reason instead of raising; nothing is ever silently
-dropped — check `inbox/_quarantine/<reason>/` and the `quarantined` list in
+dropped — check `inbox/_quarantine/<reason>/` (a deliverable: `inbox/_held/<level>/<project>/`,
+and drop it again into `inbox/_deliverables/<project>/`) and the `quarantined` list in
 the JSON report.
 
 ### Handlers
@@ -153,7 +154,11 @@ as do `uninspected` and `unaccounted`, each naming the `grep` that lists them.
 A zip member or an eml attachment is handed back to the SAME dispatcher as
 its own ingest candidate — a PDF attachment gets its own `raw/` source, an
 unrecognised one quarantines on its own without aborting its siblings or the
-container's already-completed promotion. Bounded on two axes:
+container's already-completed promotion. A member of a deliverable's archive is
+a deliverable too: it gets its own anchor note, with the tier and project of the
+archive. A member that the vault already holds is
+filed as a duplicate and gets no anchor, so the project's shelf does not list it. A member whose import is interrupted
+is held in `inbox/_held/`, not retried. Bounded on two axes:
 
 - **Depth** (`MAX_NESTED_DEPTH = 3`): a zip-in-zip-in-zip (or an eml whose
   attachment is itself a zip) stops re-entering after 3 levels; items beyond

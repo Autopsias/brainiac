@@ -10,11 +10,9 @@ from ._shared import (
     frontmatter,
     vault_writer_lock,
 )
-from ._durability import (
-    _fsync_dir_strict,
-    _write_atomic_durable,
-)
 from .._support.core_protocols import CoreBound
+from .._support.regular_file import read_regular_text
+from ..supersession import durable_journal
 
 
 class SupersessionJournalService(CoreBound):
@@ -25,19 +23,8 @@ class SupersessionJournalService(CoreBound):
         return config.supersede_journal_path(self._host.vault)
     @staticmethod
     def _supersede_journal_checksum(journal: dict[str, Any]) -> str:
-        """sha256 over the journal's payload with ``checksum`` itself excluded.
-
-        Canonical (``sort_keys``, no spaces) so the digest depends on the
-        VALUES, not on dict ordering. This detects a torn or corrupted journal;
-        it is not a tamper control — the journal lives off the mount now, and
-        being unreachable is what makes it untamperable."""
-        import hashlib
-        import json
-
-        payload = {k: v for k, v in journal.items() if k != "checksum"}
-        return hashlib.sha256(
-            json.dumps(payload, sort_keys=True, separators=(",", ":"),
-                       ensure_ascii=False).encode("utf-8")).hexdigest()
+        """See :func:`brain.supersession.durable_journal.checksum`."""
+        return durable_journal.checksum(journal)
     def _write_supersede_journal(self, journal: dict[str, Any]) -> None:
         """Write the rollback record ONCE, atomically and durably, BEFORE
         either note is touched.
@@ -58,11 +45,11 @@ class SupersessionJournalService(CoreBound):
         "incomplete", and recovery restores whichever side actually moved. One
         write, no second chance to corrupt it.
 
-        ``_write_atomic_durable`` (module level) does the O_EXCL + O_NOFOLLOW
-        staging, short-write loop, fsync, replace and STRICT parent fsync. It
-        used to be ``cos._write_atomic``; round 3 moved every note-and-journal
-        write off that symbol because a COS test double for it was intercepting
-        unrelated vault writes — see ``_write_atomic_durable``.
+        ``durable_journal.write`` does the O_EXCL + O_NOFOLLOW staging,
+        short-write loop, fsync, replace and STRICT parent fsync. It used to be
+        ``cos._write_atomic``; round 3 moved every note-and-journal write off
+        that symbol because a COS test double for it was intercepting unrelated
+        vault writes.
 
         It carries a version stamp and a checksum (round 3): recovery REWRITES
         both notes from what it reads here, so "readable JSON" is not a high
@@ -77,16 +64,12 @@ class SupersessionJournalService(CoreBound):
         ``_mkdir_durable`` anchors a freshly created journal directory in its
         own parent — otherwise the first transaction after creating the store
         writes a durable file into a directory entry that isn't."""
-        import json
-
         self._host._require_durable_replace(f"journal a {journal.get('op')}")
-        record = {"v": self._host._SUPERSEDE_JOURNAL_V, **journal}
-        record["checksum"] = self._host._supersede_journal_checksum(record)
-        path = self._host._supersede_journal_path()
-        self._host._mkdir_durable(path.parent)
-        config.secure_file_permissions(path.parent, 0o700)   # never raises
-        _write_atomic_durable(path, json.dumps(record).encode("utf-8"),
-                              mode=0o600)
+        durable_journal.write(
+            self._host._supersede_journal_path(), journal,
+            version=self._host._SUPERSEDE_JOURNAL_V,
+            digest=self._host._supersede_journal_checksum,
+            mkdir=self._host._mkdir_durable)
     def _clear_supersede_journal(self) -> None:
         """Durably forget a FINISHED transaction. The unlink is fsynced for the
         same reason the write is: a directory entry that never reached the disk
@@ -98,9 +81,7 @@ class SupersessionJournalService(CoreBound):
         STRICTLY fsynced (round 3): ``cos._fsync_dir`` swallows the failure,
         and an unreported one is precisely the case that resurrects the
         journal."""
-        path = self._host._supersede_journal_path()
-        path.unlink(missing_ok=True)
-        _fsync_dir_strict(path.parent)
+        durable_journal.clear(self._host._supersede_journal_path())
     def _recover_pending_supersede(self) -> dict[str, Any] | None:
         """HOST-only. Roll an interrupted ``supersede``/``unsupersede`` back to
         its pre-transaction state — BOTH sides — and clear the journal, so a
@@ -152,9 +133,6 @@ class SupersessionJournalService(CoreBound):
         none was pending anywhere) and cost a signed MNPI-to-Public downgrade,
         so the fallback is deleted rather than hardened."""
         path = self._host._supersede_journal_path()
-        if not path.exists():
-            return None
-        import json
 
         def _unreadable(why: str) -> SupersedeJournalUnreadable:
             return SupersedeJournalUnreadable(
@@ -166,9 +144,12 @@ class SupersessionJournalService(CoreBound):
                 f"the journal to unblock supersession.")
 
         try:
-            journal = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise _unreadable(f"{type(exc).__name__}: {exc}") from exc
+            journal = durable_journal.load(path)
+        except durable_journal.JournalUnreadable as exc:
+            cause = f"{type(exc.__cause__).__name__}: " if exc.__cause__ else ""
+            raise _unreadable(f"{cause}{exc}") from exc
+        if journal is None:
+            return None
         if not isinstance(journal, dict):
             raise _unreadable(f"not an object: {type(journal).__name__}")
         self._host._validate_supersede_journal(journal, unreadable=_unreadable)
@@ -178,7 +159,7 @@ class SupersessionJournalService(CoreBound):
         for side in ("old", "new"):
             rel, before = journal[f"{side}_rel"], journal[f"{side}_before"]
             try:
-                current = (self._host.vault / rel).read_text(encoding="utf-8")
+                current = read_regular_text(self._host.vault / rel)
             except (OSError, UnicodeDecodeError):
                 current = None
             if current == before:
@@ -210,15 +191,12 @@ class SupersessionJournalService(CoreBound):
 
         There is no waiver and no exempt caller (round 4): the legacy on-mount
         reader that needed one is gone."""
-        if journal.get("v") != self._host._SUPERSEDE_JOURNAL_V:
-            raise unreadable(
-                f"schema version {journal.get('v')!r}, expected "
-                f"{self._host._SUPERSEDE_JOURNAL_V}")
-        want = self._host._supersede_journal_checksum(journal)
-        if journal.get("checksum") != want:
-            raise unreadable(
-                f"checksum mismatch (recorded {journal.get('checksum')!r}, "
-                f"computed {want!r}) — the record is torn or was edited")
+        try:
+            durable_journal.verify(
+                journal, version=self._host._SUPERSEDE_JOURNAL_V,
+                digest=self._host._supersede_journal_checksum)
+        except durable_journal.JournalUnreadable as exc:
+            raise unreadable(str(exc)) from exc
         if journal.get("op") not in ("supersede", "unsupersede"):
             raise unreadable(f"unknown op {journal.get('op')!r}")
         for key in ("old_id", "new_id", "old_rel", "new_rel",

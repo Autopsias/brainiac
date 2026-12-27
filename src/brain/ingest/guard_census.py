@@ -17,6 +17,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..notes import _vault_root_id, read_note_text_safe
+
 
 def ingest_guard(vault: Path, *, cap: int = 10) -> dict[str, Any]:
     """ENF-04 — the ingest guard's verdicts, read back off ``raw/``.
@@ -46,11 +48,15 @@ def ingest_guard(vault: Path, *, cap: int = 10) -> dict[str, Any]:
     unguarded: list[str] = []
     raw = Path(vault) / "raw"
     total = 0
+    vault_id = _vault_root_id(Path(vault))
     for path in sorted(raw.glob("*.md")):
         total += 1
+        text = read_note_text_safe(path, Path(vault), vault_id)
+        if text is None:
+            continue
         try:
-            meta, _body = fm.parse_text(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            meta, _body = fm.parse_text(text)
+        except ValueError:
             continue
         status = str(meta.get(GUARD_KEY) or "").strip()
         if not status:

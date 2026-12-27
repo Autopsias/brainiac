@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextvars as _contextvars
 import os
+from typing import Literal, NamedTuple
 
 PROFILE_INTERACTIVE = "interactive"
 PROFILE_READ_ONLY = "read_only"
@@ -62,36 +63,79 @@ PROFILE_RANK: dict[str, int] = {
 REVOKED_ENV_VAR = "BRAIN_MCP_REVOKED"
 _REVOKED_TRUTHY = frozenset({"1", "true", "yes", "on"})
 
-#: Canonical ordered read tool names: canonical reads first, then compatibility
-#: read aliases (kept callable while guiding discovery toward canonical tools).
-READ_TOOLS: tuple[str, ...] = (
-    "search",
-    "get",
-    "recent",
-    "bases_query",
-    "dossier",
-    "vault_languages",
-    "grep",
-    "graph_expand",
-    "diagnose",
-    "alerts",
-    "exceptions",
-    "skill_guide",
-    "receipt_status",
-    "evidence_view",
-    "hybrid_search",
-    "read",
-    "inbox",
+
+class ToolPolicy(NamedTuple):
+    """Every routing and trust decision about one MCP tool, on one line."""
+
+    name: str
+    kind: Literal["read", "write"]
+    #: Surfaces no note bodies, so it may return without an egress tally.
+    bodyless: bool = False
+    #: The untrusted VM leg may dispatch it, under both of its spellings.
+    vm: bool = False
+    #: The hyphenated CLI spelling, when it differs from ``name``.
+    cli_verb: str | None = None
+    #: Also served by the ``guide_only`` profile.
+    guide_only: bool = False
+
+
+#: THE tool registry; every table below, and every broker table, derives from it.
+#: Order is the catalog order: canonical reads, compatibility read aliases (kept
+#: callable while guiding discovery toward canonical tools), then mutations.
+#: Defaults are the strict answer: gated, and refused to the VM leg. The reasons
+#: behind each exception sit in :mod:`brain.mcp_tools._mediation` (``bodyless``)
+#: and :mod:`brain.mcp_tools._verbs` (``vm``).
+TOOL_POLICIES: tuple[ToolPolicy, ...] = (
+    ToolPolicy("search", "read", vm=True),
+    ToolPolicy("get", "read", vm=True),
+    ToolPolicy("recent", "read", vm=True),
+    ToolPolicy("bases_query", "read", vm=True, cli_verb="bases-query"),
+    ToolPolicy("dossier", "read", vm=True),
+    ToolPolicy("vault_languages", "read", vm=True, cli_verb="vault-languages"),
+    ToolPolicy("grep", "read", vm=True),
+    ToolPolicy("graph_expand", "read", vm=True, cli_verb="graph-expand"),
+    ToolPolicy("diagnose", "read", vm=True),
+    ToolPolicy("alerts", "read", bodyless=True, vm=True),
+    ToolPolicy("exceptions", "read", bodyless=True, vm=True),
+    ToolPolicy("skill_guide", "read", bodyless=True, guide_only=True),
+    ToolPolicy("receipt_status", "read", bodyless=True),
+    ToolPolicy("evidence_view", "read", vm=True),
+    ToolPolicy("hybrid_search", "read", vm=True, cli_verb="hybrid-search"),
+    ToolPolicy("read", "read", vm=True),
+    ToolPolicy("inbox", "read", bodyless=True, vm=True),
+    ToolPolicy("capture", "write", bodyless=True, vm=True),
+    ToolPolicy("supersede", "write"),
+    ToolPolicy("unsupersede", "write"),
 )
 
+
+def _vm_aliases(kind: str) -> frozenset[str]:
+    """Both spellings of every ``kind`` tool that the VM leg may dispatch."""
+    return frozenset(
+        spelling
+        for p in TOOL_POLICIES if p.vm and p.kind == kind
+        for spelling in (p.name, p.cli_verb) if spelling
+    )
+
+
+#: Ordered read tool names.
+READ_TOOLS: tuple[str, ...] = tuple(p.name for p in TOOL_POLICIES if p.kind == "read")
+
 #: Mutation verbs excluded from the host-selected ``read_only`` profile.
-WRITE_TOOLS: tuple[str, ...] = ("capture", "supersede", "unsupersede")
+WRITE_TOOLS: tuple[str, ...] = tuple(p.name for p in TOOL_POLICIES if p.kind == "write")
 
 #: Full interactive tool catalog order.
 TOOLS: tuple[str, ...] = READ_TOOLS + WRITE_TOOLS
 
 #: Narrow host-selected guide-only profile: packaged skill guides only, zero vault access.
-GUIDE_ONLY_TOOLS: tuple[str, ...] = ("skill_guide",)
+GUIDE_ONLY_TOOLS: tuple[str, ...] = tuple(p.name for p in TOOL_POLICIES if p.guide_only)
+
+BODYLESS_TOOLS: frozenset[str] = frozenset(p.name for p in TOOL_POLICIES if p.bodyless)
+VM_READ_ALIASES: frozenset[str] = _vm_aliases("read")
+VM_WRITE_ALIASES: frozenset[str] = _vm_aliases("write")
+
+#: MCP tool name -> CLI verb, only for the tools whose two spellings differ.
+CLI_VERBS: dict[str, str] = {p.name: p.cli_verb for p in TOOL_POLICIES if p.cli_verb}
 
 PROFILES: dict[str, tuple[str, ...]] = {
     PROFILE_INTERACTIVE: TOOLS,

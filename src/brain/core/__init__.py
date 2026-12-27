@@ -50,7 +50,7 @@ from ._shared import (
     vault_writer_lock,
     _audit_status_summary as _audit_status_summary, _contained_in, _stamp_draft_frontmatter,
 )
-from ._durability import (
+from ..supersession.durability import (
     SupersedeNotDurable, _fsync_dir_strict, _mkdir_durable,
     _require_durable_replace, _write_atomic_durable, _write_note_durable,
 )
@@ -64,7 +64,6 @@ from ._audit import CoreAuditService
 from ._briefing import CoreBriefingService
 from ._health import CoreHealthService
 from ._maintenance_state import MaintenanceStateService
-from ._maintenance import MaintenanceService
 from ..remediation import folds as rf
 from ..retrieval.rerank import RERANK_TOP_DEFAULT
 from .._support.core_protocols import (
@@ -76,7 +75,6 @@ from .._support.core_protocols import (
     CoreBriefingProtocol,
     CoreHealthProtocol,
     MaintenanceStateProtocol,
-    MaintenanceProtocol,
     DraftDrainProtocol,
     DailyFoldsProtocol,
     DeliverablesFoldsProtocol,
@@ -241,10 +239,6 @@ class BrainCore:
     @cached_property
     def _maintenance_state_svc(self) -> MaintenanceStateProtocol:
         return MaintenanceStateService(self)
-
-    @cached_property
-    def _maintenance_svc(self) -> MaintenanceProtocol:
-        return MaintenanceService(self)
 
     @cached_property
     def _draft_drain_svc(self) -> DraftDrainProtocol:
@@ -634,10 +628,10 @@ class BrainCore:
     def pending_engine_feedback(self) -> list[str]:
         return self._maintenance_state_svc.pending_engine_feedback()
 
-    # --- MaintenanceService (core._maintenance) ---
+    # --- MaintenanceOrchestratorService.maintain (folds.orchestrator) ---
 
     def maintain(self, *, dry_run: bool=False, today: Any=None, min_score: float=0.95, near_dup_k: int=5, graphify_runner: Any=None, golden_runner: Any=None) -> dict[str, Any]:
-        return self._maintenance_svc.maintain(dry_run=dry_run, today=today, min_score=min_score, near_dup_k=near_dup_k, graphify_runner=graphify_runner, golden_runner=golden_runner)
+        return self._maintenance_orchestrator_svc.maintain(dry_run=dry_run, today=today, min_score=min_score, near_dup_k=near_dup_k, graphify_runner=graphify_runner, golden_runner=golden_runner)
 
     # --- DraftDrainService (drafts.drain) ---
 

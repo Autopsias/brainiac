@@ -3,7 +3,6 @@
 # Preserves ~/.claude/hooks/brainiac-egress-guard.sh compatibility and .engine
 # pin hardening without trusting the inherited $PATH.
 set -uo pipefail
-GUARD_INHERITED_PATH="${PATH:-}"
 PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH
 _self="$0"
 case "$_self" in */*) : ;; *) _self="./$_self" ;; esac
@@ -24,10 +23,6 @@ else
   for _c in "$HOME/.local/bin/brain" /usr/local/bin/brain /opt/homebrew/bin/brain /usr/bin/brain; do
     if [ -x "$_c" ]; then _brain="$_c"; break; fi
   done
-  if [ -z "$_brain" ]; then
-    _brain="$(PATH="$GUARD_INHERITED_PATH" command -v brain 2>/dev/null || true)"
-    case "$_brain" in /*) : ;; *) _brain="" ;; esac
-  fi
 fi
 [ -n "$_brain" ] || exit 0
 _py_ok() { [ -n "$1" ] && [ -x "$1" ] && "$1" -I -c "import importlib.util,sys;sys.exit(0 if importlib.util.find_spec('brain.egress_guard') else 1)" 2>/dev/null; }
@@ -43,7 +38,7 @@ if [ -z "$_py" ]; then
   done
 fi
 [ -n "$_py" ] || { printf '%s\n' "brainiac-egress-guard: no usable Python interpreter — REFUSING, fail-closed." >&2; exit 2; }
-"$_py" -I -m brain.egress_guard --script-path "$_self" --inherited-path "$GUARD_INHERITED_PATH"; _rc=$?
+"$_py" -I -m brain.egress_guard --script-path "$_self"; _rc=$?
 [ "$_rc" -eq 0 ] && exit 0
 [ "$_rc" -eq 2 ] || printf '%s\n' "brainiac-egress-guard: guard exited $_rc — REFUSING, fail-closed." >&2
 exit 2

@@ -23,11 +23,9 @@ class ReportingFoldsService(CoreBound):
         vault belong to". A vault with no registered workspace (or none of
         target ``cowork-vm``) is a no-op, not an error.
 
-        ``$BRAINIAC_HOME`` resolved HERE, at call time — never
-        ``workspaces.REGISTRY_PATH``, which binds at import and is inert to
-        an env pin (a test fixture's ``monkeypatch.setenv``, or a real
-        per-session override) set after this module first loads
-        (``doctor_wiring._registry_path``'s documented class of bug)."""
+        ``$BRAINIAC_HOME`` resolved HERE, at call time, so an env pin (a test
+        fixture's ``monkeypatch.setenv``, or a real per-session override) set
+        after this module first loads still applies."""
         import os
 
         from ..security import exceptions_verify as _exc_verify
@@ -110,11 +108,11 @@ class ReportingFoldsService(CoreBound):
 
                     hb = _iv_det.read_held_back_reviews(vault)
                     health_record["held_back_reviews"] = int(hb.get("total") or 0)
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001 — held-back review count is optional in the health record
                     pass
                 try:
                     maintenance.append_health_record(vault, health_record)
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001 — a history write failure is recorded as blocked, not raised
                     run.blocked.append(
                         maintenance.blocked_item(
                             f"health-history/trend/notify fold failed: {exc}",
@@ -159,7 +157,7 @@ class ReportingFoldsService(CoreBound):
                 alerts_feed_ok=feed_ok,
                 desktop_enabled=desktop_enabled,
             )
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 — alert bookkeeping is best-effort; None means not recorded
             return None
 
     def _read_health_trend(
@@ -174,7 +172,7 @@ class ReportingFoldsService(CoreBound):
             return maintenance.health_trend(
                 history, run.date, sparse_history=sparse_history
             )
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 — trend is read-only and optional; an empty trend is safe
             return []
 
     def _fire_health_notifications(
@@ -220,7 +218,7 @@ class ReportingFoldsService(CoreBound):
             if eval_out is not None:
                 eval_out["desktop_keys"] = [k for k, _ in candidates]
             return sent
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 — a notification failure must never fail the maintain run
             return []
 
     def finalize_maintenance_fold(self, run: MaintenanceRun) -> dict[str, Any]:
@@ -229,12 +227,12 @@ class ReportingFoldsService(CoreBound):
             self._host.auto_update_fold(run)
             try:
                 self._host._rotate_hot_md(run.date)
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 — hot.md rotation is best-effort housekeeping
                 pass
             self._host._save_maintain_state(run.state)
             try:
                 self._host.health_report(today=run.date)
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 — health report rendering must never fail the maintain run
                 pass
             # EXC-02: the exceptions page reads the owner queue + the
             # findings feed `health_history_fold` (above) just settled, so
@@ -244,7 +242,7 @@ class ReportingFoldsService(CoreBound):
             try:
                 run.results["exceptions_page"] = exceptions_page.generate(
                     self._host, today=run.date)
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 — exceptions page rendering must never fail the maintain run
                 pass
             else:
                 # MED-09: mirror the summary/page just written into any
@@ -255,7 +253,7 @@ class ReportingFoldsService(CoreBound):
                 # failure must never fail the maintain run.
                 try:
                     self._host._publish_exceptions_to_workspaces()
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001 — workspace publish must never fail the maintain run
                     pass
         try:
             from ..maintenance import interview_detect as _iv_det  # noqa: PLC0415
@@ -263,7 +261,7 @@ class ReportingFoldsService(CoreBound):
             run.results["held_back_reviews"] = _iv_det.read_held_back_reviews(
                 self._host.vault,
             )
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 — held-back review count is optional in the run result
             pass
         return {
             "ritual": "maintain",
@@ -340,7 +338,7 @@ class ReportingFoldsService(CoreBound):
                         "run `brain update` manually",
                     )
                 )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 — an auto-update failure is recorded as blocked, not raised
             run.blocked.append(
                 maintenance.blocked_item(
                     f"auto-update check/apply raised: {type(exc).__name__}: {exc}",

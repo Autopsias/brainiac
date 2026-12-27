@@ -133,11 +133,11 @@ def _python_guard_command(claude_home: Path) -> str:
     return f'"{py}" -I -m brain.egress_guard --hooks-dir "{hooks_dir}"'
 
 
-def _write_python_pin(destination: Path) -> str:
+def _write_python_pin(destination: Path, python: str = "") -> str:
     """Write ``<script>.python`` beside the POSIX shim so it invokes isolated Python."""
     pin = destination.with_suffix(".python")
     try:
-        pin.write_text(os.path.abspath(sys.executable) + "\n", encoding="utf-8")
+        pin.write_text((python or os.path.abspath(sys.executable)) + "\n", encoding="utf-8")
     except OSError as exc:  # pragma: no cover - rare
         return f"failed: {type(exc).__name__}"
     return "pinned"
@@ -192,7 +192,7 @@ def engine_path() -> str:
     return shutil.which("brain") or ""
 
 
-def _write_engine_pin(destination: Path, *, clear_stale: bool = False) -> str:
+def _write_engine_pin(destination: Path, engine: str = "", *, clear_stale: bool = False) -> str:
     """Write ``<script>.engine`` beside a freshly placed hook script.
 
     Returns what happened, for the install report. A pin that cannot be written
@@ -200,7 +200,7 @@ def _write_engine_pin(destination: Path, *, clear_stale: bool = False) -> str:
     ``brain doctor`` reports the environment overrides either way.
     """
     pin = destination.with_suffix(".engine")
-    engine = engine_path()
+    engine = engine or engine_path()
     if not engine:
         if clear_stale:  # a stale pin would outlive the engine it names; fall back to fixed locations
             try:
@@ -244,15 +244,16 @@ def _write_registry_pin(destination: Path) -> str:
 
 def install_all(
     claude_home: Path, resolve: Any, specs: tuple[HookSpec, ...] = HOOKS,
+    programs: tuple[str, str] = ("", ""),
 ) -> list[dict[str, Any]]:
     """Place and register EVERY shipped hook. Idempotent, and independent.
 
     ``resolve(script_name)`` returns the packaged source path, or ``None``.
     One spec failing never stops another: a missing egress-guard script must
     not cost the owner their degradation banner, and the reverse is just as
-    true.
+    true. ``programs`` is the ``(brain, python)`` to pin; empty = this process's own.
     """
-    return [install(claude_home, resolve(spec.script), spec) for spec in specs]
+    return [install(claude_home, resolve(spec.script), spec, programs) for spec in specs]
 
 
 def _is_windows() -> bool:
@@ -264,6 +265,7 @@ def _is_windows() -> bool:
 
 def install(
     claude_home: Path, script_src: Path | None, spec: HookSpec = HOOKS[0],
+    programs: tuple[str, str] = ("", ""),
 ) -> dict[str, Any]:
     """Place one hook script and register it. Idempotent.
 
@@ -292,9 +294,9 @@ def install(
         command = _python_guard_command(claude_home)
         result["hook_path"] = command
         result["script"] = "installed"
-        result["engine_pin"] = _write_engine_pin(destination)
+        result["engine_pin"] = _write_engine_pin(destination, programs[0])
         result["registry_pin"] = _write_registry_pin(destination)
-        result["python_pin"] = _write_python_pin(destination)
+        result["python_pin"] = _write_python_pin(destination, programs[1])
     else:
         assert script_src is not None
         shutil.copyfile(script_src, destination)
@@ -302,15 +304,15 @@ def install(
         result["script"] = "installed"
         command = hook_command(claude_home, spec.script)
         if spec.script == GUARD_SCRIPT:
-            result["engine_pin"] = _write_engine_pin(destination)
+            result["engine_pin"] = _write_engine_pin(destination, programs[0])
             result["registry_pin"] = _write_registry_pin(destination)
-            result["python_pin"] = _write_python_pin(destination)
+            result["python_pin"] = _write_python_pin(destination, programs[1])
         elif spec.script == HOOK_SCRIPT and not _is_windows():
             # The alerts caller reads the same pin (F79): it must not resolve
             # `brain` from the PATH a project's settings can set. NOT on Windows:
             # the pin would be a native `C:\...` path the script cannot use, so
             # the script keeps its old PATH lookup there instead.
-            result["engine_pin"] = _write_engine_pin(destination, clear_stale=True)
+            result["engine_pin"] = _write_engine_pin(destination, programs[0], clear_stale=True)
     # Bound the guard's per-session state on the ordinary update cadence rather
     # than with a scheduled task of its own (s06 round 7, Claude).
     result["sessions_pruned"] = prune_session_state()
@@ -465,11 +467,13 @@ def _pin_faults(script: Path, spec: HookSpec) -> list[str]:
     """
     if spec.script != GUARD_SCRIPT:
         return []
+    from ..egress_guard import _resolve_engine
+
     faults = []
-    # An ABSENT `.engine` is not a fault: the guard then falls back to the
-    # standard install path and finally to PATH, and a host with no `brain` at
-    # all correctly has no opinion. A pin that is PRESENT and unusable is the
-    # lockout — it refuses every watched tool and names only itself.
+    # An ABSENT `.engine` is a fault only when the standard install places hold no
+    # `brain` either: the guard never looks on PATH (F79), so it then allows every
+    # call and says nothing. A pin that is PRESENT and unusable is the lockout —
+    # it refuses every watched tool and names only itself.
     engine = script.with_suffix(".engine")
     if engine.is_file():
         try:
@@ -480,6 +484,9 @@ def _pin_faults(script: Path, spec: HookSpec) -> list[str]:
             faults.append(f"{engine} names {named!r}, which is not executable "
                           "— the guard REFUSES every watched tool until this "
                           "is repaired")
+    elif _resolve_engine(str(script), str(script.parent)) == ("", None):
+        faults.append(f"{engine} is MISSING and no `brain` is in a standard install "
+                      "place — the guard finds no engine and ALLOWS every call")
     # THE PIN'S CONTENT, NOT JUST ITS EXISTENCE (s06 round 6). This tested
     # `is_file()` and stopped, so a pin holding a relative path — the one shape
     # the guard REFUSES on — read `current` here. That is a total outbound
@@ -515,4 +522,4 @@ def _is_registered(claude_home: Path, spec: HookSpec = HOOKS[0]) -> bool:
     settings = _read_settings(claude_home / "settings.json")
     return isinstance(settings, dict) and _already_registered(
         _event_groups(settings, spec.event), spec,
-        managed_programs(claude_home, spec.script), windows=_is_windows())
+        managed_programs(claude_home, spec.script), windows=_is_windows(), allow_wrapper=True)

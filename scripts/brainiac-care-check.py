@@ -8,7 +8,7 @@ import argparse, contextlib, datetime, errno, hashlib, json, math, os
 import plistlib, re, secrets, stat, subprocess, sys, tempfile, time, unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator
+from typing import Any, Callable, Generator, Iterable, cast
 
 SCHEMA_VERSION, APP_NAME, OVERDUE_AWAKE_SECONDS = 1, "profile-a-brain", 2 * 3600
 BUSY_ALERT_SKIPS, BUSY_RECENT_SECONDS, BUSY_GRACE_SECONDS = 6, 70 * 60, 6 * 3600
@@ -236,7 +236,7 @@ def _parse_tracker(raw: Any, epoch: float) -> tuple[float, float, float, float, 
     vals = [_number(raw.get(k)) for k in ("anchor_epoch", "accumulated_prior_boots", "boot_epoch", "boot_anchor_awake_upper", "last_boot_awake")]
     if any(v is None for v in vals):
         return None
-    ta, acc, boot, hi, last = vals  # type: ignore[misc]
+    ta, acc, boot, hi, last = cast("list[float]", vals)
     tol = 1e-9 if raw.get("anchor_exact") is True else LEGACY_ROUND_TOLERANCE
     if abs(ta - epoch) > tol or acc < 0 or hi < 0 or last < 0:
         return None
@@ -365,7 +365,7 @@ def _inspect_mac_plist(path: Path, target: str, uid: int) -> tuple[str | None, f
 def _mac_job_status(vault: Path, *, roots: Iterable[Path] = ()) -> tuple[str, float | None]:
     folder = os.environ.get("BRAIN_LAUNCH_AGENTS_DIR", "").strip()
     root = Path(folder).expanduser() if folder else Path.home() / "Library" / "LaunchAgents"
-    if roots and _overlaps_any(root, roots):
+    if _overlaps_any(root, roots):
         return "unknown", None
     try:
         if not stat.S_ISDIR(os.lstat(root).st_mode):
@@ -387,7 +387,7 @@ def _mac_job_status(vault: Path, *, roots: Iterable[Path] = ()) -> tuple[str, fl
 def _linux_job_status(slug: str, *, roots: Iterable[Path] = ()) -> tuple[str, float | None]:
     xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
     base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
-    if roots and _overlaps_any(base, roots):
+    if _overlaps_any(base, roots):
         return "unknown", None
     unit, unit_dir = f"brainiac-nightly-{slug}.timer", base / "systemd" / "user"
     timer = unit_dir / unit
@@ -434,7 +434,7 @@ def _windows_system_binary(name: str, *, roots: Iterable[Path] = ()) -> str | No
             return None
     except OSError:
         return None
-    return None if (roots and _overlaps_any(cand, roots)) else str(cand)
+    return None if _overlaps_any(cand, roots) else str(cand)
 def _xml_child(elem: ET.Element, name: str) -> ET.Element | None:
     return next((c for c in elem if c.tag.rsplit("}", 1)[-1] == name), None)
 def _xml_enabled(elem: ET.Element) -> bool | None:
@@ -545,7 +545,7 @@ def _read_private_maintain_state(priv_dir: Path, slug: str, now: float, anomalie
     return cands
 def _stamp_as_sample(epoch: float | None, stamp: Any) -> dict[str, float] | None:
     sb, sa = (_number(stamp.get("boot_epoch")), _number(stamp.get("awake"))) if (epoch is not None and isinstance(stamp, dict)) else (None, None)
-    return None if (sb is None or sa is None) else {"wall_epoch": float(epoch), "boot_epoch": sb, "awake": sa}
+    return None if (sb is None or sa is None or epoch is None) else {"wall_epoch": float(epoch), "boot_epoch": sb, "awake": sa}
 def _host_completion_evidence(vault: Path, slug: str, now: float, care_dir: Path, roots: Iterable[Path]) -> tuple[float | None, Any, str | None, list[str], list[dict[str, float]]]:
     anomalies, cands = [], []
     cdoc, cerr = _read_plain_json(care_dir / f"completion-{slug}.json")
@@ -666,7 +666,7 @@ def _lock_fd(fd: int, *, acquire: bool, timeout: float | None = None) -> None:
     fcntl.flock(fd, fcntl.LOCK_EX if acquire else fcntl.LOCK_UN)
 
 @contextlib.contextmanager
-def _state_lock(slug: str, care_dir: Path, *, dry_run: bool = False) -> Iterator[None]:
+def _state_lock(slug: str, care_dir: Path, *, dry_run: bool = False) -> Generator[None]:
     if dry_run:
         yield
         return
@@ -776,7 +776,7 @@ def _update_notify_slot(vault: Path, incident_id: str, *, claim: bool, claim_tok
         with _state_lock(slug, care_dir):
             existing, err = _read_existing_state(sp)
             inc = existing.get("incident") if (err is None and existing is not None) else None
-            if not isinstance(inc, dict) or inc.get("status") != "open" or inc.get("incident_id") != incident_id:
+            if existing is None or not isinstance(inc, dict) or inc.get("status") != "open" or inc.get("incident_id") != incident_id:
                 return None
             if claim:
                 if inc.get("notified_at"):

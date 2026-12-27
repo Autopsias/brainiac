@@ -12,14 +12,17 @@ import re
 from ._common import (
     _INLINE_NET_RE,
     _OUTBOUND_BINS,
+    _TOO_MANY_PATHS,
     _URL_RE,
     ShellAnalysis,
     _bin_name,
     _collect_attachments,
+    _exhausted,
     _is_git_outbound,
     _read_all_attachments,
     _resolve_dir_change,
 )
+from .control import TooManyPaths, powershell_paths
 from .lexer import _extract_redirects
 from .paths import is_contained_write
 
@@ -336,8 +339,12 @@ def analyze_powershell(
     any_outbound = bool(_URL_RE.search(command) or _INLINE_NET_RE.search(command))
     attachments: list[tuple[str, str | None]] = []
     decoded_lines: list[str] = []
+    walked: list[tuple[list[tuple[str, bool]], str | None]] = []
     cur_cwd: str | None = cwd
     for seg in _split_ps_segments(command):
+        if _exhausted(deadline, cur_cwd):
+            return ShellAnalysis(False, _TOO_MANY_PATHS, "")
+        walked.append((_tokenize_ps_segment(seg)[0], cur_cwd))
         out, err, att, decoded, cur_cwd = _classify_ps_segment(
             seg,
             cwd=cur_cwd,
@@ -351,7 +358,13 @@ def analyze_powershell(
         if decoded:
             decoded_lines.append(decoded)
 
+    try:
+        words = tuple(powershell_paths(walked, deadline))
+    except (TooManyPaths, RecursionError):
+        return ShellAnalysis(False, _TOO_MANY_PATHS, "")
     if not any_outbound:
-        return ShellAnalysis(False, None, "")
+        return ShellAnalysis(False, None, "", words=words)
     extra_parts = ["\n".join(decoded_lines)] if decoded_lines else []
-    return _read_all_attachments(attachments, deadline, extra_parts)
+    return _read_all_attachments(attachments, deadline, extra_parts)._replace(
+        words=words
+    )

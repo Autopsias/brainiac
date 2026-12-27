@@ -562,10 +562,40 @@ owner-gated.**
    the host, so writing them used to pass unexamined: one `printf /bin/true >`
    into the pin is a permanent kill switch that `brain doctor` reports healthy,
    and one `rm` erases the union with no way to tell an erased session from a
-   quiet one. The guard now REFUSES a call that names any of those directories
-   as this call spells them, raw or resolved. That is a floor and nothing more:
-   a path built from a variable, or a helper script that writes it, still gets
-   through. The real boundary is structural — a `PreToolUse` hook runs as the
+   quiet one. The guard now REFUSES a call that names any of those files,
+   raw or resolved. Since 2026-12-22 (SEC-01) "resolved" covers `~`, `$HOME`,
+   variables the command assigns (also by `read`, `printf -v`, `set --` or a function
+   call), the text inside `${X:-…}`, globs, relative paths after `cd`, letter case on
+   macOS and Windows, a change to a directory that holds the files
+   (`rm -rf ~/.claude`), the paths that `find -exec`, `xargs` or a PowerShell pipe hands to
+   a command that changes them, and the same in text given to a shell (`sh -c`, a pipe, a
+   heredoc, `trap`). Since 2026-12-25 (HLTH-09) a variable with no known value is also
+   judged as empty, as Bash reads an unset one: `rm -rf ~/.claude/$X` is refused, and so is
+   `rm -rf "$HOME/$X"`, which is `rm -rf ~/` when `X` is empty. A form that cannot become
+   empty (`${X:-dist}`, `${X:=dist}`, `${X:?}`) is judged by its default. A word that begins with such
+   a variable (`$BUILD/dist`) counts only when what is left still spells out the home
+   directory. The rule has two levels. An absolute path, a `cd` into the hooks
+   directory and a `Write` are refused for the whole directory. A `~`, `$HOME` or relative
+   spelling is refused for the guard's own files only, because sessions run and edit other
+   hooks that way. That is a floor and nothing more. These still get through:
+   - a path an interpreter computes (Perl, Node, `awk`, a Python heredoc), an archive
+     unpacked over the directory, or a helper script or shell alias that writes it;
+   - an output path inside a `curl -K` or `wget --config` options file or its standard input;
+   - `cd $X && rm -rf .claude`, because Bash goes to the home directory when `X` is unset;
+   - a whole directory behind a variable nobody can read before the command runs
+     (`rm -rf $X/.claude`). It is allowed on purpose, because every project has a
+     `.claude` directory; `$X/.claude/hooks/brainiac-egress-guard.engine` is refused;
+   - a loop that reads a listing (`find ~/.claude/hooks | while read -r f; do rm "$f"; done`)
+     and an unknown last part (`rm ~/.claude/hooks/$f.engine`);
+   - `{ echo '…'; } | sh`, `shift`, a glob inside `${X/a*/b}`, and a command sent back to
+     this host with `ssh`;
+   - `git -C ~/.claude checkout`, `reset --hard` or `stash -u`, where that directory is
+     a repository that tracks the guard;
+   - a write to the engine that the `.engine` pin names, which has the same effect as
+     a write to the pin.
+
+   An edit of `~/.claude/settings.json`, which
+   registers the hook, is not covered either. The real boundary is structural — a `PreToolUse` hook runs as the
    account it guards, so an agent with arbitrary local shell can reach anything
    that account can. Closing the class needs control-plane storage the model
    process cannot write, which Claude Code does not offer today.
@@ -743,6 +773,9 @@ claiming authority now sits visibly inside a labelled data block.
 ---
 
 ## A-09 · Windows hosts get no SEC-07 egress guard
+
+**Superseded in part, 2026-12-27.** `install()` now registers the guard on Windows as a
+direct Python command (`hooks/session_hook.py`), so the text below is the 2026-09-04 state.
 
 **Raised** by the s08 adversarial gate, round 3 (Codex, HIGH), 2026-09-04.
 **Accepted** the same day, as the least-bad of two measured states.

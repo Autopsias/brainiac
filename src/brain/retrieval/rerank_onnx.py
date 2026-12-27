@@ -274,9 +274,14 @@ class OnnxReranker:
         # position is masked out of attention. Override via
         # $BRAIN_RERANK_BATCH.
         size = _rerank_batch()
-        scores: list[float] = []
-        for start in range(0, len(passages), size):
-            scores.extend(self._score(query, passages[start:start + size]))
+        # Length-sorted batches: each one pads only to its own longest pair.
+        order = sorted(range(len(passages)), key=lambda i: len(passages[i]))
+        scores = [0.0] * len(passages)
+        for start in range(0, len(order), size):
+            batch = order[start:start + size]
+            batch_scores = self._score(query, [passages[i] for i in batch])
+            for i, score in zip(batch, batch_scores, strict=True):
+                scores[i] = score
         return scores
 
     def _score(self, query: str, passages: Sequence[str]) -> list[float]:

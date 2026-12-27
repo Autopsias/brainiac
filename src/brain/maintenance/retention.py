@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import itertools as itertools
 import json as json
 import logging as logging
@@ -10,7 +11,10 @@ import shlex as shlex
 from pathlib import Path
 from typing import Any
 import os
+import stat
 import time
+
+from .._support.regular_file import read_regular_text
 
 
 # ---------------------------------------------------------------------------
@@ -39,17 +43,23 @@ DEFAULT_DUPLICATE_RETENTION_DAYS = 30
 _DUPLICATE_SIDECAR_SUFFIX = ".duplicate-of.txt"
 
 
-def _sha256_file(path: Path) -> str:
-    """Streaming sha256 (reuses snapshot's chunked helper — review finding [5]:
-    a parked duplicate AND its archived original are BOTH hashed per aged
-    candidate, and raw/originals are exactly the large binaries — never load a
-    whole PDF/video into memory)."""
-    from ..snapshot import _sha256_file as _stream_sha256_file
+def _sha256_file(path: Path, dir_fd: int | None = None) -> str:
+    """Streaming sha256 (review finding [5]: a parked duplicate AND its archived
+    original are BOTH hashed per aged candidate, and raw/originals are exactly
+    the large binaries — never load a whole PDF/video into memory). Refuses a
+    link or FIFO at ``path`` with ``ReadRefused``; never follows or blocks on one."""
+    from ..ingest.pipeline_files import _open_regular_nofollow
 
-    return _stream_sha256_file(path)
+    digest = hashlib.sha256()
+    with os.fdopen(_open_regular_nofollow(path, dir_fd), "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
-def _verify_duplicate_provenance(dup_file: Path, vault: Path, manifest: dict[str, str]) -> tuple[bool, str]:
+def _verify_duplicate_provenance(
+    dup_file: Path, vault: Path, manifest: dict[str, str], *, dir_fd: int | None = None,
+) -> tuple[bool, str]:
     """The FULL provenance chain a parked duplicate must clear before it is
     ever deleted (HARDENED:codex — the naive "a manifest entry exists" guard
     is insufficient, see the module docstring above):
@@ -66,10 +76,13 @@ def _verify_duplicate_provenance(dup_file: Path, vault: Path, manifest: dict[str
     Only step 5 passing proves the parked bytes are truly redundant. Returns
     ``(True, "verified")`` on success, else ``(False, <specific reason>)`` —
     every failure reason is precise enough to explain a skip without
-    re-deriving it, since a failed chain is reported, never silently dropped."""
+    re-deriving it, since a failed chain is reported, never silently dropped.
+    With ``dir_fd``, ``dup_file`` is a name inside that pinned directory."""
+    from ..ingest.pipeline_files import ReadRefused
+
     try:
-        dup_sha = _sha256_file(dup_file)
-    except OSError as exc:
+        dup_sha = _sha256_file(dup_file, dir_fd)
+    except (OSError, ReadRefused) as exc:
         return False, f"parked file unreadable: {exc}"
     existing_id = manifest.get(dup_sha)
     if existing_id is None:
@@ -85,7 +98,7 @@ def _verify_duplicate_provenance(dup_file: Path, vault: Path, manifest: dict[str
     from .. import frontmatter as fm
 
     try:
-        meta, _ = fm.parse_text(note_path.read_text(encoding="utf-8"))
+        meta, _ = fm.parse_text(read_regular_text(note_path))
     except Exception as exc:  # noqa: BLE001 — review finding [3]: a malformed raw
         # note (invalid UTF-8 = UnicodeDecodeError, or a YAML parse error — both
         # ValueError, not OSError) must SKIP this one candidate, never propagate
@@ -110,20 +123,21 @@ def _verify_duplicate_provenance(dup_file: Path, vault: Path, manifest: dict[str
                        "or not a plain file under raw/originals/")
     try:
         archive_sha = _sha256_file(archive_path)
-    except OSError as exc:
+    except (OSError, ReadRefused) as exc:
         return False, f"could not hash archived original: {exc}"
     if archive_sha != dup_sha:
         return False, "archived original's hash no longer matches the parked duplicate"
     return True, "verified"
 
 
-def _prune_duplicate(p: Path, vault: Path, manifest: Any, dup_dir: Path,
+def _prune_duplicate(p: Path, vault: Path, manifest: Any, dir_fd: int | None,
                      dry_run: bool, report: dict[str, Any]) -> None:
-    """Verify, then delete, one due duplicate; record the outcome in ``report``."""
+    """Verify, then delete, one due duplicate; record the outcome in ``report``.
+    ``p`` is a name inside ``dir_fd``, or a full path where that is ``None`` (Windows)."""
     # Per-candidate isolation (review finding [3]): any unexpected error in
     # the verify chain skips THIS candidate, never aborts the fold.
     try:
-        ok, reason = _verify_duplicate_provenance(p, vault, manifest)
+        ok, reason = _verify_duplicate_provenance(p, vault, manifest, dir_fd=dir_fd)
     except Exception as exc:  # noqa: BLE001 — defensive; verify is fail-safe
         report["skipped"].append(
             {"file": p.name, "kind": "provenance", "reason": f"verify error: {exc}"})
@@ -139,19 +153,65 @@ def _prune_duplicate(p: Path, vault: Path, manifest: Any, dup_dir: Path,
     # delete failure is a "not pruned" skip — a sidecar-unlink failure AFTER
     # the primary is gone must NOT be misreported as a provenance failure
     # (the file IS pruned); record the orphaned sidecar separately instead.
-    sidecar = dup_dir / f"{p.name}{_DUPLICATE_SIDECAR_SUFFIX}"
+    sidecar = p.with_name(f"{p.name}{_DUPLICATE_SIDECAR_SUFFIX}")
     try:
-        p.unlink()
+        os.unlink(p, dir_fd=dir_fd)
     except OSError as exc:
         report["skipped"].append(
             {"file": p.name, "kind": "delete", "reason": f"delete failed: {exc}"})
         return
     entry: dict[str, Any] = {"file": p.name}
     try:
-        sidecar.unlink(missing_ok=True)
+        os.unlink(sidecar, dir_fd=dir_fd)
+    except FileNotFoundError:
+        pass
     except OSError as exc:
         entry["orphaned_sidecar"] = f"{sidecar.name}: {exc}"
     report["pruned"].append(entry)
+
+
+def _prune_due_duplicates(vault: Path, dup_dir: Path, cutoff_ts: float,
+                          dry_run: bool, report: dict[str, Any]) -> None:
+    """Prune every aged duplicate through one pinned handle on ``inbox/_duplicate``.
+
+    The VM can write ``inbox/``: a link at either folder raises ``UnsafeVaultDir``,
+    and one swapped in later cannot redirect a read or a delete."""
+    from ..ingest.pipeline import _load_manifest as _load_ingest_manifest
+    from ..ingest.pipeline_files import pinned_parent
+
+    manifest = _load_ingest_manifest(vault)
+    with pinned_parent(dup_dir / "entry", 2, create=False) as (_, dir_fd):
+        for name in _list_pinned(dup_dir, dir_fd):
+            if name.endswith(_DUPLICATE_SIDECAR_SUFFIX):
+                continue  # sidecars are handled alongside their primary file
+            p = dup_dir / name if dir_fd is None else Path(name)
+            try:
+                st = os.stat(p, dir_fd=dir_fd, follow_symlinks=False)
+            except OSError as exc:
+                report["considered"] += 1
+                report["skipped"].append({"file": name, "kind": "stat", "reason": f"stat failed: {exc}"})
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                continue
+            report["considered"] += 1
+            if not stat.S_ISREG(st.st_mode):
+                report["skipped"].append(
+                    {"file": name, "kind": "stat", "reason": "not a regular file — refused"})
+            elif st.st_mtime > cutoff_ts:
+                report["not_due"] += 1
+            else:
+                _prune_duplicate(p, vault, manifest, dir_fd, dry_run, report)
+
+
+def _list_pinned(folder: Path, dir_fd: int | None) -> list[str]:
+    """Sorted names in the pinned folder; ``dir_fd`` is search-only, so reopen it to read."""
+    if dir_fd is None:
+        return sorted(os.listdir(folder))
+    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=dir_fd)
+    try:
+        return sorted(os.listdir(fd))
+    finally:
+        os.close(fd)
 
 
 def _prune_expired_mcp_tasks(vault: Path, *, dry_run: bool = False) -> int:
@@ -194,9 +254,7 @@ def retention_fold(vault: Path, today: datetime.date, *, dry_run: bool = False) 
     unverified chain. Deletes the parked file + its ``.duplicate-of.txt``
     sidecar together, as one lot. Never touches ``inbox/_quarantine/`` (see
     ``quarantine_triage_summary`` for that lifecycle instead)."""
-    import time
-
-    from ..ingest.pipeline import _load_manifest as _load_ingest_manifest
+    from ..ingest.pipeline_files import UnsafeVaultDir
     from ..ingest.receipt_store import expire_receipts_and_temp, receipt_store_dir
 
     # Review finding [1]: a non-integer $BRAIN_DUPLICATE_RETENTION_DAYS must not
@@ -229,22 +287,11 @@ def retention_fold(vault: Path, today: datetime.date, *, dry_run: bool = False) 
     if not dup_dir.is_dir():
         return report
 
-    manifest = _load_ingest_manifest(vault)
     cutoff_ts = time.mktime(today.timetuple()) - retention_days * 86400.0
-
-    for p in sorted(dup_dir.iterdir()):
-        if not p.is_file() or p.name.endswith(_DUPLICATE_SIDECAR_SUFFIX):
-            continue  # sidecars are handled alongside their primary file
-        report["considered"] += 1
-        try:
-            mtime = p.stat().st_mtime
-        except OSError as exc:
-            report["skipped"].append({"file": p.name, "kind": "stat", "reason": f"stat failed: {exc}"})
-            continue
-        if mtime > cutoff_ts:
-            report["not_due"] += 1
-            continue
-        _prune_duplicate(p, vault, manifest, dup_dir, dry_run, report)
+    try:
+        _prune_due_duplicates(vault, dup_dir, cutoff_ts, dry_run, report)
+    except UnsafeVaultDir as exc:  # kind "stat": the maintain run shows it to the owner
+        report["skipped"].append({"file": "inbox/_duplicate", "kind": "stat", "reason": str(exc)})
     return report
 
 
@@ -287,7 +334,7 @@ def ingest_quarantine_findings(
         return []
     by_reason: dict[str, list[str]] = {}
     for entry in quarantined:
-        if isinstance(entry, dict):
+        if isinstance(entry, dict) and not entry.get("held"):  # held_deliverable_findings
             by_reason.setdefault(str(entry.get("reason", "unknown")), []).append(
                 str(entry.get("file", "?")))
     findings = []
@@ -321,6 +368,33 @@ def ingest_quarantine_findings(
         item["notify_key"] = f"quarantine:{reason}"
         findings.append(item)
     return findings
+
+
+def held_deliverable_findings(
+    ingest_report: dict[str, Any], vault: Path
+) -> list[dict[str, Any]]:
+    """One ``action_required`` item when ONE ingest run held deliverables (SEC-07).
+
+    Not a quarantine finding: that one says to move the file back to ``inbox/``,
+    where a deliverable would lose its level and project. Counts and reasons ONLY,
+    for the reason :func:`ingest_quarantine_findings` gives."""
+    from .outcomes import action_required_item
+    held = [e for bucket in ("quarantined", "skipped") for e in ingest_report.get(bucket) or []
+            if isinstance(e, dict) and e.get("held")]
+    if not held:
+        return []
+    reasons = ", ".join(f"`{r}`" for r in sorted({str(e.get("reason", "unknown")) for e in held}))
+    item = action_required_item(
+        f"{len(held)} deliverable(s) could not be imported ({reasons}) and are held "
+        f"(names withheld — open the directory below to see them)",
+        "a held deliverable is not in the vault, and nothing retries it",
+        "read the `.reason.txt` beside each file, fix the cause, then drop the file again "
+        "into the `inbox/_deliverables/` folder that it names — never into `inbox/`, "
+        "where it would lose its level and project",
+        str(vault / "inbox" / "_held"),
+    )
+    item["notify_key"] = "deliverable-held"
+    return [item]
 
 
 def deliverable_declassification_findings(
@@ -396,18 +470,19 @@ def quarantine_triage_summary(vault: Path, today: datetime.date | None = None) -
     into, see ``ingest/pipeline.py``'s ``_quarantine``), oldest item's age in
     days, and total size. Never deletes anything: a quarantined file may be
     the only copy of its content (that's exactly why it never reached
-    ``raw/`` in the first place)."""
+    ``raw/`` in the first place). Held deliverables count as one reason,
+    ``_held``: their folders name the project."""
 
-    qdir = vault / "inbox" / "_quarantine"
+    qdir, held = vault / "inbox" / "_quarantine", vault / "inbox" / "_held"
     result: dict[str, Any] = {
         "total": 0, "by_reason": {}, "oldest_age_days": None, "total_bytes": 0,
     }
-    if not qdir.is_dir():
-        return result
+    reason_dirs = sorted(p for p in qdir.iterdir() if p.is_dir()) if qdir.is_dir() else []
+    reason_dirs += [held] if held.is_dir() else []
 
     now_ts = time.mktime(today.timetuple()) if today else time.time()
     oldest_mtime: float | None = None
-    for reason_dir in sorted(p for p in qdir.iterdir() if p.is_dir()):
+    for reason_dir in reason_dirs:
         count = 0
         for f in reason_dir.rglob("*"):
             if not f.is_file() or f.name.endswith(".reason.txt"):
@@ -445,7 +520,8 @@ def render_quarantine_summary_hot_entry(summary: dict[str, Any], today: datetime
     for reason, count in sorted(summary.get("by_reason", {}).items(), key=lambda kv: -kv[1]):
         lines.append(f"  - `{reason}`: {count}")
     lines.append(
-        "- **Owner input needed:** review `inbox/_quarantine/` and fix or "
+        "- **Owner input needed:** review `inbox/_quarantine/` (and `inbox/_held/`, "
+        "the deliverables that were not imported) and fix or "
         "discard each reason bucket by hand — quarantined files are NEVER "
         "auto-deleted; a file here may be the only copy of its content."
     )

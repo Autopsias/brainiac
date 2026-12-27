@@ -9,6 +9,7 @@ from .context import MaintenanceRun
 from .. import graph, invariants, maintenance
 from ..maintenance import recommendations as maintenance_recommendations
 from .._support.core_protocols import CoreBound
+from .._support.regular_file import read_regular_text
 
 
 class InvariantFoldsService(CoreBound):
@@ -131,7 +132,7 @@ class InvariantFoldsService(CoreBound):
         (already covered by WAT-01's own dead-man's switch)."""
         lane_path = Path(self._host.vault) / invariants.LINK_LANE_RELPATH
         try:
-            lane_payload = json.loads(lane_path.read_text(encoding="utf-8"))
+            lane_payload = json.loads(read_regular_text(lane_path))
         except (OSError, ValueError):
             lane_payload = None
         population = int((metrics.get("unlinked_sources") or {}).get("population") or 0)

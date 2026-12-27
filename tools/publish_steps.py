@@ -23,6 +23,7 @@ from tools.publish_public import (
     gate,
     phase_build,
     phase_export,
+    phase_known_vulnerabilities,
     phase_local_deploy,
     start_vm_elf_build,
     npm_pack_smoke,
@@ -300,6 +301,11 @@ def _run_initial_phases(
     ev.record("worktree", "OK", str(worktree))
     verified.append(f"clean worktree at {tag}")
     print(f"{_step('worktree')} worktree: clean at {tag}")
+    if should_run("public-git"):  # past the push there is nothing left to stop
+        summary = phase_known_vulnerabilities(worktree / "requirements.lock", getattr(args, "accept_known_vulnerability", None))
+        ev.record("known-vulnerabilities", "OK", summary)
+        verified.append(f"known vulnerabilities: {summary}")
+        print(f"{_step('worktree')} known vulnerabilities: {summary}")
     _check_acceptance_gate(args, ev, verified, phase_label="acceptance-worktree", worktree=worktree)
 
     if args.skip_tests:
@@ -490,6 +496,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--skip-local-deploy", action="store_true",
                         help="skip the local deploy phase (and background VM ELF build) "
                              "after post-verify succeeds; recorded in the evidence transcript")
+    parser.add_argument("--accept-known-vulnerability", metavar="REASON", default=None,
+                        help="proceed although a pinned dependency has a known CVE with a fix (owner's yes)")
     parser.add_argument("--accept-windows-ci", metavar="REASON", default=None,
                         help="proceed despite a missing/red distribution-matrix signal; "
                              "the reason is recorded in the evidence transcript")

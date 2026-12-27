@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import classification as cls
+from . import deliverable_claims as claims
 from .receipt_store import (
     append_child_receipt,
     find_staged_receipt_for_claim,
@@ -26,6 +27,12 @@ def _record_destination(record: Any) -> str:
         project = getattr(record, "project", None)
         return f"inbox/_deliverables/{project}" if project else "inbox/_deliverables"
     return "inbox"
+
+
+def held_remedy(record: Any) -> str:
+    """What to do with a deliverable that this claim put in ``inbox/_held/``, or ``""``."""
+    held = getattr(record, "held", None)
+    return claims.held_fields(record.claimed, held).get("remedy", "") if held else ""
 
 
 def _record_source_trust(record: Any) -> str:
@@ -146,6 +153,7 @@ def record_preflight_receipt(
     destination: str = "inbox",
     parent_receipt_id: str | None = None,
     classification: str = "Internal",
+    remedy: str = "",
 ) -> str | None:
     """Persist a receipt for a file rejected before bytes completed transfer/read."""
     principal = getattr(drain, "principal", None)
@@ -153,7 +161,7 @@ def record_preflight_receipt(
         return None
     vault = Path(drain.vault)
     origin = safe_origin_name(orig_name)
-    remedy = (
+    remedy = remedy or (
         recovery_instructions_for(reason, warnings)
         if status in ("quarantined", "failed")
         else ""
@@ -225,8 +233,9 @@ def record_claim_outcome(
         updates["reason"] = str(reason)
     if warnings is not None:
         updates["warnings"] = [str(w) for w in warnings if str(w).strip()]
-    if final_status in ("quarantined", "failed"):
-        updates["recovery_instructions"] = recovery_instructions_for(reason, warnings)
+    remedy = held_remedy(record)
+    if remedy or final_status in ("quarantined", "failed"):
+        updates["recovery_instructions"] = remedy or recovery_instructions_for(reason, warnings)
     if note_id:
         updates["note_id"] = str(note_id)
     if archived_origin:

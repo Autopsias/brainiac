@@ -4,8 +4,8 @@
 maintain state, and ``maintain_state_store`` moves into the ``brain.maintenance``
 package (ADR-0016). Importing that package from the verifier would pull the whole
 maintenance graph into the signed-state check. So the readers live here and take
-the ``brain.config`` module as an argument: this file imports nothing from
-``brain``. ``maintain_state_store`` re-exports every name, and both callers run
+the ``brain.config`` module as an argument: this file imports only a
+standard-library leaf. ``maintain_state_store`` re-exports every name, and both callers run
 the SAME code, so the verifier and the store can never read the state two ways.
 """
 from __future__ import annotations
@@ -16,6 +16,8 @@ import os
 import reprlib
 from pathlib import Path
 from typing import Any
+
+from .regular_file import read_regular_text
 
 # A real streak is a handful of runs; the cap keeps a forged count from bloating
 # every notification line it is formatted into.
@@ -89,7 +91,7 @@ def load(vault: str | os.PathLike[str] | None, cfg: Any,
     if not path.exists():
         path = cfg.maintain_state_path(vault)  # one-time carry-forward, see maintain_state_store
     try:
-        state = json.loads(path.read_text(encoding="utf-8"))
+        state = json.loads(read_regular_text(path))
     except OSError:
         return {}
     except (ValueError, RecursionError):  # RecursionError: a forged, deeply nested file

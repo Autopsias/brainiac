@@ -842,6 +842,15 @@ def _registered_vaults(brainiac_home: Path) -> list[str]:
     return vaults
 
 
+def _job_labels(vault: str) -> set[str]:
+    """The names an installer gives this vault's job; the Windows one hashes the path as typed."""
+    from ..config import vault_slug8
+    import hashlib
+    prefix = ("brain-daily-brief-" if os.name == "nt" else "com.brainiac.nightly."
+              if sys.platform == "darwin" else "brainiac-nightly-")
+    return {prefix + s for s in (vault_slug8(vault), hashlib.sha256(str(vault).rstrip("\\").encode()).hexdigest()[:8])}
+
+
 def job_installed(vault: str) -> Optional[bool]:
     """Is the vault's job in the scheduler NOW? A registration record outlives
     an uninstall and travels with a copied vault, so it alone proves nothing.
@@ -856,15 +865,7 @@ def job_installed(vault: str) -> Optional[bool]:
         return None
     if not label:
         return None
-    from ..config import vault_slug8
-    import hashlib
-    # The installers name the job after this vault's path; the Windows one
-    # hashes the path as typed, without resolving it.
-    slugs = {vault_slug8(vault),
-             hashlib.sha256(str(vault).rstrip("\\").encode()).hexdigest()[:8]}
-    prefix = ("brain-daily-brief-" if os.name == "nt" else "com.brainiac.nightly."
-              if sys.platform == "darwin" else "brainiac-nightly-")
-    if label not in {prefix + s for s in slugs}:
+    if label not in _job_labels(vault):
         return False  # the record came with a copied vault: that job is another vault's
     if os.name == "nt":
         try:
@@ -912,12 +913,13 @@ def _plist_carried_env(vault: str) -> dict[str, str]:
     if sys.platform != "darwin":
         return {}
     try:
-        from ..config import nightly_plist_path
-        plist_path = nightly_plist_path(vault)
-        if not plist_path.is_file():
+        from .._support.launch_jobs import _launch_agents_root
+        from ..config import nightly_label, nightly_plist_path
+        plist_path, agents = nightly_plist_path(vault), _launch_agents_root()
+        # nightly_label: a vault that moved keeps its first label, once the plist itself names this vault.
+        if plist_path not in {agents / f"{s}.plist" for s in (nightly_label(vault), *_job_labels(vault))} or not plist_path.is_file():
             return {}
-        data = plistlib.loads(plist_path.read_bytes())
-        ev = data.get("EnvironmentVariables") or {}
+        ev = plistlib.loads(plist_path.read_bytes()).get("EnvironmentVariables") or {}
         if not isinstance(ev, dict):
             return {}
         carry_keys = (

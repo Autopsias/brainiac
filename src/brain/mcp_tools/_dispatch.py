@@ -10,6 +10,7 @@ from typing import Any
 
 from .. import classification as cls
 from .. import config
+from .._support.mcp_profiles import CLI_VERBS as _CLI_VERB
 from ..core import BrainCore
 from ._capture_verbs import dispatch_capture
 from ._catalog import (
@@ -23,7 +24,7 @@ from ._catalog import (
 )
 from ._housekeeping_verbs import dispatch_alerts, dispatch_exceptions
 from ._intake_verbs import dispatch_receipt_status
-from ._mediation import BODYLESS_TOOLS, in_mediated_call, mediate
+from ._mediation import declared_bodyless, in_mediated_call, mediate
 from ._results import sanitize_external_payload
 from ._supersede_verbs import dispatch_supersede
 from ._skill_guide import dispatch_skill_guide
@@ -43,37 +44,27 @@ from ._verbs import (
     dispatch_vault_languages,
 )
 
-#: The CLI verb an MCP tool name stands for. Only ``dispatch_search`` reads its
-#: ``tool`` argument, and it passes it straight into the query log as ``mode``,
+#: ``_CLI_VERB`` maps an MCP tool name to the CLI verb it stands for. Only
+#: ``dispatch_search`` reads its ``tool`` argument, and it passes it straight into the query log as ``mode``,
 #: which ``querylog_status._validate_record_header`` accepts only as one of
 #: ``{"search", "hybrid-search", "dossier"}`` — so an underscored MCP tool name
 #: reaching it would break ``brain eval replay`` on the first line it wrote.
-_CLI_VERB = {
-    "hybrid_search": "hybrid-search",
-    "graph_expand": "graph-expand",
-    "bases_query": "bases-query",
-    "vault_languages": "vault-languages",
-}
-
-#: The MCP tool name a CLI-spelled alias stands for — ``_CLI_VERB`` inverted.
-#: :data:`BODYLESS_TOOLS` is MCP-named, so an alias has to be normalised back
+#:
+#: ``_MCP_NAME`` is ``_CLI_VERB`` inverted: the tool a CLI-spelled alias names.
+#: ``BODYLESS_TOOLS`` is MCP-named, so an alias has to be normalised back
 #: before it is looked up there.
 _MCP_NAME = {cli: mcp for mcp, cli in _CLI_VERB.items()}
 
 _HANDLERS = {
     "search": dispatch_search,
-    "hybrid-search": dispatch_search,
     "hybrid_search": dispatch_search,
     "get": dispatch_note,
     "read": dispatch_note,
     "recent": dispatch_recent,
     "dossier": dispatch_dossier,
     "vault_languages": dispatch_vault_languages,
-    "vault-languages": dispatch_vault_languages,
-    "bases-query": dispatch_bases_query,
     "bases_query": dispatch_bases_query,
     "grep": dispatch_grep,
-    "graph-expand": dispatch_graph_expand,
     "graph_expand": dispatch_graph_expand,
     "diagnose": dispatch_diagnose,
     "alerts": dispatch_alerts,
@@ -85,6 +76,7 @@ _HANDLERS = {
     "capture": dispatch_capture,
     "supersede": dispatch_supersede, "unsupersede": dispatch_supersede,
 }
+_HANDLERS.update({cli: _HANDLERS[mcp] for mcp, cli in _CLI_VERB.items()})
 
 
 def dispatch(
@@ -159,7 +151,7 @@ def dispatch(
         with mediate(
             vault=getattr(core, "vault", None), role=role, cmd=f"mcp:{tool}",
             max_tier=max_tier,
-            expects_gate=canonical_mcp not in BODYLESS_TOOLS,
+            expects_gate=canonical_mcp not in declared_bodyless(),
         ):
             raw = handler(verb, args, core=core, max_tier=max_tier)
     finally:

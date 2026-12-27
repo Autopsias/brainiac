@@ -1,6 +1,7 @@
 """Index ranking retrieval methods."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any
 
@@ -342,7 +343,9 @@ class SearchService(HostBound):
             final_rank=final_rank,
         )
 
-    def freshness(self, newest_hit_date: str, max_tier: str) -> dict[str, Any]:
+    def freshness(
+        self, newest_hit_date: str, max_tier: str, *, exclude_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
         """RET-09: how much NEWER material the vault holds past
         ``newest_hit_date`` (valid-time chain: effective_date → document_date
         → created), respecting the caller's egress cap.
@@ -369,6 +372,9 @@ class SearchService(HostBound):
                        if cls_mod.RANK[t] <= cls_mod.RANK.get(max_tier, 0)]
             where += f" AND classification IN ({','.join('?' * len(allowed))})"
             params += allowed
+        if exclude_ids:
+            where += " AND id NOT IN (SELECT value FROM json_each(?))"
+            params.append(json.dumps(exclude_ids))
         row = self._host.conn.execute(
             f"SELECT COUNT(*), MAX({date_expr}) FROM notes WHERE {where}",  # nosec B608 — placeholders only
             params).fetchone()

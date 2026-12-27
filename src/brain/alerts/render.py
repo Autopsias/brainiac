@@ -91,6 +91,7 @@ def one_line(report: dict[str, Any], *, mark_notified: bool = True) -> str:
     if not parts:
         return ""
     for inc_key, inc_id, cclass, reason_code in to_mark:
+        assert bhome is not None  # to_mark is filled only when bhome is set
         care.mark_incident_notified(
             bhome, incident_key=inc_key, incident_id=inc_id,
             care_class=cclass, reason_code=reason_code, now=now_dt,

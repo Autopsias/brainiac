@@ -73,7 +73,7 @@ class GraphFoldsService(CoreBound):
             run.results["graphify"] = result
             self._host._surface_graphify_candidates(run, result)
             self._host._record_graphify_outcome(run, result, reason, monthly_due)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 — a graphify failure is recorded as blocked; maintain continues
             run.blocked.append(
                 maintenance.blocked_item(
                     "graphify branch raised (maintain-side handling)",
@@ -93,7 +93,7 @@ class GraphFoldsService(CoreBound):
                 f"maintain:graphify:{run.date.isoformat()}",
                 maintenance.render_graphify_hot_entry(result["candidates"], run.date),
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 — a hot-queue write failure is surfaced; the published graph stands
             run.action_required.append(
                 maintenance.action_required_item(
                     "graphify hot-queue entry could not be written",

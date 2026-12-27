@@ -82,6 +82,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import config as _config
+from .._support.regular_file import read_regular_bytes, read_regular_text
 from ..atomic_temp import atomic_temp_path, write_text_atomic
 
 PINNED_FILENAME = "pinned-verify.json"
@@ -157,7 +158,7 @@ def _parse_date(value: Any) -> datetime.date | None:
 
 def _load_pin_file(path: Path) -> dict[str, Any] | None:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_regular_text(path))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or not data.get("public_key_pem") or not data.get("vault_id"):
@@ -224,8 +225,8 @@ def _resolve_mount_path(vault: Path, workspace: Path | None, filename: str) -> P
 
 def _load_summary(vault: Path, workspace: Path | None = None) -> dict[str, Any] | None:
     try:
-        data = json.loads(_resolve_mount_path(vault, workspace, JSON_FILENAME)
-                          .read_text(encoding="utf-8"))
+        data = json.loads(read_regular_text(
+            _resolve_mount_path(vault, workspace, JSON_FILENAME)))
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
@@ -299,7 +300,8 @@ def _check_html_hash(
     raw: dict[str, Any], vault: Path, workspace: Path | None = None,
 ) -> str | None:
     try:
-        html_bytes = _resolve_mount_path(vault, workspace, MOUNT_HTML_FILENAME).read_bytes()
+        html_bytes = read_regular_bytes(
+            _resolve_mount_path(vault, workspace, MOUNT_HTML_FILENAME))
     except OSError:
         return "mounted exceptions page is missing"
     if hashlib.sha256(html_bytes).hexdigest() != str(raw.get("html_hash") or ""):

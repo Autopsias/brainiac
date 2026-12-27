@@ -102,7 +102,7 @@ Ready != cutover (`docs/substrate-readiness.md`); migration/cutover hooks: `docs
 ## 8 · Before you commit
 
 - **Proof command:** `make check` (ruff, vault validator, fast tests). **Validate:** `python3 tools/validate.py vault` (`--backlinks`, `--catalogs`, `--okf`).
-- **Pre-hand-in + symbol-grep tests:** `.venv/bin/python -B -m pytest -q tests/test_client_name_gate_splits_identifiers.py tests/test_export_cleanroom.py tests/test_cowork_skill_verbs.py tests/test_architecture_invariants.py` + changed tests + `git grep -l '<changed symbol/flag>' tests`.
+- **Pre-hand-in + symbol-grep tests:** `.venv/bin/python -B -m pytest -q tests/test_client_name_gate_splits_identifiers.py tests/test_export_cleanroom.py tests/test_cowork_skill_verbs.py tests/test_architecture_invariants.py tests/test_no_fixed_tmp_sibling.py tests/test_remediation_enforcement.py tests/test_publish_import_convention.py tests/test_windows_ast_guard.py tests/test_no_splitlines_in_parsers.py` + changed tests + `git grep -l '<changed symbol/flag>' tests`.
 - **Full suite (once at gate):** `~/.claude/scripts/govrun --max-wait 0 -- .venv/bin/python -B -m pytest -n auto --dist loadfile --timeout 300 -q tests` (a hook refuses bare `-n`)
   Keep flags, no `-x`; wait out `actions-runners.*pytest`; check RAM via `memory_pressure`; after one fix, re-run only that file.
 - **Before adding tests, run `wc -l` on the test file:** over 700 lines, put them in a new test file (the size ratchet blocks >800 and fails the commit).

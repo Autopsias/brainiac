@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from . import frontmatter
+from ._support.regular_file import read_regular_text
 from .overlays.rules import parse_ingest_rules as parse_ingest_rules_impl
 
 CATEGORIES: tuple[str, ...] = ("voice", "brand", "keywords", "people")
@@ -104,7 +105,7 @@ def _validate_category_file(path: Path, category: str) -> list[str]:
     """Return a list of human-readable issues for one overlay file (empty = OK)."""
     issues: list[str] = []
     try:
-        text = path.read_text(encoding="utf-8")
+        text = read_regular_text(path)
     except Exception as exc:  # pragma: no cover - unreadable file is rare  # noqa: BLE001 — returns an "unreadable" issue for this overlay file
         return [f"{path.name}: unreadable ({type(exc).__name__}: {exc})"]
 
@@ -154,7 +155,7 @@ def _ingest_report(path: Path) -> dict[str, Any]:
     make the overlay invalid); rule-level problems are WARNINGS (fail closed to
     `propose`, per docs/cos-ingest-taxonomy.md §5)."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = read_regular_text(path)
     except Exception as exc:  # pragma: no cover - unreadable file is rare  # noqa: BLE001 — returns a report carrying an "unreadable" issue
         return {"present": True, "rules": {}, "warnings": [],
                 "issues": [f"{path.name}: unreadable ({type(exc).__name__}: {exc})"]}
@@ -337,7 +338,7 @@ def resolve_brand(
     if not brand_files:
         return result
     try:
-        text = brand_files[0].read_text(encoding="utf-8")
+        text = read_regular_text(brand_files[0])
     except Exception:  # fail-open: unreadable brand file yields the default result  # noqa: BLE001 — logs a warning and returns the default brand result
         logger.warning("overlay brand file unreadable; using default brand result", exc_info=True)
         return result

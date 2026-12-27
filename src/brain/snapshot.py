@@ -43,6 +43,7 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 
 from . import config
+from ._support.regular_file import open_regular, read_regular_text
 from ._support.vault_paths import refuse_key_folder_overlap
 from .atomic_temp import atomic_temp_path
 from .runtime.dbretry import with_write_retry
@@ -82,7 +83,7 @@ def _sha256_file(path: Path) -> str:
     import hashlib
 
     h = hashlib.sha256()
-    with path.open("rb") as fh:
+    with open_regular(path) as fh:
         for blk in iter(lambda: fh.read(1 << 20), b""):
             h.update(blk)
     return h.hexdigest()
@@ -152,7 +153,7 @@ def read_manifest(dest_dir: Path) -> SnapshotManifest | None:
     if p.is_symlink() or not p.is_file():  # a planted link is never a manifest
         return None
     try:
-        d = json.loads(p.read_text(encoding="utf-8"))
+        d = json.loads(read_regular_text(p))
         # Tolerate keys a newer engine added; check_signed_snapshot reads the raw dict.
         return SnapshotManifest(**{k: v for k, v in d.items() if k in SnapshotManifest.__dataclass_fields__})
     except Exception:  # fail-open: unreadable manifest reads as no snapshot  # noqa: BLE001 — any read or shape error logs a warning and returns None (no snapshot)
@@ -164,7 +165,7 @@ def _untrusted_reason(dest_dir: Path, db_path: Path) -> str | None:
     if (dest_dir / MANIFEST).is_symlink():
         return "snapshot manifest is a symlink"
     try:
-        raw = json.loads((dest_dir / MANIFEST).read_text(encoding="utf-8"))
+        raw = json.loads(read_regular_text((dest_dir / MANIFEST)))
     except (OSError, ValueError):
         return "snapshot manifest is missing or unreadable"
     if not isinstance(raw, dict) or not raw.get("signature"):

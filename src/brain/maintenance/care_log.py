@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .recommendations import parse_recommendation_lines
+from .._support.regular_file import read_regular_text
 
 HOST_ONLY_CARE_EVENT_TYPES = frozenset({
     "update_opportunity",
@@ -237,7 +238,7 @@ def read_care_events(
     if path is None:
         return []
     try:
-        text = path.read_text(encoding="utf-8")
+        text = read_regular_text(path)
     except OSError:
         return []
 

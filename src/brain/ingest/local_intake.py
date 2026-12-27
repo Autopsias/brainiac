@@ -109,7 +109,7 @@ def validate_dedicated_intake_dir(
     if create and not cand.exists():
         cand.mkdir(parents=True, exist_ok=True)
         try:
-            # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
+            # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions  # noqa: ERA001
             os.chmod(cand, 0o700)  # owner-only directory permissions (stricter than 0o644)
         except OSError:
             pass
@@ -519,14 +519,16 @@ def write_owner_ack(
             os.mkdir(ACK_DIRNAME, 0o700, dir_fd=ifd)
         except FileExistsError:
             pass
-        afd = os.open(ACK_DIRNAME, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=ifd)
+        afd = os.open(ACK_DIRNAME, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                      | getattr(os, "O_NOFOLLOW", 0), dir_fd=ifd)
     except OSError as exc:
         os.close(ifd)
         raise IntakeError("symlink_rejected", f"ack directory unsafe: {exc}") from exc
     try:
         try:
-            # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
-            os.fchmod(afd, 0o700)  # owner-only directory permissions (stricter than 0o644)
+            if hasattr(os, "fchmod"):  # absent on Windows
+                # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions  # noqa: ERA001
+                os.fchmod(afd, 0o700)  # owner-only directory permissions (stricter than 0o644)
         except OSError:
             pass
         rid = _validate_single_segment(

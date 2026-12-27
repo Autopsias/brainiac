@@ -86,7 +86,9 @@ every assistant gives the same advice:
   `.reason.txt` sidecars, fix the cause (save an unlocked copy for encrypted
   files, or install local OCR for scanned PDFs), move readable files back to
   `inbox/`, run `brain sync`, and confirm with `brain doctor`. Never promise
-  automatic decryption or guessing unknown file types.
+  automatic decryption or guessing unknown file types. A file in `inbox/_held/`
+  goes back to the `inbox/_deliverables/` folder that its `.reason.txt` names,
+  never to `inbox/`.
 - **Owner-gated steps stay explicit:** first-time enrollment, owner consent
   (backups, spending limits, quarantine triage), operating system permissions,
   and ambiguous repairs (`BLOCKED`/`INCOMPLETE` updates, audit drift, managed

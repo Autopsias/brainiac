@@ -176,7 +176,8 @@ def _serial(py: str, limit: int, targets: list[str] | None = None) -> int:
 def _govrun_cmd(govrun: str, py: str, wait: str, marker: Path, pytest_args: list[str]) -> int:
     marker.unlink(missing_ok=True)
     env = {**os.environ, "GOVRUN_ACQUIRED_FILE": str(marker)}
-    cmd = [govrun, "--max-wait", wait, "--", py, "-B", "-m", "pytest", *pytest_args]
+    # 3600: a busy Mac needs over 30 min, and govrun ends a job at 1200 s by default
+    cmd = [govrun, "--max-wait", wait, "--max-run", "3600", "--", py, "-B", "-m", "pytest", *pytest_args]
     rc = _run("tests", cmd, env)
     if rc == BUSY:
         if marker.exists() and marker.stat().st_size:

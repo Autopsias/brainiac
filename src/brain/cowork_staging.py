@@ -37,7 +37,7 @@ from pathlib import Path
 from .cowork.leak_scan import ScanBudgetExceeded, recoverable_artifacts
 
 # The clock on the staging refusal's scan. Its OWN knob, not the doctor's
-# `BRAIN_MOUNT_SCAN_BUDGET` (20 s): the doctor row runs on every `maintain` and a
+# `BRAIN_MOUNT_SCAN_BUDGET` (120 s): the doctor row runs on every `maintain` and a
 # timeout there is non-gating, whereas this is a rare, attended gate, so a
 # timeout here is a REFUSAL and a too-small default would turn every update into
 # a permanent false one. Reading the doctor's knob would also invert the layering

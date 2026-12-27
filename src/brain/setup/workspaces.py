@@ -48,7 +48,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Generator, Optional
 
-from .._support.key_support import KeystoreError, refuse_key_files_in, writable_registry
+from .._support.key_support import KeystoreError, brainiac_home, refuse_key_files_in, writable_registry
 from .._support.vault_paths import refuse_key_folder_overlap
 from ..runtime.pathkey import real_key
 from ..auditing.key_import import _derived_audit_log, backfill_audit_logs as backfill_audit_logs
@@ -56,6 +56,8 @@ from ..atomic_temp import write_json_atomic
 
 REGISTRY_VERSION = 1
 
+# Only for the brainiac-uninstall skill, which imports the two paths in a fresh
+# process. Functions here resolve their default at call time instead.
 BRAINIAC_HOME = Path(os.environ.get("BRAINIAC_HOME", Path.home() / ".brainiac"))
 REGISTRY_PATH = BRAINIAC_HOME / "workspaces.json"
 LOCK_PATH = BRAINIAC_HOME / "workspaces.lock"
@@ -160,8 +162,8 @@ def upsert_entry(
     target: str = "host",
     model_dir: Optional[str] = None,
     snapshot_dir: Optional[str] = None,
-    registry_path: Path = REGISTRY_PATH,
-    lock_path: Path = LOCK_PATH,
+    registry_path: Optional[Path] = None,
+    lock_path: Optional[Path] = None,
     extra: Optional[dict] = None,
 ) -> dict:
     """Insert or update one registry entry. Returns the written entry.
@@ -204,6 +206,8 @@ def upsert_entry(
     ``dict.update``, not a replacement --- so a lane that does not know about a
     field leaves it alone, exactly as ``snapshot_dir=None`` does.
     """
+    registry_path = registry_path or brainiac_home() / "workspaces.json"
+    lock_path = lock_path or brainiac_home() / "workspaces.lock"
     vault_real = real_key(vault_path)
     workspace_real = real_key(workspace_path or vault_path)
     for root in (vault_real, workspace_real):  # a key folder in a VM-visible tree
@@ -259,7 +263,8 @@ def upsert_entry(
         return new_entry
 
 
-def list_entries(registry_path: Path = REGISTRY_PATH, target: Optional[str] = None) -> list[dict]:
+def list_entries(registry_path: Optional[Path] = None, target: Optional[str] = None) -> list[dict]:
+    registry_path = registry_path or brainiac_home() / "workspaces.json"
     try:
         entries = _load(registry_path)["entries"]
     except KeystoreError:  # a reader shows no rows; every writer refuses
@@ -291,10 +296,12 @@ def touch_refreshed(
     vault_path: str,
     workspace_path: Optional[str] = None,
     target: str = "host",
-    registry_path: Path = REGISTRY_PATH,
-    lock_path: Path = LOCK_PATH,
+    registry_path: Optional[Path] = None,
+    lock_path: Optional[Path] = None,
 ) -> Optional[dict]:
     """Stamp ``last_refreshed`` on an existing entry (used by /brainiac-update)."""
+    registry_path = registry_path or brainiac_home() / "workspaces.json"
+    lock_path = lock_path or brainiac_home() / "workspaces.lock"
     vault_real = real_key(vault_path)
     workspace_real = real_key(workspace_path or vault_path)
     want_key = (socket.gethostname(), platform.machine(), target, vault_real, workspace_real)

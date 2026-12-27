@@ -106,7 +106,7 @@ class LifecycleService(HostBound):
         tmp_path, manifest_path = self._host._staging_paths()
         orig_db_path = self._host.db_path
 
-        resume_state = self._host._try_resume(tmp_path, manifest_path)
+        resume_state = self._try_resume(tmp_path, manifest_path)
 
         self._host.close()
         self._host.db_path = tmp_path
@@ -125,11 +125,11 @@ class LifecycleService(HostBound):
                 vault, resume=resume_state, json_mode=json_mode, guard=guard)
             self._host._finalize_rebuild(tmp_path, manifest_path, orig_db_path)
         except BaseException:
-            preserve = self._host._partial_is_resumable(tmp_path)
+            preserve = self._partial_is_resumable(tmp_path)
             self._host.close()
             self._host.db_path = orig_db_path
             if not preserve:
-                self._host._discard_staging(tmp_path, manifest_path)
+                self._discard_staging(tmp_path, manifest_path)
             raise
         self._host.close()
         self._host.db_path = orig_db_path
@@ -191,13 +191,13 @@ class LifecycleService(HostBound):
         partial and returns ``None`` -- a clean rebuild from scratch (item
         2/ruling 7: prefer atomic discard over surgical repair)."""
         if not tmp_path.is_file():
-            self._host._discard_staging(tmp_path, manifest_path)
+            self._discard_staging(tmp_path, manifest_path)
             return None
         # Cheap pre-flight via the advisory manifest, BEFORE opening the DB.
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            self._host._discard_staging(tmp_path, manifest_path)
+            self._discard_staging(tmp_path, manifest_path)
             return None
         expected = {
             "schema_version": str(SCHEMA_VERSION),
@@ -207,7 +207,7 @@ class LifecycleService(HostBound):
             "embed_dim": str(self._host.embedder.dim),
         }
         if any(manifest.get(k) != v for k, v in expected.items()):
-            self._host._discard_staging(tmp_path, manifest_path)
+            self._discard_staging(tmp_path, manifest_path)
             return None
         # Authoritative check: the meta table INSIDE the staging DB, reopened
         # through SQLite's own WAL recovery (item 3/ruling 3) before we trust
@@ -219,14 +219,14 @@ class LifecycleService(HostBound):
                 meta = dict(conn.execute("SELECT k, v FROM meta").fetchall())
                 finished_marker = meta.get("finished")
                 if finished_marker not in ("false", "true"):
-                    self._host._discard_staging(tmp_path, manifest_path)
+                    self._discard_staging(tmp_path, manifest_path)
                     return None
                 if any(meta.get(k) != v for k, v in expected.items()):
-                    self._host._discard_staging(tmp_path, manifest_path)
+                    self._discard_staging(tmp_path, manifest_path)
                     return None
                 committed_batches = int(meta.get("committed_batches", "0") or "0")
                 if committed_batches < 1:
-                    self._host._discard_staging(tmp_path, manifest_path)
+                    self._discard_staging(tmp_path, manifest_path)
                     return None
                 committed_notes = int(
                     conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
@@ -239,10 +239,10 @@ class LifecycleService(HostBound):
             finally:
                 conn.close()
         except sqlite3.Error:
-            self._host._discard_staging(tmp_path, manifest_path)
+            self._discard_staging(tmp_path, manifest_path)
             return None
         if not vault_fingerprint or not notes_per_batch:
-            self._host._discard_staging(tmp_path, manifest_path)
+            self._discard_staging(tmp_path, manifest_path)
             return None
         return _ResumeState(
             committed_batches=committed_batches,

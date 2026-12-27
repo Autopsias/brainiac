@@ -4,6 +4,7 @@ from __future__ import annotations
 
 
 from . import _common as shared
+from ..retrieval import gated_read
 
 _emit = shared._emit
 _filter_dicts = shared._filter_dicts
@@ -26,20 +27,16 @@ def _run_graph_expand(args, ctx) -> int:
     The human render below still calls the shared notice: if a future change
     ever puts the field on these rows, the warning is already wired.
     """
-    core = ctx.core
-    res = core.graph_expand(
+    res = gated_read.expand_graph(
+        ctx.core,
         args.seeds,
+        max_tier=args.max_tier,
+        gate=_filter_dicts,
         depth=args.depth,
         k=args.k,
         use_ppr=not args.no_ppr,
         use_inferred=getattr(args, "use_inferred", False),
-        max_tier=args.max_tier,  # broker parity: above-ceiling notes never enter the walk
     )
-    # Egress-gate the DISCOVERY candidates: a withheld note must not leak via
-    # the graph surface either. Filter on each candidate's classification.
-    surfaced, report = _filter_dicts(res.get("results", []), args.max_tier)
-    res["results"] = surfaced
-    res["egress"] = report
     if args.json:
         _emit(res, True)
     else:
@@ -47,23 +44,22 @@ def _run_graph_expand(args, ctx) -> int:
             f"[graph] {h['id']}  ({h['classification'] or 'UNLABELLED'})  "
             f"hops={h.get('hops')}  ppr={h.get('ppr')}"
             + (f"\n{_concealment_notice(h)}" if _concealment_notice(h) else "")
-            for h in surfaced
+            for h in res["results"]
         ]
         head = (
             f"-- DISCOVERY-ONLY (non-authoritative); seeds="
             f"{res.get('resolved_seeds')}; method={res.get('method')}"
         )
-        footer = _egress_footer(report)
+        footer = _egress_footer(res["egress"])
         _emit(None, False, "\n".join([head] + lines + [footer]))
     return 0
 
 
 def _run_get(args, ctx) -> int:
-    core = ctx.core
-    note = core.get(args.id)
-    items = [note] if note else []
-    surfaced, _report = _filter_dicts(items, args.max_tier)
-    if not surfaced:
+    note, _report = gated_read.read_note(
+        ctx.core, args.id, max_tier=args.max_tier, gate=_filter_dicts,
+    )
+    if note is None:
         # Absent and withheld answer the SAME way (broker parity, owner-approved
         # 2026-09-01): a capped caller must not learn that an id exists above
         # its ceiling, nor its tier. The host read record still counts the
@@ -78,13 +74,13 @@ def _run_get(args, ctx) -> int:
         return 1
     # The notice goes ABOVE the body, not below it: `get` prints the whole
     # note, and a warning after a long body is a warning nobody reads.
-    notice = _concealment_notice(surfaced[0])
+    notice = _concealment_notice(note)
     _emit(
-        surfaced[0]
+        note
         if args.json
-        else (f"# {surfaced[0]['title']}  ({surfaced[0]['classification']})\n"
+        else (f"# {note['title']}  ({note['classification']})\n"
               + (notice.strip() + "\n" if notice else "")
-              + surfaced[0]['body']),
+              + note['body']),
         args.json,
     )
     return 0

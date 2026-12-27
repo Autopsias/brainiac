@@ -74,6 +74,13 @@ ls ~/brainiac-release-groundtruth.txt    # the denylist
   If npm is missing at
   the end, the fix is the workflow, not an auth session — `post-verify` prints
   the two `gh` commands.
+- **Resolve `--denylist` automatically — never ask the owner for its path.**
+  Check `~/brainiac-release-groundtruth.txt` (or `tools/check_client_names.py:denylist_path()`);
+  never read or print its contents.
+- **Check for concurrent jobs before local deploy or Cowork re-staging.** Run
+  `ps -ef | grep -E 'publish_public\.py|brain maintain' | grep -v grep` before
+  upgrading `~/.brainiac/venv` or re-staging workspaces so you do not collide
+  with an in-flight release or hold-lock `brain maintain` run.
 - `CHANGELOG.md` must have real content under `## [Unreleased]` — an empty
   section means there is nothing to release; stop and say so.
 - **The changelog must cover every PUBLIC commit since the last tag.** A
@@ -141,7 +148,7 @@ Runs the full suite in a clean worktree at the tag, the export, both
 contamination gates (self-test first), the build, and the Windows CI check,
 then stops before anything uploads. Two expected stops and their meanings:
 
-Before the step-4 card, also run the public CI's semgrep and architecture-invariant checks on the tag (the pipeline does not): `semgrep --config p/python --config p/secrets --config p/github-actions --timeout 30 --error --skip-unknown-extensions src tools scripts .github packaging` and `$PY tools/check_architecture_invariants.py` (catches `src/brain/` `ty` diagnostics above the `.type-exceptions` ceiling). A finding in either is a stop. *Why:* v0.20.50–v0.20.53 went public with a red semgrep check, and v0.26.1 went public with `lint.yml` red on `62 > 19` type diagnostics.
+Before the step-4 card, also run the public CI's semgrep, architecture-invariant, and type-diagnostic checks on the tag (the pipeline does not): `semgrep --config p/python --config p/secrets --config p/github-actions --timeout 30 --error --skip-unknown-extensions src tools scripts .github packaging`, `$PY tools/check_architecture_invariants.py --final --require-zero-sys-path`, and `uvx ty check --output-format concise src/brain` (must report `<= 19` diagnostics; `check_architecture_invariants.py` alone only reads the existing `.type-exceptions` file and does not run `ty`). A finding in any of them is a stop. *Why:* v0.20.50–v0.20.53 went public with a red semgrep check, and v0.26.1 and v0.27.0 went public with `lint.yml` red on `> 19` type diagnostics.
 
 - **Contamination hits** — scrub the named class in the tracked files,
   re-commit, re-tag (delete + recreate the LOCAL tag), re-run step 3.
@@ -156,7 +163,8 @@ Present ONE card carrying: the dry-run's verified summary (verbatim from the
 gate output), anything excluded from the release commit (step 1), any
 Windows-CI acceptance reason, and the acts as a multi-select.
 
-**There are THREE gated acts:** `testpypi`, `public-git`, `release-asset`
+**There are THREE gated acts, plus the acceptance waiver when the 55 receipts do
+not exist: ask for all four on the same card.** The acts: `testpypi`, `public-git`, `release-asset`
 (there is no separate `pypi` upload phase — pushing the tag fires OIDC
 publishing for both PyPI and npm). Include `release-asset` explicitly — omitting it
 stops the run near the end needing a second, separate approval (measured
@@ -164,6 +172,16 @@ stops the run near the end needing a second, separate approval (measured
 release that CI already created on the tag push, and it has failed since
 v0.20.5 on the mcpb handshake gate, so the owner is approving something with
 a known failure history, not a formality.
+
+**Run the three install tests before the card, and sign only after the yes.**
+`$PY tools/release_pilot.py test v<X.Y.Z> --denylist ~/brainiac-release-groundtruth.txt`
+builds the exact files and runs `clean_install`, `previous_version_upgrade` and
+`recovery`; put its result in the card. After the owner's yes,
+`$PY tools/release_pilot.py sign v<X.Y.Z> --consent-note "<yes, date, decision>"`
+writes the approval that step 5 needs. NEVER write these scripts by hand.
+
+**Name in the card every CVE that the `known vulnerabilities` line of the dry run
+lists.** One with a fix stops the run; `--accept-known-vulnerability` needs the owner's yes.
 
 **Say what `public-git` now also does.** Pushing the tag fires both
 `pypi-publish.yml` (`brainiac-cli` on PyPI) and `npm-publish.yml`
@@ -194,6 +212,7 @@ $PY tools/publish_public.py v<X.Y.Z> \
   --withdrawal-decision ~/.brainiac/release-keys/withdrawal-state.json \
   --confirm <act> [--confirm <act> ...] \
   --consent-note "owner via AskUserQuestion, <date>: <selection summary>" \
+  [--acceptance-waiver "<owner-approved waiver reason for routine release>"] \
   [--accept-windows-ci "<reason from step 3>"] \
   [--skip-local-deploy]
 ```
@@ -201,7 +220,18 @@ $PY tools/publish_public.py v<X.Y.Z> \
 Never pass `--skip-tests` on a production `public-git` run: `publish_steps.py`
 hard-refuses it. Use `--from testpypi` after a passing step-3 `--dry-run` so
 `phase_tests` automatically reuses the recorded suite pass for the exact same
-commit SHA. Add `--skip-local-deploy` when publishing a prerequisite release
+commit SHA. For routine releases where the owner waives the full 55-receipt
+`PROOF-16` bundle in-session, run the three real macOS pilot scenarios
+(`clean_install`, `previous_version_upgrade`, `recovery`) against the canonical
+built wheel to generate `pilot-approval-<X.Y.Z>.json` (with
+`approved_platforms=["macos"]` and `scope_waiver_reason`) and pass
+`--acceptance-waiver` — never park runnable pilot steps on the owner. Pass
+`--no-config` to `uv pip install` during pilot venv installs (local `uv`
+`exclude-newer` config can hide a freshly published previous version). Never
+offer `--skip-tests` for production `public-git` runs
+(`tools/publish_steps.py:72-76` refuses it in code; fix any failing test, move
+the local tag, and re-run). Add
+`--skip-local-deploy` when publishing a prerequisite release
 whose host upgrade happens in a separate cutover step. Pass `--confirm` ONLY
 for the acts selected in step 4.
 If a phase fails midway: report the tool's own error, let the owner fix it
@@ -249,7 +279,7 @@ Likewise, never report an outcome from a harness "task completed" summary —
 three times on 2026-08-16 one arrived saying exit 0 while the run's own log
 ended `EXIT=1`. Read the log and the transcript.
 
-Read the public checks on the release commit: `gh run list -R Autopsias/brainiac -L 12`. Report any red check and fix it; never call the release done while one is red. Once PyPI, npm, and the GitHub Release are verified live, fixing red `main`-only workflows (`lint`, `supply-chain`, `Skill Mirror Sync`) only needs a commit on `main` — do not cut a new release tag.
+Read the public checks on the release commit: `gh run list -R Autopsias/brainiac -L 12`. Report any red check and fix it; never call the release done while one is red. Once PyPI, npm, and the GitHub Release are verified live, fixing red `main`-only workflows (`lint`, `supply-chain`, `Skill Mirror Sync`) only needs a commit on `main` — do not cut a new release tag. When fixing `lint` type diagnostics on `main`, also regenerate `.type-exceptions` (`tools/check_types.py --generate-baseline`) in the public clone so the `architecture` job (`--max-type-diagnostics 19`) sees the reduced count.
 
 Link the evidence transcript (`_evidence/releases/publish-<X.Y.Z>.md`). If any
 act was declined or failed, state plainly what is NOT published and what the
@@ -266,7 +296,7 @@ behind for a day because only the public half had been done).
 |---|---|---|
 | Host engine + CLI plugins | `brain update --engine-src <verified checkout>` | `brain --version`; doctor "Host engine venv" row |
 | Staged Cowork workspace (engine, model, skills, **ELF binaries**, vendor, AGENTS.md, prompt) | same `brain update` run | doctor rows: "Staged workspace", "Staged skill bundles", "Staged VM binary" |
-| Cowork plugin store | **manual, inside Cowork** — no host process can drive it | doctor "Desktop/Cowork plugin store" rows, or the `plugin.json` mtimes under `local-agent-mode-sessions/*/*/rpm/plugin_*/` |
+| Cowork plugin store | **no manual step for engine/skill-body updates** (guides load from the engine since v0.25.1); manual refresh inside Cowork only if a cached trigger `name`/`description` changes | full `brain doctor --json` (never truncate with `head`) — check `Desktop/Cowork plugin store` rows |
 | Cowork VM leg | picks up the staged workspace | `brain doctor` + `brain status` FROM the VM |
 
 - `--engine-src` must be the checkout Step 1 verified. Point it at a stale

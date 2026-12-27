@@ -80,13 +80,18 @@ class ClaimRecord:
     receipt_id: str | None = None
     parent_receipt_id: str | None = None
     receipt_principal: dict[str, Any] | None = None
+    #: SEC-07 — where a deliverable that cannot be imported is kept now.
+    held: Path | None = None
 
     def append(self, bucket: str, entry: dict[str, Any]) -> None:
         from .. import classification as cls
-        from . import receipt_hooks
+        from . import deliverable_claims, receipt_hooks
 
         if self.parent is not None:
             entry["parent"] = self.parent
+        entry.update(deliverable_claims.claim_fields(self.path))
+        if self.claimed is not None:
+            entry.update(deliverable_claims.held_fields(self.claimed, self.held))
         known_tiers = [
             t.strip()
             for t in (self.classification, self.requested_classification, self.tier_floor)
@@ -117,7 +122,8 @@ def _quarantine_handler_failure(
     from . import receipt_hooks
 
     assert record.claimed is not None
-    files.quarantine_claim(record.claimed, record.drain.quarantine_dir, reason, warnings)
+    record.held = files.quarantine_claim(
+        record.claimed, record.drain.quarantine_dir, reason, warnings)
     receipt_hooks.record_claim_outcome(
         record,
         "quarantined",

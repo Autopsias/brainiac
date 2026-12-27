@@ -458,3 +458,36 @@ def phase_windows_ci(accept_reason: str | None) -> str:
             f"(2026-07-23 lesson). Read the log; pass --accept-windows-ci "
             f"'<reason>' only if the failure is genuinely unrelated")
     return line
+
+
+def phase_known_vulnerabilities(lock: Path, accept_reason: str | None) -> str:
+    """Stop when a pinned dependency has a known CVE that a newer version fixes.
+
+    0.28.1 went public with a pypdf CVE the public `supply-chain` check had
+    shown since 0.28.0, and needed a second release the same morning. A CVE
+    with no fix cannot be acted on, so it is named for the card, not a stop."""
+    # Fixed version, 7-day wait, no credentials in the environment: this runs
+    # third-party code on the machine that holds the release keys.
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR") if k in os.environ}
+    proc = _pp._run(["uvx", "--no-config", "--exclude-newer", "7 days", "pip-audit==2.10.1", "--strict",
+                     "-r", str(lock), "--no-deps", "--disable-pip", "-f", "json"], env=env)
+    pins = {re.sub(r"[-_.]+", "-", n).lower() for n in re.findall(r"(?m)^([A-Za-z0-9._-]+)==", lock.read_text())}
+    try:
+        deps = json.loads(proc.stdout)["dependencies"]
+        audited = {re.sub(r"[-_.]+", "-", d["name"]).lower() for d in deps if "skip_reason" not in d}
+        found = [(f"{d['name']} {d['version']} {v['id']}", v.get("fix_versions") or [])
+                 for d in deps for v in d["vulns"]]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise _pp.PublishError(
+            f"pip-audit gave no readable result for {lock.name}: {(proc.stderr or '').strip()[-300:]}") from exc
+    if proc.returncode not in (0, 1) or not pins or pins - audited:
+        raise _pp.PublishError(f"pip-audit did not check every package of {lock.name} (exit {proc.returncode}); "
+                               f"missing: {', '.join(sorted(pins - audited)[:5]) or 'none'}")
+    fixable = [f"{what} (fixed in {', '.join(fixes)})" for what, fixes in found if fixes]
+    no_fix = "; ".join(what for what, fixes in found if not fixes)
+    if fixable and not accept_reason:
+        raise _pp.PublishError(
+            "known vulnerabilities with a fix: " + "; ".join(fixable) + " — update the lock and re-tag, or pass "
+            "--accept-known-vulnerability '<reason>' with the owner's yes")
+    line = f"accepted: {'; '.join(fixable)} — {accept_reason}" if fixable else "none with a fix"
+    return line + (f"; no fix exists yet, name it in the card: {no_fix}" if no_fix else "")

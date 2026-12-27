@@ -12,6 +12,7 @@ from .. import invariants as inv
 from .. import maintenance as maint
 from ..alerts import care as care_mod
 from ..maintenance import care_log as clog
+from ..maintenance.healthlog import _read_log
 from .healthreport_common import (
     VERDICT_BROKEN,
     VERDICT_DEGRADED,
@@ -24,14 +25,14 @@ from .healthreport_unsigned import _unsigned_notes_context
 
 def _read_trend_rows(vault: Path, *, limit: int = TREND_ROWS) -> list[dict[str, Any]]:
     """Last ``limit`` records from ``<vault>/.brain/health-history.jsonl``,
-    newest first. Missing file -> ``[]``. Malformed lines are skipped, never
+    newest first. Missing file, link or FIFO -> ``[]``. Malformed lines are skipped, never
     raised (``parse_recommendation_lines`` already tolerates that)."""
     from .. import config as _config
     from .. import maintenance as maint
 
     path = _config.health_history_path(vault)
     try:
-        text = path.read_text(encoding="utf-8")
+        text = _read_log(path)
     except OSError:
         return []
     rows = maint.parse_recommendation_lines(text)

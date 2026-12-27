@@ -40,19 +40,26 @@ from ._common import (
     _read_json as _read_json,
     _running_version as _running_version,
 )
-from .staging import (  # noqa: F401 — re-exported for callers/tests
-    _UNTRIAGED_FALLBACK,
-    _UNTRIAGED_PREFIX_FALLBACK,
-    _remediation,
-    _staged_versions,
-    _untriaged,
-    _untriaged_key,
-    _unwrap_untriaged,
-    host_vaults, retrieval_watch_alerts, RETRIEVAL_WATCH_UNREACHABLE,
-    staging_alerts,
-)
 from .drafts import STUCK_DRAFT_HOURS, stuck_draft_alerts  # noqa: F401
 from .scheduled import job_installed as scheduled_job_installed, scheduled_run_alerts
+
+# `.staging` pulls in the Cowork leak scanner, so it loads on first use.
+_STAGING_EXPORTS = frozenset({
+    "_UNTRIAGED_FALLBACK", "_UNTRIAGED_PREFIX_FALLBACK", "_remediation",
+    "_staged_versions", "_untriaged", "_untriaged_key", "_unwrap_untriaged",
+    "host_vaults", "retrieval_watch_alerts", "RETRIEVAL_WATCH_UNREACHABLE",
+    "staging_alerts",
+})
+
+
+def __getattr__(name: str) -> Any:
+    if name == "staging" or name in _STAGING_EXPORTS:
+        from importlib import import_module
+
+        staging = import_module(".staging", __name__)
+        return staging if name == "staging" else getattr(staging, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 # `brain maintain` overwrites `notify-sent/current.json` at the end of every
 # run with the findings TRUE AT THAT MOMENT. That file is this digest's feed.
@@ -518,6 +525,8 @@ def degradation_alerts(
                        f"({(today - at).days}d ago) — nothing is watching this "
                        "vault and its findings are that old", name)]
 
+    from . import staging
+
     raw_keys = {str(item.get("key")) for item in feed.get("findings") or []
                 if isinstance(item, dict) and item.get("key")}
     # The synthesis watchdog duplicates `synthesis_alerts` above; the blocked,
@@ -537,16 +546,16 @@ def degradation_alerts(
     # thing the registry exists to make loud — a finding shipped without anyone
     # deciding what happens to it. Resolution is pure data (no I/O), so this
     # stays at the import floor `brain alerts` promises.
-    untriaged_keys = {k for k in keys if _untriaged(k)}
+    untriaged_keys = {k for k in keys if staging._untriaged(k)}
     keys -= untriaged_keys
     # REG-03 stamps the key `untriaged:<key>` in the FEED, so a consumer that
     # is not this module still sees that nothing declared it. Unwrapped for
     # display: the reader wants the finding's own name, not the wrapper.
-    untriaged = sorted(_unwrap_untriaged(k) for k in untriaged_keys)
+    untriaged = sorted(staging._unwrap_untriaged(k) for k in untriaged_keys)
 
     out = _degradation_key_alerts(keys, name)
     if untriaged:
-        out.append(_alert(_untriaged_key(),
+        out.append(_alert(staging._untriaged_key(),
                           f"{len(untriaged)} finding(s) have NO declared "
                           "remediation disposition — nothing decided whether "
                           "the engine fixes, asks, or logs these: "
@@ -577,6 +586,8 @@ def collect(
 
     ``host`` sweeps the workspace registry; ``vm`` reads only its own vault and
     reports the host-home sources as unreachable."""
+    from . import staging
+
     bhome = care.resolve_brainiac_home(home=home, brainiac_home=brainiac_home)
     home = home or Path.home()
     today = today or datetime.date.today()
@@ -589,7 +600,7 @@ def collect(
             "auto-update state (~/.brainiac/update-state.json) — host-only, "
             "run `brain alerts` on the host Mac",
             "weekly synthesis task health (~/.brain/synthesis-state.json) — "
-            "host-only, run `brain alerts` on the host Mac", RETRIEVAL_WATCH_UNREACHABLE,
+            "host-only, run `brain alerts` on the host Mac", staging.RETRIEVAL_WATCH_UNREACHABLE,
             "COS sheet heartbeat (the host's private sheet records) — host-only, "
             "run `brain alerts` on the host Mac",
         ]
@@ -600,10 +611,10 @@ def collect(
                 "so nothing was inspected")
     else:
         alerts += update_alerts(home, today, brainiac_home=bhome, now=now, clocks=clocks)
-        alerts += staging_alerts(home)
-        alerts += synthesis_alerts(home, today) + retrieval_watch_alerts(home, today)
+        alerts += staging.staging_alerts(home)
+        alerts += synthesis_alerts(home, today) + staging.retrieval_watch_alerts(home, today)
         alerts += wiring_alerts() + keystore_alerts()
-        vaults = host_vaults(home)
+        vaults = staging.host_vaults(home)
         if not vaults and vault:
             vaults = [Path(vault)]
         if not vaults:

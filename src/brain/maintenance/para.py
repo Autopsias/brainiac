@@ -37,6 +37,8 @@ import stat
 from pathlib import Path
 from typing import Any
 
+from .._support.regular_file import read_regular_text
+
 _SKIP_NAMES = ("backlinks.md", "catalog.md", "index.md")
 
 
@@ -87,7 +89,7 @@ def _destination(path: Path) -> tuple[str | None, str]:
             return None, path.stem
     except FileNotFoundError:
         return None, path.stem
-    meta, _ = fm.parse_text(path.read_text(encoding="utf-8"))
+    meta, _ = fm.parse_text(read_regular_text(path))
     note_id = str(meta.get("id") or path.stem)
     retired = str(meta.get("is_latest_version")).lower() == "false"
     zone = _zone_for(str(meta.get("type") or ""), retired)

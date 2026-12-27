@@ -6,6 +6,7 @@ imports the ``concealment`` facade, which re-exports every name.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 
 from .concealment_gate import note_degraded
 
@@ -228,7 +229,7 @@ def _closing(text: str, start: int) -> int:
     return -1
 
 
-def resolve_vars(value: str, custom: dict[str, str]) -> str:
+def resolve_vars(value: str, custom: Mapping[str, str]) -> str:
     """``value`` with each ``var(--x, fallback)`` replaced by the property, or by
     the fallback only when the property is not defined.
 

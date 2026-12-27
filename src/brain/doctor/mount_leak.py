@@ -29,7 +29,9 @@ SURFACE = "Cowork workspace note-body leak (VULN-3385)"
 # measured bypasses). Unbudgeted on the live reference mount it blew a 300 s
 # pytest timeout and took six unrelated tests with it, 2026-08-29. Overridable
 # so an operator running the check deliberately can scan without a clock.
-_SCAN_BUDGET_SECONDS = float(os.environ.get("BRAIN_MOUNT_SCAN_BUDGET", "20"))
+# 120, not 20: a clean 6.9 GB / 19,250-file workspace needs 48 s (2026-12-23), so
+# at 20 s the check never finished on the folder it exists to protect.
+_SCAN_BUDGET_SECONDS = float(os.environ.get("BRAIN_MOUNT_SCAN_BUDGET", "120"))
 
 
 

@@ -687,8 +687,8 @@ def _resolve_unresolved_only(
         config.default_audit_log(vault), vault=vault,
     )
     rel_path = str(uc.get("rel_path") or f"raw/{note_id}.md")
-    new_status = "dismissed" if u_action == "clear" else str(u_record["status"])
-    new_tier = str(uc["effective_tier"]) if u_action == "clear" else str(u_record["effective_tier"])
+    new_status = "dismissed" if u_record is None else str(u_record["status"])
+    new_tier = str(uc["effective_tier"]) if u_record is None else str(u_record["effective_tier"])
     audit_rec = chain.append(
         verb="tier_conflict_resolve",
         path=rel_path,

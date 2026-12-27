@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from . import brief as brief_mod
+from .._support.regular_file import read_regular_text
 from .healthreport_common import (
     TREND_ROWS as TREND_ROWS,
     VERDICT_BROKEN as VERDICT_BROKEN,
@@ -107,7 +108,7 @@ def _graph_explorer_link_html(vault: Path) -> str:
         return ""
     line = f'<p><a href="file://{brief_mod._esc(str(html_path))}">Open graph explorer</a>'
     try:
-        graph = json.loads(_config.graph_json_path(vault).read_text(encoding="utf-8"))
+        graph = json.loads(read_regular_text(_config.graph_json_path(vault)))
         gen = graph.get("generation")
         built_at = graph.get("built_at")
         if gen is not None or built_at is not None:

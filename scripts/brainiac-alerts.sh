@@ -38,9 +38,8 @@
 #      `brain install-hook` and every `brain update`). A pin naming an engine
 #      that is gone is a broken install and reads as "cannot check".
 #   2. no pin: the managed venv, then the guard's absolute install locations.
-# Unlike the guard there is NO last step against the inherited PATH: for the
-# guard a missing engine means "allow", here it means the cannot-check banner,
-# so a PATH lookup would buy a forged `brain` code execution and nothing else.
+# Like the guard, there is NO last step against the inherited PATH: a PATH
+# lookup would buy a forged `brain` code execution and nothing else.
 ALERTS_INHERITED_PATH="$PATH"
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
@@ -107,7 +106,8 @@ else
 fi
 [ -n "$PYTHON" ] || { printf '%s\n' "$text"; exit 0; }
 
-TEXT="$text" exec "$PYTHON" -c '
+# -I: without it Python runs a `json.py` that lies in the session folder.
+TEXT="$text" exec "$PYTHON" -I -c '
 import json, os
 
 text = os.environ["TEXT"]

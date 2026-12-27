@@ -91,7 +91,7 @@ def _read_summary(vault: Path) -> dict[str, Any] | None:
     try:
         raw = (_config.brain_runtime_dir(vault) / _JSON).read_text(
             encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     try:
         data = json.loads(raw)

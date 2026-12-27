@@ -10,7 +10,7 @@ ingests the payload exactly as the ordinary drop zone does, and ADDITIONALLY
 writes one brain-zone anchor note carrying ``deliverable: true``, the project
 taken from the subfolder name, and ``source: [[raw/<id>]]``.
 
-Three properties this module exists to hold, each one a hardening finding:
+Four properties this module exists to hold, each one a hardening finding:
 
 * **Payload and anchor land together or not at all.** A raw source with no
   anchor is invisible to the shelf; a stranded anchor points at nothing. The
@@ -37,29 +37,24 @@ Three properties this module exists to hold, each one a hardening finding:
   deduplicated.** The ordinary duplicate path files the drop aside and leaves
   the existing low copy exactly where it is — reachable at its low tier.
 
-STATED LIMIT, because it is real and unguarded: the journal opens at
-``tierguard_stage``, so a crash in the narrow window between ``_claim`` and
-that stage leaves the payload in ``inbox/_processing/``, and the stale-claim
-sweep returns it to the inbox ROOT — where the next run ingests it as an
-ordinary source at the drop zone's ``Internal``, with no marker and no anchor.
-Nothing is written in that window, so nothing is corrupted and no payload is
-lost; what is lost is the drop's declared tier and its project. Re-dropping the
-file into ``_deliverables/<project>/`` is the whole repair. Threading the
-origin through the claim would close it, and is not worth the coupling until a
-real crash lands there.
+* **A failed import keeps the tier and the project (SEC-07).** A claim sits in a
+  folder whose path names both (``brain.ingest.deliverable_claims``). After an
+  error or a kill it stays there and the next run tries it again; one that cannot
+  be imported moves to ``inbox/_held/``. Neither ever goes to the ordinary inbox.
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import classification as CLS
 from .. import supersede_declared as SUP
-from ..atomic_temp import atomic_temp_path
+from .._support.regular_file import read_regular_text
+from ..ingest import deliverable_claims as claims
 from ..ingest import pipeline_files as files
 from ..ingest.deliverables_anchor import (  # re-exported as DLV.*
     _ANCHOR_SUBTREE, PRODUCED_BY as PRODUCED_BY, anchor_id, anchor_rel, existing_anchor_rel)
+from ..supersession import durable_journal
 from . import ingested
 from .ingested import journal_path as journal_path
 
@@ -138,11 +133,13 @@ def classification_for(path: Path, inbox: Path) -> str:
     this file exists only to declassify. Owner ruling 2026-08-26: honour it and
     REPORT it. Full reasoning in ``docs/security-acceptances.md`` A-04.
     """
+    if (origin := claims.origin_of(path)) is not None:  # a retry: declared when it was claimed
+        return origin.level
     control = control_file(path, inbox)
     if control is None:
         return DEFAULT_CLASSIFICATION
     try:
-        declared = control.read_text(encoding="utf-8").strip()
+        declared = read_regular_text(control).strip()
     except OSError:
         return DEFAULT_CLASSIFICATION
     return declared if declared in CLS.TIERS else DEFAULT_CLASSIFICATION
@@ -255,14 +252,17 @@ def refuse_low_twin(record: "ClaimRecord", existing_id: str) -> "ClaimRecord | N
 
     An existing note carrying NO recognised classification is a conflict too: a
     missing label is not an assertion that the twin is already high enough.
+
+    A retry of a scan is no conflict: nobody declared its tier. It is the level of
+    the twin itself, which a conflict floor can hold above the stored label.
     """
     assert record.claimed is not None
     existing = low_twin_tier(
         record.drain.vault, existing_id, record.requested_classification)
-    if existing is None:
+    if existing is None or claims.is_retry(record.claimed):
         return None
     reason = "deliverable_tier_conflict"
-    files.quarantine_claim(record.claimed, record.drain.quarantine_dir, reason, [
+    record.held = files.quarantine_claim(record.claimed, record.drain.quarantine_dir, reason, [
         f"identical content is already ingested as raw/{existing_id}.md at "
         f"{existing or '(no classification)'}, below this drop's declared "
         f"{record.requested_classification}. Ingesting now would file this drop "
@@ -385,27 +385,62 @@ def write_anchor(core: Any, entry: dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# the host-private recovery journal
+# the host-private recovery journal — see supersession/durable_journal.py
+#
+# On disk: one entry per slug beside ``v`` and ``checksum``. A slug starts with
+# its date, so it can be neither. Flat on purpose: an older engine, which an
+# update can roll back to, still finds every entry and drops the two extra keys.
 # ---------------------------------------------------------------------------
 
+JOURNAL_V = 1
+
+
+class DropJournalUnreadable(RuntimeError):
+    """The drop lane's journal exists but cannot be trusted. The file is KEPT:
+    it is the only list of payloads whose anchor note may be missing."""
+
+
+def _is_unsigned_journal(record: Any) -> bool:
+    """Whether ``record`` is what an engine before the checksum wrote: only
+    complete entries, neither ``v`` nor ``checksum``.
+
+    Accepting it is safe here, and was not for the supersession journal. That
+    one was read from a path the VM can write and holds the note text to sign.
+    This one is read only from the host-private path, and ``recover`` anchors
+    an entry only when the raw note itself says this lane wrote it. A torn file
+    does not parse, and a cut or edited new one fails here or in ``verify``."""
+    return isinstance(record, dict) and all(
+        isinstance(entry, dict) and entry.get("slug") == slug
+        and isinstance(entry.get("title"), str)
+        and isinstance(entry.get("created"), str)
+        and isinstance(entry.get("project"), (str, type(None)))
+        and entry.get("classification") in CLS.TIERS
+        for slug, entry in record.items())
+
+
 def _load(vault: Any) -> dict[str, dict[str, Any]]:
+    path = journal_path(vault)
     try:
-        data = json.loads(journal_path(vault).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        record = durable_journal.load(path)
+        if record is None:
+            return {}
+        if not _is_unsigned_journal(record):
+            durable_journal.verify(record, version=JOURNAL_V)
+    except durable_journal.JournalUnreadable as exc:
+        raise DropJournalUnreadable(
+            f"the deliverables journal at {path} is unreadable ({exc}). It lists "
+            "drops whose anchor note may be missing, so it was kept and no "
+            "deliverable was taken in. Check that each recent deliverable in "
+            "raw/ has its anchor note in brain/, then move the journal away to "
+            "unblock the lane.") from exc
+    return {k: v for k, v in record.items() if k not in ("v", "checksum")}
 
 
 def _store(vault: Any, pending: dict[str, dict[str, Any]]) -> None:
-    from .. import config
-
-    path = journal_path(vault)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    config.secure_file_permissions(path.parent, 0o700)
-    tmp = atomic_temp_path(path)
-    tmp.write_text(json.dumps(pending, indent=2, sort_keys=True), encoding="utf-8")
-    config.secure_file_permissions(tmp, 0o600)
-    tmp.replace(path)
+    if pending:
+        durable_journal.write_best_effort(journal_path(vault), pending, version=JOURNAL_V)
+    else:
+        durable_journal.clear_best_effort(journal_path(vault))
 
 
 def journal_open(vault: Any, slug: str, entry: dict[str, Any]) -> None:
@@ -432,6 +467,8 @@ def recover(core: Any, report: dict[str, Any]) -> None:
     * the anchor already exists — the entry is dropped;
     * otherwise the anchor is written now, or the payload is reported
       ``anchored: false`` with the reason and the entry is KEPT for the next run.
+
+    Raises :class:`DropJournalUnreadable` when the journal cannot be trusted.
     """
     from .. import frontmatter as fm
 
@@ -467,12 +504,31 @@ def recover(core: Any, report: dict[str, Any]) -> None:
         _store(vault, pending)
 
 
+def recover_or_hold(core: Any, report: dict[str, Any],
+                    drops: dict[Path, str | None]) -> dict[Path, str | None]:
+    """:func:`recover` for a drain that also carries unrelated files. Returns
+    the drops this run may take: all, or NONE while the journal is unreadable.
+
+    Stopped BEFORE the claim: each one stays in its folder, under its own tier,
+    and every run names it."""
+    try:
+        recover(core, report)
+    except DropJournalUnreadable as exc:
+        report["skipped"] += [
+            {"file": journal_path(core.vault).name, "failed": True,
+             "reason": f"deliverables_journal_unreadable: {exc}"},
+            *({"file": path.name, "failed": True, **claims.claim_fields(path),
+               "reason": "deliverables_journal_unreadable"} for path in sorted(drops))]
+        return {}
+    return drops
+
+
 def _lane_wrote(fm: Any, note: Path) -> bool:
     """Whether ``note`` is a raw source THIS lane signed — read from its own
     ``provenance.produced_by`` stamp rather than from the journal's say-so, so a
     journal entry can never make the recovery pass anchor somebody else's note."""
     try:
-        meta, _ = fm.parse_text(note.read_text(encoding="utf-8"))
+        meta, _ = fm.parse_text(read_regular_text(note))
     except OSError:
         return False
     return str(meta.get("provenance.produced_by") or "") == PRODUCED_BY

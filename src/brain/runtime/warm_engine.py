@@ -179,7 +179,7 @@ def serve(run: Callable[[list[str]], int], idle_s: float | None = None) -> int:
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not _private_dir_ok(d):
         return 1
-    lock = open(d / "engine.lock", "w")
+    lock = open(d / "engine.lock", "w", encoding="utf-8")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:

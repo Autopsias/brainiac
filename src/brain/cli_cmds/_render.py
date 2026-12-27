@@ -1,8 +1,6 @@
 """Render helpers for the CLI read surfaces (egress footer, variant/explain blocks)."""
 from __future__ import annotations
 
-from typing import Any
-
 def _egress_footer(report: dict) -> str:
     """The `-- N/M surfaced; K withheld` line, plus the elevation hint when the
     gate withheld anything (RET-08). One renderer so every read surface nudges
@@ -259,21 +257,3 @@ def _render_diagnose(diag: dict, report: dict) -> str:
     lines.append(_egress_footer(report))
     lines.append(f"VERDICT: {verdict}")
     return "\n".join(lines)
-
-
-def _capture_rerank_metadata(core: Any, trace: Any | None, args: Any) -> dict[str, Any]:
-    """Small, safe record of the rerank mode used for a captured query."""
-    requested = bool(getattr(args, "rerank", False))
-    applied = bool(getattr(trace, "rerank_applied", False))
-    model = None
-    if applied:
-        cache = getattr(getattr(core, "index", None), "_reranker_cache", None)
-        if isinstance(cache, tuple) and len(cache) == 2:
-            model = getattr(cache[1], "model_id", None) or cache[0]
-    top_n = int(getattr(args, "rerank_top", 0) or 0) if applied else 0
-    return {
-        "requested": requested,
-        "applied": applied,
-        "model": str(model) if model else None,
-        "top_n": top_n,
-    }

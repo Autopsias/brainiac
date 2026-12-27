@@ -79,6 +79,7 @@ _TRUST_ALERT_KEYS = frozenset({
 })
 _CONSENT_ALERT_KEYS = frozenset({
     "exceptions", "quarantine", "backup:consent-required", "update:available",
+    "deliverable-held",
 })
 _INFO_ALERT_KEYS = frozenset({"info", "update:available-info"})
 

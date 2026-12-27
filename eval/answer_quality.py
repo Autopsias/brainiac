@@ -594,7 +594,7 @@ def run_tool_checks(
                     q, fixture, embedder=embedder, disable_decision_support=disable_decision_support
                 )
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 — one crashing probe is recorded as failed; the others still run
             errors[q["id"]] = f"{type(exc).__name__}: {exc}"
             results.append({"id": q["id"], "topic": q["topic"], "passed": False, "failures": [errors[q["id"]]], "observed": {}})
     n_passed = sum(1 for r in results if r["passed"])

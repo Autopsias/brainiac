@@ -96,16 +96,17 @@ def bulk_linked_ids(conn: sqlite3.Connection, vault: Any) -> set[str]:
     from pathlib import Path
 
     from .. import frontmatter as fm
+    from ..notes import _vault_root_id, read_note_text_safe
 
     out: set[str] = set()
+    vault_id = _vault_root_id(Path(vault))
     for nid, path in conn.execute(
             "SELECT id, path FROM notes WHERE zone = 'brain'").fetchall():
         p = Path(str(path or ""))
         if not p.is_absolute():
             p = Path(vault) / str(path or "")
-        try:
-            text = p.read_text(encoding="utf-8")
-        except OSError:
+        text = read_note_text_safe(p, Path(vault), vault_id)
+        if text is None:
             continue
         meta, _body = fm.parse_text(text)
         if meta and str(meta.get(BULK_LINK_KEY) or "").strip():

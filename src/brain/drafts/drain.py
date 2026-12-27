@@ -46,6 +46,7 @@ class DraftDrainRun:
     updated: list[str] = field(default_factory=list)
     skipped: list[dict[str, str]] = field(default_factory=list)
     any_dir: bool = False
+    link_targets: list | None = None  # autolink scan, loaded by the first draft that needs it
 
     def skip(self, draft: Path, reason: str, source_name: str) -> None:
         """Record a fail-closed refusal with its originating queue."""
@@ -343,11 +344,14 @@ def _sanitize_candidate(run: DraftDrainRun, candidate: DraftCandidate) -> bool:
     split = None if candidate.approved else frontmatter.split(content)
     if split is not None:
         frontmatter_block, body = split
+        if run.link_targets is None:
+            run.link_targets = autolink.preload_notes(run.core.vault)
         linked_body, _added = autolink.apply_autolinks(
             body,
             title=candidate.note.title,
             origin=str(candidate.note.meta.get("origin", "")),
             vault=run.core.vault,
+            notes=run.link_targets,
         )
         if linked_body != body:
             content = f"---{frontmatter_block}---{linked_body}"
@@ -551,6 +555,11 @@ def _drain_candidate(
     if not _sign_wal_index_candidate(run, candidate):
         return
     _remove_committed_draft(run, candidate)
+    # A later draft in this batch must be able to link the note just written.
+    if run.link_targets is not None and candidate.rel_path.startswith("brain/"):
+        run.link_targets = autolink.refresh_notes(
+            run.link_targets, run.core.vault / candidate.rel_path, run.core.vault
+        )
 
 
 class DraftDrainService(CoreBound):

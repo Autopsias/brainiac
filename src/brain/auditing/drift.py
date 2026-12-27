@@ -1,6 +1,7 @@
 """Host-private audit drift-disposition triage (INT-02)."""
 from __future__ import annotations
 from ..atomic_temp import write_text_atomic
+from .._support.regular_file import read_regular_text
 
 import json
 from datetime import date
@@ -79,7 +80,7 @@ def migrate_drift_dispositions(vault: Path) -> str | None:
     if dest.exists():
         return None
     try:
-        raw = json.loads(legacy.read_text(encoding="utf-8"))
+        raw = json.loads(read_regular_text(legacy))
     except (OSError, ValueError):
         return None
     records = raw.get("dispositions") if isinstance(raw, dict) else raw

@@ -13,14 +13,15 @@ import shlex
 import subprocess
 import sys
 
+from ._support.isolated_boot import module_argv
 from .maintenance import validate_golden_probe_doc
 
 
 def measure(vault: Path, probes: Path, timeout: int) -> dict:
     """Run the fixed native scorer outside the model's filesystem sandbox."""
-    command = [sys.executable, '-m', 'brain.golden_probe', str(probes),
+    command = [*module_argv('brain.golden_probe'), str(probes),
                '--vault', str(vault), '--brain-cmd',
-               shlex.join([sys.executable, '-m', 'brain.cli'])]
+               shlex.join(module_argv('brain.cli'))]
     result = subprocess.run(command, capture_output=True, text=True,
                             timeout=timeout, stdin=subprocess.DEVNULL)
     document = json.loads(result.stdout)

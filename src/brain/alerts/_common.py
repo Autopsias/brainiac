@@ -7,16 +7,33 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
+import stat
 from pathlib import Path
 from typing import Any
 
 CURRENT_FINDINGS_FILE = "current.json"
+MAX_JSON_BYTES = 1 << 20
 
 
 def _read_json(path: Path) -> Any:
+    """The JSON in a plain file of at most 1 MiB, else None. A link is refused
+    and a pipe never blocks: a VM can plant either on the mount."""
     try:
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh)
+        if os.path.islink(path):  # Windows has no O_NOFOLLOW
+            return None
+        flags = os.O_RDONLY
+        for flag in ("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY", "O_CLOEXEC"):
+            flags |= getattr(os, flag, 0)
+        fd = os.open(path, flags)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            with os.fdopen(fd, "rb", closefd=False) as fh:
+                raw = fh.read(MAX_JSON_BYTES + 1)
+        finally:
+            os.close(fd)
+        return None if len(raw) > MAX_JSON_BYTES else json.loads(raw.decode("utf-8"))
     except Exception:  # fail-open: missing or corrupt feed file reads as no data  # noqa: BLE001 — returns None, so the feed file reads as no data
         return None
 

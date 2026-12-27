@@ -79,8 +79,8 @@ stolen disk without FDE, and OS backups (ADR-0017 §3). The signed-binary Keycha
 ACL that would have prompted a foreign binary was never activated (PW-2).
 
 **Recovery.** The key file is in no Brainiac backup. Keep an offline copy of both
-key files. Without it a restored chain does not verify and encrypted backups
-cannot be decrypted.
+key files. Without the signing key, restore refuses a backup that carries a signed
+history; without the encryption key, encrypted backups cannot be decrypted.
 
 **OS backups.** Time Machine, Windows File History and Linux home backups copy the
 key folder as plain files; `brain keystore status` reports whether the folder is

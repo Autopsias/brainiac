@@ -13,6 +13,7 @@ from typing import Any
 
 from .. import frontmatter
 from .._support.containment import contained_in
+from .._support.regular_file import read_regular_text
 
 REVIEW_RELEVANCE_ENV = "BRAIN_REVIEW_RELEVANCE_DISABLED"
 RELATION_RANK: dict[str, int] = {
@@ -517,7 +518,7 @@ def _read_note_safe(
             cache[path_str] = ({}, "")
             return {}, ""
     try:
-        meta, body = frontmatter.parse_text(p.read_text(encoding="utf-8", errors="replace"))
+        meta, body = frontmatter.parse_text(read_regular_text(p, errors="replace"))
     except OSError:
         meta, body = {}, ""
     cache[path_str] = (meta if isinstance(meta, dict) else {}, body)

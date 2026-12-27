@@ -103,8 +103,10 @@ def _provider_limits_from_args(args) -> dict[str, int] | None:
 
 
 def _redact_inaccessible_receipt_ids(res: dict, vault: Path, principal, core) -> None:
-    """Remove any receipt identifier the caller's principal is not authorized to read."""
-    from ..ingest.receipt_store import is_receipt_accessible
+    """Remove any receipt identifier the caller's principal is not authorized to read,
+    and the level and project in the path of a deliverable held above its cap."""
+    from .. import classification as cls
+    from ..ingest.receipt_store import is_receipt_accessible, normalize_principal
 
     for bucket in (
         "processed",
@@ -119,6 +121,12 @@ def _redact_inaccessible_receipt_ids(res: dict, vault: Path, principal, core) ->
         if not isinstance(items, list):
             continue
         for entry in items:
+            if isinstance(entry, dict) and "held" in entry:
+                caller = normalize_principal(principal)
+                level = entry["held"].split("/")[2]
+                if caller is None or cls.rank(level) > cls.rank(caller["max_tier"]):
+                    entry["held"] = "inbox/_held"
+                    entry.pop("remedy", None)
             if isinstance(entry, dict) and "receipt_id" in entry:
                 rid = entry.get("receipt_id")
                 if not (rid and is_receipt_accessible(vault, str(rid), principal, core=core)):

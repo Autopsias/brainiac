@@ -8,6 +8,7 @@ import sys
 import time
 
 from .. import frontmatter
+from .._support.regular_file import open_regular
 from ._settings import _today
 from .protocols import HostBound
 
@@ -176,7 +177,7 @@ class ZoneService(HostBound):
             return cache[key] or zone_col
         source_zone: str | None = None
         try:
-            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            with open_regular(path, "r", encoding="utf-8", errors="replace") as fh:
                 head = fh.read(2048)
             if head.startswith("---"):
                 parts = frontmatter.split(head)

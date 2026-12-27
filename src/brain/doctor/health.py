@@ -9,6 +9,7 @@ from ._common import (
     NOT_DETECTABLE as NOT_DETECTABLE,
     STALE as STALE,
     UNMANAGED as UNMANAGED,
+    WARN as WARN,
     UNKNOWN as UNKNOWN,
     _read_json as _read_json,
     _row as _row,
@@ -337,10 +338,14 @@ def check_quarantine(vault: Path) -> dict:
     A quarantined file is not in the vault and is not retrievable, and until
     2026-08-17 nothing said so within the month it happened. Any live item
     gates this row; anything filed under a hand-triaged ``_resolved/`` subtree
-    is a decision already taken and is reported separately, never as debt."""
+    is a decision already taken and is reported separately, never as debt.
+    A held deliverable (``inbox/_held/``) is shown without its project name and never
+    fails the report: the ``deliverable-held`` alert asks the owner, and the counts
+    must match an older engine's (``update.components.only_existing_vault_warnings``)."""
     surface = "Quarantined drops (dropped in, not ingested)"
     qdir = Path(vault) / "inbox" / "_quarantine"
-    if not qdir.is_dir():
+    held_dir = Path(vault) / "inbox" / "_held"
+    if not qdir.is_dir() and not held_dir.is_dir():
         return _row(surface, CURRENT, "nothing quarantined", raw={"live": 0})
     live: dict[str, int] = {}
     resolved = 0
@@ -354,6 +359,8 @@ def check_quarantine(vault: Path) -> dict:
                 resolved += 1
                 continue
             live[f.relative_to(qdir).parts[0]] = live.get(f.relative_to(qdir).parts[0], 0) + 1
+        held = sum(f.is_file() and f.name != ".DS_Store" and not f.name.endswith(".reason.txt")
+                   for f in held_dir.rglob("*"))
     except OSError as exc:
         return _row(surface, UNKNOWN, f"could not read {qdir}: {exc}")
     total = sum(live.values())
@@ -361,6 +368,13 @@ def check_quarantine(vault: Path) -> dict:
         "live": total, "by_reason": live, "triaged": resolved,
         "care_class": "consent_required" if total else ("informational" if resolved else "silent"),
     }
+    held_text = f"{held} held deliverable(s) in `vault/inbox/_held/`"
+    held_fix = ("a held deliverable is in `vault/inbox/_held/`: fix the cause and drop it again "
+                "into the `inbox/_deliverables/` folder that its .reason.txt names, never into "
+                "`inbox/`")
+    if not total and held:
+        return _row(surface, WARN, held_text, remediation=held_fix,
+                    raw={**raw, "held": held, "care_class": "consent_required"})
     if not total:
         detail = "nothing quarantined"
         if resolved:
@@ -368,12 +382,15 @@ def check_quarantine(vault: Path) -> dict:
         return _row(surface, CURRENT, detail, raw=raw)
     parts = ", ".join(f"{n}x {r}" for r, n in sorted(live.items(), key=lambda kv: -kv[1]))
     hints = [f"`{r}`: {_RECOVERABLE_BUCKETS[r]}" for r in live if r in _RECOVERABLE_BUCKETS]
+    fixes = ["inspect `vault/inbox/_quarantine/` and its .reason.txt sidecars, fix the cause "
+             "while keeping originals intact, then move each file back to `inbox/` and run "
+             "`brain sync`"]
+    if held:
+        parts += f"; also {held_text}"
+        fixes.append(held_fix)
     return _row(surface, STALE,
                 f"{total} dropped file(s) never reached the vault — {parts}",
-                remediation=("; ".join(hints) + "; " if hints else "")
-                            + "inspect `vault/inbox/_quarantine/` and its .reason.txt sidecars, "
-                              "fix the cause while keeping originals intact, then move each file "
-                              "back to `inbox/` and run `brain sync`; confirm with `brain doctor`",
+                remediation="; ".join([*hints, *fixes]) + "; confirm with `brain doctor`",
                 raw=raw)
 
 

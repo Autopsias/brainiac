@@ -10,6 +10,7 @@ from ._shared import (
     vault_writer_lock,
 )
 from .._support.core_protocols import CoreBound
+from .._support.regular_file import read_regular_text
 
 
 class SupersessionTransactionService(CoreBound):
@@ -171,8 +172,8 @@ class SupersessionTransactionService(CoreBound):
             raise ValueError(f"supersede: new note not found: {new_id}")
 
         old_path, new_path = Path(old_row["path"]), Path(new_row["path"])
-        old_before = old_path.read_text(encoding="utf-8")
-        new_before = new_path.read_text(encoding="utf-8")
+        old_before = read_regular_text(old_path)
+        new_before = read_regular_text(new_path)
         old_meta, _ = frontmatter.parse_text(old_before)
         new_meta, _ = frontmatter.parse_text(new_before)
 
@@ -320,8 +321,8 @@ class SupersessionTransactionService(CoreBound):
             raise ValueError(f"unsupersede: new note not found: {new_id}")
 
         old_path, new_path = Path(old_row["path"]), Path(new_row["path"])
-        old_before = old_path.read_text(encoding="utf-8")
-        new_before = new_path.read_text(encoding="utf-8")
+        old_before = read_regular_text(old_path)
+        new_before = read_regular_text(new_path)
         old_meta, _ = frontmatter.parse_text(old_before)
         new_meta, _ = frontmatter.parse_text(new_before)
 

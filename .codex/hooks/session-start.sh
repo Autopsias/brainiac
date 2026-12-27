@@ -68,7 +68,7 @@ if [ -z "$FENCE_MARKER" ]; then
 fi
 
 # --- sanitize the handoff head (untrusted content -> quoted data) ----------
-SANITIZED=$(python3 - "$HANDOFF" "$FENCE_MARKER" <<'PYEOF'
+SANITIZED=$(python3 -I - "$HANDOFF" "$FENCE_MARKER" <<'PYEOF'
 import re
 import sys
 
@@ -115,7 +115,7 @@ fi
 # when it is registered: in the framework repo it is a sample vault with no
 # job, so one hand-run `brain maintain` (2026-12-12) made every session here
 # say STALE-NIGHTLY while the real vaults ran daily (field 2026-12-18).
-STALE=$(python3 - "$VAULT_DIR" "${BRAIN_VAULT:+explicit}" <<'PYEOF'
+STALE=$(python3 -I - "$VAULT_DIR" "${BRAIN_VAULT:+explicit}" <<'PYEOF'
 import datetime
 import json
 import os
@@ -191,7 +191,7 @@ PYEOF
 # a model reading vault content, so they stay out of the injected context — the
 # session stages them interactively via AskUserQuestion, per EXC-03). These are
 # actionable harness lines, not untrusted vault data.
-PUSH=$(python3 - "$VAULT_DIR" <<'PYEOF'
+PUSH=$(python3 -I - "$VAULT_DIR" <<'PYEOF'
 import glob
 import json
 import os
@@ -437,7 +437,7 @@ fi
 # fences, stale-nightly, merge-gate lines, the omission pointer and the
 # engine-feedback notices; then git log and alert lines at whole lines; the rest
 # (minus a 500-character margin) goes to the handoff, cut at a line end.
-CAPPED=$(python3 - "$FENCE_MARKER" "$HANDOFF" "${BRAIN_HOOK_CONTEXT_LIMIT:-10000}" "$HANDOFF_SHOWN" 3<<<"$CONTEXT" <<'PYEOF'
+CAPPED=$(python3 -I - "$FENCE_MARKER" "$HANDOFF" "${BRAIN_HOOK_CONTEXT_LIMIT:-10000}" "$HANDOFF_SHOWN" 3<<<"$CONTEXT" <<'PYEOF'
 import os
 import re
 import sys

@@ -25,7 +25,7 @@
 # number current anyway: gitleaks' own -i is still line-exact.
 src/brain/embed.py:generic-api-key:144
 # Plan 3 s06 moved the same line, unchanged, to retrieval/embed.py.
-src/brain/retrieval/embed.py:generic-api-key:144
+src/brain/retrieval/embed.py:generic-api-key:74
 
 # tests/test_cos_sheet_questions.py — three parametrize rows that pass a made-up
 # interview question key to a validator. Test data, not a credential; the rule
@@ -64,4 +64,41 @@ c10e27ec39e8216cf5920f7377edec801f9d6096:src/brain/embed.py:generic-api-key:142
 # - tools/export_cleanroom.py:168 — tuple of the two key file names.
 CONTEXT.md:generic-api-key:437
 tests/test_keystore_review.py:generic-api-key:34
-tools/export_cleanroom.py:generic-api-key:168
+tools/export_cleanroom.py:generic-api-key:177
+
+# Owner decision A1 (2026-12-25): false alarms. Release manifest in 11 public release commits.
+# 110 values are SHA-256 fingerprints of key-named source files (each checked against the file hash).
+17c886ddfae3a5d97eddfcdcc1fd7756945aa7ce:src/brain/_assets/workspace-release.json:generic-api-key:1
+36334212613a5efdc82c4edac8f894aa76a8ee9b:src/brain/_assets/workspace-release.json:generic-api-key:1
+3703d8f249102a1125b3c58e749c05e336e5225d:src/brain/_assets/workspace-release.json:generic-api-key:1
+39224689bb40d934a33ddf64229252b9e081b3c5:src/brain/_assets/workspace-release.json:generic-api-key:1
+54d9021192717d66be2c761e37036f04c97259eb:src/brain/_assets/workspace-release.json:generic-api-key:1
+6793dfa4c089bb61c7dfe534020b43f8d40a1b3b:src/brain/_assets/workspace-release.json:generic-api-key:1
+7e9cc84c9a937ba3c2eb00696b7c3eb118a24f09:src/brain/_assets/workspace-release.json:generic-api-key:1
+a624e418ca4764cff9dc2513ca3ebbe9578e7368:src/brain/_assets/workspace-release.json:generic-api-key:1
+f1063e531c8d31638e2b361a5aadab3f10d0cc8e:src/brain/_assets/workspace-release.json:generic-api-key:1
+fc1fdde551a445f8b109053a98e3b1f50488ed67:src/brain/_assets/workspace-release.json:generic-api-key:1
+fde7f7122c4d8e3d58dbb72d7869f88d9ed93006:src/brain/_assets/workspace-release.json:generic-api-key:1
+
+# Owner decision A1 (2026-12-25): false alarms. Older commits of the embed.py docstring
+# and of the synthetic test constant in test_keystore_review.py (same lines as the pins above).
+434972758faaa73b61ab5165a2c5145bcc23a21f:src/brain/retrieval/embed.py:generic-api-key:140
+649661262218c3dc6fc094406c3aa87611213ad3:src/brain/retrieval/embed.py:generic-api-key:74
+d13a3886d710b4bada3f574b9889dc6cec7d3c00:tests/test_keystore_review.py:generic-api-key:31
+
+# Owner decision A1 (2026-12-25): false alarms. Test data in test_ingest_tier_conflicts_hardening.py
+# (commit 98a264f). Accepted by the owner without reading the values.
+98a264f94e62835e2bfb17a9e86b13c3f0449a3c:tests/test_ingest_tier_conflicts_hardening.py:generic-api-key:24
+98a264f94e62835e2bfb17a9e86b13c3f0449a3c:tests/test_ingest_tier_conflicts_hardening.py:generic-api-key:27
+
+# Owner decision A1 (2026-12-25): false alarms. Ignored build copies (build/lib and __pycache__)
+# of the embed.py docstring line pinned above.
+build/lib/brain/retrieval/embed.py:generic-api-key:74
+src/brain/retrieval/__pycache__/embed.cpython-312.pyc:generic-api-key:39
+src/brain/retrieval/__pycache__/embed.cpython-313.pyc:generic-api-key:40
+src/brain/retrieval/__pycache__/embed.cpython-315.pyc:generic-api-key:46
+
+# Owner decision A1 (2026-12-25): false alarms. Older commits of the tuple of key file names in
+# tools/export_cleanroom.py (line 168 then; now 177). The old line 168 pin hid these; the same lines stay hidden.
+3effad5d3358a887020482314aeea172b6c234a6:tools/export_cleanroom.py:generic-api-key:168
+2eb11863039a21a7a453a97e963a37337842c878:tools/export_cleanroom.py:generic-api-key:168

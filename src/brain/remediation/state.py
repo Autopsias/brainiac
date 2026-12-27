@@ -190,7 +190,7 @@ def record_owner_answer(
         if row.get("answered_at") is not None and recorded.get("answered_at") != row.get("answered_at"):
             return False
         return True
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 — an answer we cannot read back is not recorded
         return False
 
 
@@ -223,17 +223,6 @@ def owner_decisions(vault: str | os.PathLike[str]) -> dict[str, dict[str, Any]]:
             # this vault's owner questions with another vault's decisions.
             out[str(row["key"])] = row
     return out
-
-
-def decided_question_keys(vault: str | os.PathLike[str]) -> set[str]:
-    """Membership only: which questions have an answer, never WHICH answer.
-
-    Derived from :func:`owner_decisions` so there is ONE parse of the ledger.
-    Nothing in ``src/brain`` may call this — a consumer that reads keys and
-    ignores values is the defect above, and
-    ``tests/test_inbox_conversion.py::test_no_engine_module_reads_the_answers_ledger_key_only``
-    fails on the next one."""
-    return set(owner_decisions(vault))
 
 
 # ---------------------------------------------------------------------------

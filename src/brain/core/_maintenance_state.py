@@ -11,6 +11,7 @@ from ._shared import (
     vault_writer_lock,
 )
 from .._support.core_protocols import CoreBound
+from .._support.regular_file import read_regular_text
 
 _INBOX_THREAD_LOCK = threading.RLock()
 
@@ -63,7 +64,8 @@ class MaintenanceStateService(CoreBound):
                 and existing.get("host") == info["host"]
                 and info["started"] - started <= 24 * 3600):
             expired = False
-        if expired or dead:
+        # No runner makes a FIFO here; kept, it would skip every later run.
+        if expired or dead or lock_path.is_fifo():
             lock_path.unlink(missing_ok=True)
             return self._host._acquire_maintain_lock(lock_path, stale_after_seconds=stale_after_seconds)
         return None
@@ -79,7 +81,7 @@ class MaintenanceStateService(CoreBound):
         import json as _json
 
         try:
-            return _json.loads(lock_path.read_text(encoding="utf-8"))
+            return _json.loads(read_regular_text(lock_path))
         except (OSError, ValueError):
             return {}
     def _release_maintain_lock(self, lock_path: Path) -> None:

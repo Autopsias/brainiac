@@ -31,7 +31,7 @@ def _run_inbox(args, ctx) -> int:
                     metric="user_decisions",
                     count=1,
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 — filter-count telemetry must never fail a recorded answer
                 pass
         if args.json:
             _emit({"answered": matched, "key": args.answer}, True)

@@ -67,7 +67,8 @@ def _try_take(paths: list[Path]) -> int | None:
         # so a slot file another account can open could be held forever.
         fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
-            os.fchmod(fd, 0o600)  # tighten a 0o644 file an older release made
+            if hasattr(os, "fchmod"):  # absent on Windows
+                os.fchmod(fd, 0o600)  # tighten a 0o644 file an older release made
         except OSError:
             os.close(fd)  # not ours: raise to _acquire, which fails open, never "busy"
             raise

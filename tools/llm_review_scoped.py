@@ -67,6 +67,8 @@ _KNOWN_SEVERITIES = {"blocker", "critical", "high", "medium", "low",
 _BUNDLED = Path.home() / ".claude" / "skills" / "plan-execute" / "scripts" / "llm_review_gate.py"
 
 _JSON_FENCE = re.compile(r"```(?:json)?\s*(\[.*?\])\s*```", re.S)
+#: One row of the gate's "open prior findings" list (`llm_review_ledger.open_priors_block`).
+_OPEN_PRIOR = re.compile(r"^  - \S+  (.+?)  \[(.*?)\]  (.*)$", re.M)
 
 
 def _bundled_path() -> Path | None:
@@ -206,6 +208,14 @@ def main(argv=None) -> int:
               "unreadable verdict is never a pass.", file=sys.stderr)
         return INDETERMINATE
 
+    # The gate also fails on a prior the reviewer did not mention. That prior is only
+    # in the gate's own list, so read it from there.
+    found = found + [{"file": m[1], "severity": m[2], "summary": m[3]}
+                     for m in _OPEN_PRIOR.finditer(combined)]
+    # A "prior: fixed" entry without a severity confirms a repair. When nothing else
+    # explains the gate's failure, keep it and fail CLOSED.
+    found = [f for f in found if f.get("severity")
+             or str(f.get("prior", "")).lower() != "fixed"] or found
     blocking = [f for f in found if _blocks(f.get("severity"))]
     advisory = [f for f in found if f not in blocking]
 

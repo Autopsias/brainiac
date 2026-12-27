@@ -8,10 +8,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import TYPE_CHECKING
 import zipfile
 
+if TYPE_CHECKING:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-_SESSION_SIGNERS: dict[str, object] = {}
+
+_SESSION_SIGNERS: dict[str, Ed25519PrivateKey] = {}
 
 
 def files(root):
@@ -72,17 +76,17 @@ def sign_archive(path, members, version):
     return record
 
 
-def _resolve_wheel_binding_signer(manifest_digest: str, trusted_pub: str, signer: object | None) -> object:
+def _resolve_wheel_binding_signer(manifest_digest: str, trusted_pub: str, signer: Ed25519PrivateKey | None) -> Ed25519PrivateKey:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from tools.check_dependency_updates import ManifestError
 
     if signer is not None:
-        if signer.public_key().public_bytes_raw().hex() != trusted_pub:  # type: ignore[attr-defined]
+        if signer.public_key().public_bytes_raw().hex() != trusted_pub:
             raise ManifestError("Release signing key does not match trusted public key")
         return signer
     session_signer = _SESSION_SIGNERS.get(manifest_digest)
     if session_signer is not None:
-        if session_signer.public_key().public_bytes_raw().hex() != trusted_pub:  # type: ignore[attr-defined]
+        if session_signer.public_key().public_bytes_raw().hex() != trusted_pub:
             raise ManifestError("Release signing key does not match trusted public key")
         return session_signer
     # Resumed publish from an immutable cached signed manifest in a new process:
@@ -136,7 +140,7 @@ def verify_wheel(wheel, export, version, *, signer=None):
     manifest_digest = hashlib.sha256(dep_bytes).hexdigest()
     binding_signer = _resolve_wheel_binding_signer(manifest_digest, trusted_pub, signer)
     binding = create_release_binding(
-        Path(wheel), dep_manifest, version, signer=binding_signer, manifest_public_key=trusted_pub,  # type: ignore[arg-type]
+        Path(wheel), dep_manifest, version, signer=binding_signer, manifest_public_key=trusted_pub,
     )
     verify_release_binding(binding, Path(wheel), dep_record, version, trusted_public_key=binding["public_key"])
     (export_path.parent / BINDING_FILENAME).write_text(

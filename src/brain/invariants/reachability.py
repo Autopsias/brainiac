@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .._support.regular_file import read_regular_text
+
 REACHABILITY_GLOB_ENV = "BRAIN_INVARIANTS_REACHABILITY_GLOB"
 
 
@@ -41,7 +43,7 @@ def unreachable_gold(vault: Path) -> dict[str, Any]:
                 "generated": None, "age_days": None, "labels": None}
     newest = max(candidates, key=lambda p: p.stat().st_mtime)
     try:
-        data = json.loads(newest.read_text(encoding="utf-8"))
+        data = json.loads(read_regular_text(newest))
         labels = data.get("labels") or []
         unreachable = 0
         # F1 (2026-08-18): one flat number conflated three populations, so

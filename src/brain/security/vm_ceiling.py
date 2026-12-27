@@ -31,6 +31,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .._support.regular_file import read_regular_text
+
 SCHEMA = 1
 SIGNED_FILENAME = "vm-egress-tier.signed"
 
@@ -97,7 +99,7 @@ def resolved_ceiling(vault: Path | None = None) -> tuple[str, str]:
         return (_cls.VM_DEFAULT_MAX_TIER,
                 f"no pinned anchor ({PINNED_FILENAME}) — workspace never staged")
     try:
-        raw = json.loads(signed_path(vault).read_text(encoding="utf-8"))
+        raw = json.loads(read_regular_text(signed_path(vault)))
     except (OSError, ValueError):
         return _cls.VM_DEFAULT_MAX_TIER, "no readable signed ceiling"
     if not isinstance(raw, dict) or raw.get("schema_version") != SCHEMA:

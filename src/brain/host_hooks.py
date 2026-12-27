@@ -15,6 +15,7 @@ Security gates (fail-closed BEFORE importing any plugin module):
 """
 from __future__ import annotations
 
+import functools
 import importlib.metadata
 import json
 import logging
@@ -235,12 +236,25 @@ def _discover_entry_points() -> list[Any]:
     ``importlib.metadata.entry_points()``, because ``entry_points()`` wraps
     ``distributions()`` in ``_unique()`` which silently hides a second
     distribution sharing the same normalized name.
+
+    Cached for the life of the process (only this scan; the allowlist is read
+    on every load), so a long-lived process such as the MCP server does not see
+    a provider installed later until it restarts. A failed scan is not cached.
     """
-    out: list[Any] = []
-    for dist in importlib.metadata.distributions():
-        for ep in dist.entry_points.select(group=ENTRY_POINT_GROUP):
-            out.append(ep)
-    return out
+    return list(_scan_entry_points(importlib.metadata.distributions))
+
+
+@functools.lru_cache(maxsize=1)
+def _scan_entry_points(distributions: Any) -> tuple[Any, ...]:
+    return tuple(
+        ep for dist in distributions()
+        for ep in dist.entry_points.select(group=ENTRY_POINT_GROUP)
+    )
+
+
+def reset_discovery_cache() -> None:
+    """Forget the scanned entry points (tests)."""
+    _scan_entry_points.cache_clear()
 
 
 def _ep_dist_name(ep: Any) -> str:

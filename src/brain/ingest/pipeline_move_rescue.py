@@ -8,15 +8,11 @@ import shutil
 import stat
 from pathlib import Path
 
+from .._support.containment import DIR_FLAGS as _DIR_FLAGS
+
 
 class UnsafeVaultDir(OSError):
     """A vault-internal directory is a symlink; ingest refuses to write through it."""
-
-
-# Search-only (O_SEARCH, macOS; O_PATH, Linux), as the by-path calls needed. Elsewhere
-# O_RDONLY also needs the read bit, so a write+search-only directory is refused there.
-_DIR_FLAGS = (getattr(os, "O_SEARCH", None) or getattr(os, "O_PATH", os.O_RDONLY)) | getattr(
-    os, "O_DIRECTORY", 0)
 
 
 def _open_dir_nofollow(parent_fd: int, name: str, create: bool = True) -> int:
@@ -64,7 +60,8 @@ def _copy_then_unlink(src: Path, name: Path, dir_fd: int, failure: OSError) -> N
             with os.fdopen(out_fd, "wb") as out, os.fdopen(src_fd, "rb", closefd=False) as fh:
                 shutil.copyfileobj(fh, out)
                 out.flush()  # the times are set last, or the closing flush would move them
-                os.fchmod(out.fileno(), stat.S_IMODE(st.st_mode))
+                if hasattr(os, "fchmod"):  # absent on Windows
+                    os.fchmod(out.fileno(), stat.S_IMODE(st.st_mode))
                 os.utime(out.fileno(), ns=(st.st_atime_ns, st.st_mtime_ns))
         except BaseException:
             with contextlib.suppress(FileNotFoundError):

@@ -12,6 +12,9 @@ import json
 import re
 from typing import Any
 
+from .._support.regular_file import read_regular_text
+from ..atomic_temp import write_text_atomic
+
 from .graphreport_sections import (
     _connected_components_list,
     _MISMATCH_LOW,
@@ -88,7 +91,7 @@ def build_payload(core: Any, *, today: datetime.date | None = None) -> dict[str,
 
     graph_path = config.graph_json_path(core.vault)
     try:
-        graph = json.loads(graph_path.read_text(encoding="utf-8"))
+        graph = json.loads(read_regular_text(graph_path))
     except (OSError, ValueError):
         graph = {}
     graph_generation = graph.get("generation")
@@ -172,7 +175,7 @@ def generate_graph_report(
     out_dir = config.graph_dir(core.vault)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "graph-explorer.html"
-    path.write_text(html_text, encoding="utf-8")
+    write_text_atomic(path, html_text)
     return {
         "path": str(path),
         "graph_generation": payload["graph_generation"],

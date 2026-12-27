@@ -16,6 +16,7 @@ import asyncio
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 
 def expected_tools() -> set[str]:
@@ -101,7 +102,7 @@ async def main() -> int:
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             init_result = await session.initialize()
-            server_info = (
+            server_info: Any = (
                 getattr(init_result, "server_info", None)
                 or getattr(init_result, "serverInfo", None)
             )

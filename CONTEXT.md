@@ -287,6 +287,19 @@ allowlist. New provenance facts (sender, sent date, conversation id, subject) ar
 as **sibling flat dotted keys**, never as a nested block. This distinction caused a real
 plan-design error on 2026-07-30 (a session premised on "extend the mapping").
 
+**Draft drain** — the hourly host job (`draft_drain.py`, run by `brain maintain`) that reads
+the drafts an untrusted leg (the Cowork VM, the weekly synthesis) left in
+`.brain/capture-inbox/` and signs and files them through the audited write path. A draft it
+refuses STAYS in the inbox and is refused again every hour; the stuck-draft alert reports
+it after 48 h. _Avoid_: *capture sync*, *draft import*.
+
+**Symlinked note** — a `.md` path in the vault that is a symbolic link, or that sits under a
+linked directory. "Copies, never symlinks" is the rule for the deliverables SHELF only
+(AGENTS.md); a note may be a link. What a reader must refuse is a note whose OPENED file is not
+regular, lies outside the vault, or lies in an excluded tree (`.brain/`, `inbox/`, `overlay/`,
+`cos-ops/`, `raw/originals/`). Decide that on the real path of the open descriptor, never by
+resolving the name first, because the VM can swap a link or a parent directory in between.
+
 **Pattern vs category** — two independent graduation keys in the auto-capture gate.
 *Pattern* is the existing opaque per-extraction-pattern string (`pattern_stats`,
 `autocap-config.json` `patterns`); *category* is the owner-facing ingest taxonomy label
@@ -446,6 +459,31 @@ in unmanaged mode an env value or key command still comes first (A1).
 
 **Managed mode** — an install where only the key file can provide a key
 (`$BRAIN_MANAGED=1`); env and command sources are ignored.
+
+## Today and Action folders
+
+Added 2026-11-22 (plan `today-from-action-2026-11-22`), because the first Today build took
+its threads from the Inbox, and the owner corrected that.
+
+**Action folder** — the owner's own to-do folder in Outlook: threads he must act on. The night
+learns its id only from a move he made himself. _Avoid_: *backlog*, *queue*.
+
+**Today folder** — at most 5 threads from the Action folder that the owner deals with first.
+It is a prioritization of the Action folder, never of the Inbox.
+
+**Pick** — a thread a run (the night or a daytime refresh) moved from Action into Today. A
+thread the owner put in Today himself is not a pick, and no run moves it.
+
+**Route** — one of the four folder moves the mutation lane accepts for these folders:
+*park* (Inbox to Action), *in* (Action to Today), *back* (Today to Action), *done* (Today to
+Archive). Every undo row names its route, so the undo returns the thread to its source. _Avoid_:
+*hold* for a park move: a hold is a label on a conversation, not a move.
+
+**Rest** — the 7 days in which a pick that left Today by any way except *done* cannot be picked
+again.
+
+**Owner action** — a folder change or a reply that the owner made, read from the difference
+between two runs' folder records. A move that any run or undo made is never an owner action.
 
 ## Public product
 

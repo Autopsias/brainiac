@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 from . import config
 from ._support.containment import contained_in
+from ._support.regular_file import read_regular_text
 from .atomic_temp import atomic_temp_path
 
 SCHEMA = "brain-interview/1"
@@ -113,6 +114,8 @@ def _load(p: Path) -> dict[str, Any]:
         return empty_state()
     base = empty_state()
     base.update({k: d.get(k, v) for k, v in base.items()})
+    if not isinstance(base["applied"], list):  # damaged entries stay: they can hold the owner's words
+        base["applied"] = []
     for extra in ("held_back_reviews", "tension_cursor"):
         if extra in d:
             base[extra] = d[extra]
@@ -327,7 +330,7 @@ def note_excerpt(vault: Any, path: str, n: int = 600) -> str:
     if not any(contained_in(target, Path(vault) / z) for z in ("brain", "raw")):
         return ""
     try:
-        text = target.read_text(encoding="utf-8")
+        text = read_regular_text(target)
     except (OSError, UnicodeDecodeError):
         return ""
     text = _FRONTMATTER_RE.sub("", text, count=1)

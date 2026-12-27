@@ -41,6 +41,7 @@ import concurrent.futures
 import contextvars
 import os
 import sys
+import time
 from typing import Any, Protocol, Sequence, runtime_checkable
 
 from . import search_deadline
@@ -197,7 +198,7 @@ def clamp_rerank_top(n: int) -> int:
     return max(RERANK_TOP_MIN, min(RERANK_TOP_MAX, n))
 
 
-def rerank_timeout_seconds() -> float:
+def rerank_timeout_seconds(passages: int = RERANK_TOP_DEFAULT) -> float:
     """Per-call wall-clock BUDGET FOR THE CALLER, not the compute (BR-03
     circuit breaker). An ONNX forward pass cannot be interrupted mid-call, so
     a caller that times out here has NOT stopped the reranker -- the worker
@@ -217,7 +218,10 @@ def rerank_timeout_seconds() -> float:
     path. (It emphatically was NOT a safety valve at window 50, where 85% of
     the same queries blew it and silently fell back to the bare ordering.
     That is the defect the window ruling fixed, not this constant.) A
-    wider candidate pass would need this raised with it. Override via ``$BRAIN_RERANK_TIMEOUT_S``."""
+    wider pass needs more, so above 20 passages the default grows in
+    proportion (75s at 50, the one pass of a fused fan-out). An explicit
+    ``$BRAIN_RERANK_TIMEOUT_S`` is used exactly. An open search deadline still
+    caps either value (``_effective_rerank_timeout``)."""
     raw = os.environ.get("BRAIN_RERANK_TIMEOUT_S")
     if raw:
         try:
@@ -226,7 +230,7 @@ def rerank_timeout_seconds() -> float:
                 return v
         except ValueError:
             pass
-    return 30.0
+    return 30.0 * max(1.0, passages / RERANK_TOP_DEFAULT)
 
 
 _FileStamp = tuple[int, int, int, int, int]
@@ -243,6 +247,15 @@ def _stat_stamp(path: str) -> _FileStamp | None:
         return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
     except OSError:
         return None
+
+
+def _is_settled(stamp: _FileStamp | None) -> bool:
+    """True when an unchanged stamp proves unchanged bytes, so content may be cached."""
+    # Windows st_ctime is the creation time: a same-size rewrite can keep the stamp.
+    # A file touched in the last 2 s can change again within one timestamp tick.
+    if stamp is None or sys.platform == "win32":
+        return False
+    return time.time_ns() - max(stamp[3], stamp[4]) >= 2_000_000_000
 
 
 def _files_stamp(onnx_path: str, base: str) -> _SessionStamp:
@@ -478,9 +491,9 @@ def _get_rerank_executor(index: Any) -> concurrent.futures.ThreadPoolExecutor:
 
 
 def _effective_rerank_timeout(
-    index: Any, reranker: Any, warn_on_failure: bool
+    index: Any, reranker: Any, warn_on_failure: bool, passages: int
 ) -> float | None:
-    timeout = rerank_timeout_seconds()
+    timeout = rerank_timeout_seconds(passages)
     left = search_deadline.remaining()
     if left is not None and left <= 0:
         search_deadline.mark_hit()
@@ -507,7 +520,7 @@ def run_reranker_bounded(
         return None, "unavailable"
     if not passages:
         return [], "applied"
-    timeout = _effective_rerank_timeout(index, reranker, warn_on_failure)
+    timeout = _effective_rerank_timeout(index, reranker, warn_on_failure, len(passages))
     if timeout is None:
         return None, "timeout"
     executor = _get_rerank_executor(index)

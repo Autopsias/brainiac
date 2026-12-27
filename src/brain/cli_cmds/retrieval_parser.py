@@ -30,7 +30,7 @@ def _add_search(sub, name: str, help_text: str) -> None:
         "--rerank-top",
         type=int,
         default=RERANK_TOP_DEFAULT,
-        help="rerank window, clamped to 10-50 (default: 20 — a wider window costs strongly super-linearly, see eval/FOLLOWUPS.md #6)",
+        help="rerank window, clamped to 10-50 (default: 20 — a wider window costs strongly super-linearly, see eval/FOLLOWUPS.md #6); not used when --variant runs the fused rerank",
     )
     sp.add_argument(
         "--rerank-gate",

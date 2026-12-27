@@ -10,6 +10,9 @@ Security invariants preserved:
 - The environment is NOT an input: ``BRAIN_BIN``, ``BRAINIAC_EGRESS_GUARD``,
   ``BRAIN_OVERLAY_DIR``, ``BRAIN_EGRESS_TERM_MIN_TIER``, and ``BRAIN_VAULT``
   are ignored and scrubbed before invoking the pinned ``brain`` engine.
+- When the pinned engine is this environment's own ``brain`` script, a small
+  text is checked in this process (same scrubbed environment and time limit);
+  only an allow is decided here, a refusal is re-run in the child process.
 - Sidecar pins (``.engine`` and ``.registry``) fail closed when present and
   malformed/broken; absent pins degrade to documented allow-when-unconfigured.
 - ``Read``, ``Grep``, and ``Glob`` are RECORD-ONLY: they update the per-session
@@ -31,6 +34,7 @@ import sys
 import time
 from typing import Any
 
+from ._egress._common import _TOO_MANY_PATHS, ShellAnalysis
 from ._egress.paths import (
     check_control_files,
     extract_path_candidates,
@@ -73,6 +77,13 @@ ATTACHMENT_DEADLINE_S = 1.8
 #: healthy check passed 3 s and refused real tool calls (21 in 8 days).
 HOOK_BUDGET_S = 12.0
 POLICY_CHECK_TIMEOUT_S = 10.0
+#: What the watchdog of :func:`main` allows on top of ``HOOK_BUDGET_S``.
+WATCHDOG_GRACE_S = 1.0
+
+#: Largest text checked in this process. A long regex match holds the
+#: interpreter lock, so the thread time limit cannot stop it; larger text goes
+#: to the child process, which can be killed.
+INPROCESS_MAX_TEXT_CHARS = 32 * 1024
 
 _RECOVERY_HINT = (
     "  If this is the engine broken rather than a real refusal, the recovery "
@@ -101,11 +112,14 @@ def _fail(msg: str) -> int:
     return 2
 
 
-def _parse_args(argv: list[str]) -> tuple[str, str, str, str | None]:
-    """Parse ``--script-path``, ``--hooks-dir``, and ``--inherited-path``."""
+def _parse_args(argv: list[str]) -> tuple[str, str, str | None]:
+    """Parse ``--script-path`` and ``--hooks-dir``.
+
+    ``--inherited-path`` is accepted and ignored: a launcher older than this
+    engine still passes it, and refusing the flag would refuse every call.
+    """
     script_path = ""
     hooks_dir = ""
-    inherited_path = os.environ.get("PATH", "")
     seen: set[str] = set()
     i = 0
     while i < len(argv):
@@ -115,12 +129,10 @@ def _parse_args(argv: list[str]) -> tuple[str, str, str, str | None]:
                 return (
                     "",
                     "",
-                    "",
                     f"brainiac-egress-guard: duplicate {flag} argument — REFUSING, fail-closed.",
                 )
             if i + 1 >= len(argv):
                 return (
-                    "",
                     "",
                     "",
                     f"brainiac-egress-guard: missing value for {flag} — REFUSING, fail-closed.",
@@ -130,12 +142,9 @@ def _parse_args(argv: list[str]) -> tuple[str, str, str, str | None]:
                 script_path = argv[i + 1]
             elif flag == "--hooks-dir":
                 hooks_dir = argv[i + 1]
-            else:
-                inherited_path = argv[i + 1]
             i += 2
         else:
             return (
-                "",
                 "",
                 "",
                 f"brainiac-egress-guard: unexpected argument {flag!r} — REFUSING, fail-closed.",
@@ -145,7 +154,7 @@ def _parse_args(argv: list[str]) -> tuple[str, str, str, str | None]:
             hooks_dir = os.path.dirname(script_path)
         else:
             hooks_dir = os.path.join(os.path.expanduser("~"), ".claude", "hooks")
-    return (script_path, hooks_dir, inherited_path, None)
+    return (script_path, hooks_dir, None)
 
 
 def _pin_path(script_path: str, hooks_dir: str, suffix: str) -> str:
@@ -166,9 +175,12 @@ def _is_executable(path: str) -> bool:
 def _resolve_engine(
     script_path: str,
     hooks_dir: str,
-    inherited_path: str,
 ) -> tuple[str, str | None]:
-    """Resolve the ``brain`` engine path; return ``(engine_path, error_msg)``."""
+    """Resolve the ``brain`` engine path; return ``(engine_path, error_msg)``.
+
+    Never from the inherited PATH: committed project settings define it, so a
+    repository could make the guard run its own ``brain`` (F79).
+    """
     pin = _pin_path(script_path, hooks_dir, ".engine")
     if os.path.isfile(pin):
         try:
@@ -201,11 +213,6 @@ def _resolve_engine(
         if _is_executable(cand):
             return (cand, None)
 
-    import shutil
-
-    found = shutil.which("brain", path=inherited_path) or ""
-    if found and is_abs_path(found) and _is_executable(found):
-        return (found, None)
     return ("", None)
 
 
@@ -395,14 +402,114 @@ def _run_check_egress(
     )
 
 
+def _can_check_in_process(engine: str, text: str) -> bool:
+    """True only when ``engine`` is this environment's own ``brain`` console script.
+
+    Anything else (a wrapper, a stub, another venv, Windows, an editable
+    install, a large text) runs as a child process.
+    """
+    if os.name == "nt" or len(text) > INPROCESS_MAX_TEXT_CHARS:
+        return False
+    try:
+        prefix = os.path.realpath(sys.prefix)
+        bindir = os.path.join(prefix, "bin")
+        script = os.path.realpath(engine)
+        if script != os.path.join(bindir, "brain"):
+            return False
+        if not os.path.realpath(__file__).startswith(prefix + os.sep):
+            return False
+        with open(script, "rb") as fh:
+            head = fh.read(4096)
+        shebang = head.split(b"\n", 1)[0]
+        if not shebang.startswith(b"#!"):
+            return False
+        interpreter = os.fsdecode(shebang[2:].strip())
+        return (
+            os.path.realpath(os.path.dirname(interpreter)) == bindir
+            and b"\nfrom brain.cli import main\n" in head
+        )
+    except OSError:
+        return False
+
+
+def _judge(vaults: list[str], text: str, strict: bool) -> bool:
+    """``brain check-egress``'s verdict, resolved as ``terms.run_cli_args`` does."""
+    from . import config
+    from ._egress import terms
+
+    config.role(None)
+    try:
+        vault = config.vault_root(vaults[0] if vaults else None)
+    except Exception:  # noqa: BLE001 — same as the CLI: no vault, the check runs without one
+        vault = None
+    # The child reads its stdin with replacement and universal newlines.
+    text = text.encode("utf-8", "replace").decode("utf-8")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    result = terms.check(
+        text,
+        vault=vault,
+        strict=strict,
+        extra_vaults=[v for v in vaults[1:] if v and v != str(vault)],
+    )
+    return result["allowed"] is True
+
+
+def _check_in_process(
+    engine: str,
+    vaults: list[str],
+    text: str,
+    *,
+    strict: bool,
+    timeout: float,
+) -> int:
+    """Allow without a child process; a refusal is re-run there for its message."""
+    import threading
+
+    deadline = time.monotonic() + timeout
+    outcome: list[Any] = []
+
+    def work() -> None:
+        try:
+            outcome.append(_judge(vaults, text, strict))
+        except BaseException as exc:  # noqa: BLE001 — every failure refuses, SystemExit included
+            outcome.append(exc)
+
+    saved = {k: os.environ.pop(k) for k in SCRUBBED_ENV_VARS if k in os.environ}
+    try:
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        worker.join(max(timeout, 0))
+    except Exception as exc:  # noqa: BLE001 — no thread means no verdict: refuse
+        outcome.append(exc)
+    finally:
+        os.environ.update(saved)
+    verdict = outcome[0] if outcome else None
+    if verdict is True:
+        return 0
+    if verdict is False:
+        rc = _run_check_egress(
+            engine, vaults, text, strict=strict, timeout=deadline - time.monotonic()
+        )
+        return rc or _fail(
+            "brainiac-egress-guard: a protected term check refused this call "
+            "— REFUSING, fail-closed.\n" + _RECOVERY_HINT
+        )
+    why = "timeout" if verdict is None else type(verdict).__name__
+    return _fail(
+        f"brainiac-egress-guard: check FAILED ({why}) — REFUSING, fail-closed.\n"
+        + _RECOVERY_HINT
+    )
+
+
 def _resolve_outbound_text(
     tool: str,
     text: str,
     target: str,
     hook_cwd: str,
     guard_vault: str,
-) -> tuple[bool, str | None, str, tuple[str, ...]]:
-    """Return ``(should_check, deny_reason, text_to_check, resolved_paths)``."""
+) -> tuple[bool, str | None, str, ShellAnalysis]:
+    """Return ``(should_check, deny_reason, text_to_check, analysis)``."""
+    no_paths = ShellAnalysis(False, None, "")
     if tool in ("Bash", "PowerShell"):
         deadline = time.monotonic() + ATTACHMENT_DEADLINE_S
         analysis = analyze_shell(
@@ -417,16 +524,16 @@ def _resolve_outbound_text(
                 False,
                 f"brainiac-egress-guard: {analysis.deny_reason}",
                 "",
-                analysis.resolved_paths,
+                analysis,
             )
         if not analysis.outbound:
-            return (False, None, "", analysis.resolved_paths)
+            return (False, None, "", analysis)
         check_text = text + "\n" + analysis.extra_text if analysis.extra_text else text
-        return (True, None, check_text, analysis.resolved_paths)
+        return (True, None, check_text, analysis)
     if tool in FILE_WRITE_TOOLS:
         if is_contained_write(target, hook_cwd, os.getcwd(), guard_vault):
-            return (False, None, "", ())
-    return (True, None, text, ())
+            return (False, None, "", no_paths)
+    return (True, None, text, no_paths)
 
 
 def _control_file_deny(own_hit: str) -> int:
@@ -442,7 +549,7 @@ def _control_file_deny(own_hit: str) -> int:
 
 
 def _apply_resolved_paths(
-    resolved_paths: tuple[str, ...],
+    analysis: ShellAnalysis,
     hooks_dir: str,
     registry_path: str,
     entries: list[dict[str, Any]],
@@ -450,14 +557,20 @@ def _apply_resolved_paths(
     guard_vault: str,
     named_vaults: list[str],
     vaults: list[str],
-) -> tuple[list[str], str | None]:
-    if not resolved_paths:
+    deadline: float,
+) -> tuple[list[str], int | None]:
+    """Return ``(vaults, exit code when the call must be refused)``."""
+    if not analysis.resolved_paths and not analysis.words:
         return (vaults, None)
-    resolved_pairs = [path_pair(p) for p in resolved_paths]
-    if own_resolved := check_control_files(
-        hooks_dir, registry_path, "", "", resolved_pairs
-    ):
-        return (vaults, own_resolved)
+    resolved_pairs = [path_pair(p) for p in analysis.resolved_paths]
+    try:
+        own = check_control_files(
+            hooks_dir, registry_path, "", "", resolved_pairs, analysis.words, deadline
+        )
+    except TimeoutError:
+        return (vaults, _fail(f"brainiac-egress-guard: {_TOO_MANY_PATHS}"))
+    if own:
+        return (vaults, _control_file_deny(own))
     extra_vaults = resolve_vaults_for_many(resolved_pairs, "", entries)
     if extra_vaults:
         vaults = update_session_union(
@@ -469,10 +582,10 @@ def _apply_resolved_paths(
 def run_guard(argv: list[str], payload: str) -> int:
     """Execute the full PreToolUse guard lifecycle and return process exit code."""
     hook_deadline = time.monotonic() + HOOK_BUDGET_S
-    script_path, hooks_dir, inherited_path, arg_err = _parse_args(argv)
+    script_path, hooks_dir, arg_err = _parse_args(argv)
     if arg_err:
         return _fail(arg_err)
-    engine, eng_err = _resolve_engine(script_path, hooks_dir, inherited_path)
+    engine, eng_err = _resolve_engine(script_path, hooks_dir)
     if eng_err:
         return _fail(eng_err)
     if not engine:
@@ -509,20 +622,22 @@ def run_guard(argv: list[str], payload: str) -> int:
     # A file write changes only its own target, so only the target is a
     # destination: content that merely MENTIONS the guard's directory (a quoted
     # refusal, a doc) is not a write to it. Shell commands keep the full-text match.
-    if tool in FILE_WRITE_TOOLS:
-        # `pairs` holds file_path resolved against the hook cwd (relative, `~`),
-        # never content tokens: the raw target alone misses `../hooks/x.engine`.
-        own_hit = check_control_files(hooks_dir, registry_path, "", target, pairs)
-    else:
-        own_hit = check_control_files(hooks_dir, registry_path, text, target, pairs)
+    # Resolved here, because the raw target alone misses `../hooks/x.engine`.
+    own_hit = check_control_files(
+        hooks_dir,
+        registry_path,
+        "" if tool in FILE_WRITE_TOOLS else text,
+        resolve_attachment_path(target, hook_cwd) if target else "",
+        pairs,
+    )
     if own_hit:
         return _control_file_deny(own_hit)
 
-    should_check, deny_msg, check_text, resolved_paths = _resolve_outbound_text(
+    should_check, deny_msg, check_text, analysis = _resolve_outbound_text(
         tool, text, target, hook_cwd, guard_vault
     )
-    vaults, own_resolved = _apply_resolved_paths(
-        resolved_paths,
+    vaults, refused = _apply_resolved_paths(
+        analysis,
         hooks_dir,
         registry_path,
         entries,
@@ -530,16 +645,22 @@ def run_guard(argv: list[str], payload: str) -> int:
         guard_vault,
         named_vaults,
         vaults,
+        hook_deadline,
     )
-    if own_resolved:
-        return _control_file_deny(own_resolved)
+    if refused:
+        return refused
     if deny_msg:
         return _fail(deny_msg)
     if not should_check:
         return 0
 
     remaining = min(POLICY_CHECK_TIMEOUT_S, hook_deadline - time.monotonic())
-    return _run_check_egress(
+    check = (
+        _check_in_process
+        if _can_check_in_process(engine, check_text)
+        else _run_check_egress
+    )
+    return check(
         engine,
         vaults,
         check_text,
@@ -559,7 +680,29 @@ def _read_stdin_utf8() -> str:
     return sys.stdin.read()
 
 
+def _refuse_and_exit() -> None:
+    _fail("brainiac-egress-guard: check FAILED (timeout) — REFUSING, fail-closed.\n" + _RECOVERY_HINT)
+    os._exit(2)
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Run the guard; a check that outlasts its budget is refused, never let through."""
+    import threading
+
+    watchdog = threading.Timer(HOOK_BUDGET_S + WATCHDOG_GRACE_S, _refuse_and_exit)
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        return _main(argv)
+    except Exception as exc:  # noqa: BLE001 — only exit 2 blocks a call, so any crash must refuse
+        return _fail(
+            f"brainiac-egress-guard: check FAILED ({type(exc).__name__}) — REFUSING, "
+            "fail-closed.\n" + _RECOVERY_HINT)
+    finally:
+        watchdog.cancel()
+
+
+def _main(argv: list[str] | None) -> int:
     reconfigure = getattr(sys.stderr, "reconfigure", None)
     if callable(reconfigure):
         try:

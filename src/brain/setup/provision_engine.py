@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 import brain
 
+from .._support.isolated_boot import module_argv
 from . import engine_source
 
 _INIT_TIMEOUT_S = 900
@@ -36,7 +36,7 @@ def _run_engine(vault: Path, argv: list[str], *, timeout: int,
     PYTHONPATH pins the child to THIS ``brain``: ``-m brain`` resolves on the
     CHILD's path, so a second checkout ran the INSTALLED engine (2026-08-31).
     """
-    cmd = [sys.executable, "-m", "brain", "--vault", str(vault), *argv]
+    cmd = [*module_argv("brain"), "--vault", str(vault), *argv]
     here = str(Path(brain.__file__).resolve().parent.parent)  # src/
     env = {**os.environ, "BRAIN_VAULT": str(vault), **(env_extra or {}),
            "PYTHONPATH": (here + os.pathsep

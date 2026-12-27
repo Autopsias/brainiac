@@ -38,7 +38,6 @@ from ._lifecycle import LifecycleService
 from ._records import RecordService
 from ._zones import ZoneService
 from ._identity import IdentityService
-from ._families import FamilyService
 from ._search import SearchService
 from ._graph import GraphService
 from ._tools import ToolService
@@ -51,7 +50,6 @@ from .protocols import (
     RecordProtocol,
     ZoneProtocol,
     IdentityProtocol,
-    FamilyProtocol,
     SearchProtocol,
     GraphProtocol,
     ToolProtocol,
@@ -67,9 +65,9 @@ def _grep_bounded_search(compiled, text: str):
 class BrainIndex:
     """Derived-index facade composed from typed services (see ``protocols.py``).
 
-    Every method delegates to one collaborator. Collaborators reach each other
-    only back through this facade, so patching a method on an instance (or the
-    class) changes it for every internal caller.
+    Each method delegates to one collaborator or index stage. Collaborators
+    reach each other only back through this facade, so patching a method on an
+    instance (or the class) changes it for every internal caller.
     """
 
     _DEFAULT_ZONE_WEIGHTS: dict[str, float] = {}
@@ -194,7 +192,6 @@ class BrainIndex:
         self._records: RecordProtocol = RecordService(self)
         self._zones: ZoneProtocol = ZoneService(self)
         self._identity: IdentityProtocol = IdentityService(self)
-        self._families: FamilyProtocol = FamilyService(self)
         self._search: SearchProtocol = SearchService(self)
         self._graph: GraphProtocol = GraphService(self)
         self._tools: ToolProtocol = ToolService(self)
@@ -305,15 +302,6 @@ class BrainIndex:
             signed_hashes=signed_hashes, dispositions=dispositions,
         )
 
-    def _discard_staging(self, tmp_path: Path, manifest_path: Path) -> None:
-        return self._lifecycle._discard_staging(tmp_path, manifest_path)
-
-    def _partial_is_resumable(self, tmp_path: Path) -> bool:
-        return self._lifecycle._partial_is_resumable(tmp_path)
-
-    def _try_resume(self, tmp_path: Path, manifest_path: Path) -> '_ResumeState | None':
-        return self._lifecycle._try_resume(tmp_path, manifest_path)
-
     def _finalize_rebuild(self, tmp_path: Path, manifest_path: Path, orig_db_path: Path) -> None:
         return self._lifecycle._finalize_rebuild(tmp_path, manifest_path, orig_db_path)
 
@@ -417,7 +405,7 @@ class BrainIndex:
     def _normalize_collision_slots(self, hits: list[Hit], collision_order: list[int]) -> list[Hit]:
         return self._identity._normalize_collision_slots(hits, collision_order)
 
-    # --- FamilyService (_families.py) ---
+    # --- Duplicate families (index_stages/duplicate_families.py) ---
 
     def _collapse_duplicate_families(
         self,
@@ -425,7 +413,18 @@ class BrainIndex:
         dense: list[int],
         exact: '_ExactLeg',
     ) -> _FamilyCollapse:
-        return self._families._collapse_duplicate_families(lex, dense, exact)
+        """Collapse HYG-01 duplicate families before scoring the legs."""
+        from ..index_stages.duplicate_families import collapse_duplicate_families
+
+        return collapse_duplicate_families(
+            self,
+            lex,
+            dense,
+            exact,
+            enabled=_family_collapse_enabled(),
+            min_body=_family_min_body(),
+            collapse_factory=_FamilyCollapse,
+        )
 
     # --- SearchService (_search.py) ---
 
@@ -553,8 +552,8 @@ class BrainIndex:
             final_rank=final_rank,
         )
 
-    def freshness(self, newest_hit_date: str, max_tier: str) -> dict[str, Any]:
-        return self._search.freshness(newest_hit_date, max_tier)
+    def freshness(self, newest_hit_date: str, max_tier: str, *, exclude_ids: list[str] | None=None) -> dict[str, Any]:
+        return self._search.freshness(newest_hit_date, max_tier, exclude_ids=exclude_ids)
 
     # --- GraphService (_graph.py) ---
 

@@ -1,6 +1,8 @@
 """Unfiltered retrieval methods for BrainCore."""
 from __future__ import annotations
 
+from typing import cast
+
 from ._shared import (
     Any,
     Hit,
@@ -32,7 +34,24 @@ class CoreRetrievalService(CoreBound):
         """RET-09 freshness signal: count + newest date of notes whose
         valid-time date is strictly newer than ``newest_hit_date``, at the
         caller's egress cap. See ``BrainIndex.freshness``."""
-        return self._host.index.freshness(newest_hit_date, max_tier)
+        return self._host.index.freshness(
+            newest_hit_date, max_tier, exclude_ids=self._floored_ids(max_tier),
+        )
+    def _floored_ids(self, max_tier: str) -> list[str]:
+        """Notes the index still calls visible at ``max_tier`` but a durable tier
+        conflict withholds at the gate: an aggregate must not count them."""
+        from .. import classification as cls_mod
+
+        if max_tier == cls_mod.TIERS[-1] or not any(self._host_conflict_policy()):
+            return []
+        rows = [
+            {"id": r[0], "path": r[1], "zone": r[2], "classification": r[3]}
+            for r in self._host.index.conn.execute(
+                "SELECT id, path, zone, classification FROM notes"
+            )
+        ]
+        return [r["id"] for r in self._raise_row_tiers(rows)
+                if cls_mod.rank(r["classification"]) > cls_mod.RANK.get(max_tier, 0)]
     def hybrid_search(
         self, query: str, k: int = 10, *, rerank: bool = False, rerank_top: int = RERANK_TOP_DEFAULT,
         rrf_k: int = 60, rerank_gate: bool | None = None,
@@ -172,9 +191,10 @@ class CoreRetrievalService(CoreBound):
         extra = [str(v).strip() for v in (variants or []) if str(v or "").strip()]
         pool_k = max(k * 2, 60)
         if extra:
-            fan_hits, fanout = self._host.search_multi(
+            # return_trace=True selects the tuple arm of the declared union.
+            fan_hits, fanout = cast("tuple[list[Hit], dict[str, Any]]", self._host.search_multi(
                 [query, *extra], k=pool_k, include_retired=True, return_trace=True,
-            )
+            ))
             pool = self._raise_row_tiers([h.to_dict() for h in fan_hits])
             probe_queries = list(fanout.get("variants") or [query])
             return pool, fanout, probe_queries
@@ -184,6 +204,56 @@ class CoreRetrievalService(CoreBound):
             )
         ])
         return pool, None, [query]
+
+    def _merge_decision_layer(
+        self, decisions: list[dict[str, Any]], probe_queries: list[str], k: int,
+    ) -> None:
+        """RET-10b: MERGE a targeted BM25 probe over the decision layer (in
+        place) — the decision layer must never come back empty just because a
+        phrasing shift pushed decision notes below the semantic pool (measured
+        live: a rewording emptied the layer while the notes plainly existed)."""
+        seen_ids = {d["id"] for d in decisions}
+        for pq in probe_queries:
+            for h in self._host.index.decision_layer_hits(pq, k=max(5, k // 2)):
+                hd = h.to_dict()
+                if hd["id"] not in seen_ids:
+                    decisions.append(hd)
+                    seen_ids.add(hd["id"])
+
+    def _attach_tensions(
+        self, query: str, decisions: list[dict[str, Any]],
+        sources: list[dict[str, Any]],
+    ) -> None:
+        """Identity-confidence and review-relevance on tension candidates:
+        every newer source stays discoverable in ``tensions`` (no silent
+        suppression); when review relevance is enabled, each tension carries
+        its relation class and material changes rank before confirmations."""
+        note_cache: dict[str, tuple[dict[str, Any], str]] = {}
+        relevance_on = review_relevance_enabled()
+        for d in decisions:
+            d["tensions"] = _build_dossier_tensions(
+                self._host.vault,
+                query,
+                d,
+                sources,
+                note_cache,
+                relevance_on=relevance_on,
+            )
+
+    def _dossier_meta(
+        self, fanout: dict[str, Any] | None, pair: tuple[str, str] | None,
+    ) -> dict[str, Any]:
+        """The optional ``_fanout`` / ``_compare_candidates`` result keys."""
+        extra_meta: dict[str, Any] = {}
+        if fanout is not None:
+            extra_meta["_fanout"] = fanout
+        if pair is not None:
+            extra_meta["_compare_candidates"] = {
+                "requested": [pair[0], pair[1]],
+                "left": self.get(pair[0]),
+                "right": self.get(pair[1]),
+            }
+        return extra_meta
 
     def dossier(
         self,
@@ -234,45 +304,13 @@ class CoreRetrievalService(CoreBound):
         live = [h for h in pool if h["id"] not in _retired]
         retired_excluded = len(pool) - len(live)
         decisions = [h for h in live if h.get("type") == "decision"]
-        # RET-10b: MERGE a targeted BM25 probe over the decision layer — the
-        # decision layer must never come back empty just because a phrasing
-        # shift pushed decision notes below the semantic pool (measured live:
-        # a rewording emptied the layer while the notes plainly existed).
-        seen_ids = {d["id"] for d in decisions}
-        for pq in probe_queries:
-            for h in self._host.index.decision_layer_hits(pq, k=max(5, k // 2)):
-                hd = h.to_dict()
-                if hd["id"] not in seen_ids:
-                    decisions.append(hd)
-                    seen_ids.add(hd["id"])
+        self._merge_decision_layer(decisions, probe_queries, k)
         decision_limit = max(5, k // 2)
         sources = [h for h in live if h.get("type") != "decision"][:k]
-        extra_meta: dict[str, Any] = {}
-        if fanout is not None:
-            extra_meta["_fanout"] = fanout
-        if pair is not None:
-            extra_meta["_compare_candidates"] = {
-                "requested": [pair[0], pair[1]],
-                "left": self.get(pair[0]),
-                "right": self.get(pair[1]),
-            }
-        # Identity-confidence and review-relevance on tension candidates:
-        # every newer source stays discoverable in `tensions` (no silent
-        # suppression); when review relevance is enabled, each tension carries
-        # its relation class and material changes rank before confirmations.
-        note_cache: dict[str, tuple[dict[str, Any], str]] = {}
-        relevance_on = review_relevance_enabled()
+        extra_meta = self._dossier_meta(fanout, pair)
         if not decision_support_enabled():
             decisions = decisions[:decision_limit]
-            for d in decisions:
-                d["tensions"] = _build_dossier_tensions(
-                    self._host.vault,
-                    query,
-                    d,
-                    sources,
-                    note_cache,
-                    relevance_on=relevance_on,
-                )
+            self._attach_tensions(query, decisions, sources)
             return {
                 "query": query,
                 "decisions": decisions,
@@ -282,15 +320,7 @@ class CoreRetrievalService(CoreBound):
             }
 
         if not grade_support:
-            for d in decisions:
-                d["tensions"] = _build_dossier_tensions(
-                    self._host.vault,
-                    query,
-                    d,
-                    sources,
-                    note_cache,
-                    relevance_on=relevance_on,
-                )
+            self._attach_tensions(query, decisions, sources)
             return {
                 "query": query,
                 "decisions": decisions,
@@ -311,15 +341,7 @@ class CoreRetrievalService(CoreBound):
             decisions,
             limit=decision_limit,
         )
-        for d in supported + unconfirmed:
-            d["tensions"] = _build_dossier_tensions(
-                self._host.vault,
-                query,
-                d,
-                sources,
-                note_cache,
-                relevance_on=relevance_on,
-            )
+        self._attach_tensions(query, supported + unconfirmed, sources)
         return {
             "query": query,
             "decisions": supported,

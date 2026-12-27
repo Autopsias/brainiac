@@ -1,9 +1,12 @@
 """Expand bounded nested ingest candidates."""
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Any, Callable
 
+from .. import classification as cls
+from . import deliverable_claims as claims
 from . import handlers as H
 from . import pipeline_common as common
 from . import pipeline_files as files
@@ -57,6 +60,7 @@ def _admit_nested_item(
     parent_tier: str,
     parent_tier_authority: str,
     parent_receipt_id: str | None,
+    origin: claims.Origin | None,
 ) -> bool:
     from . import receipt_hooks
 
@@ -84,9 +88,15 @@ def _admit_nested_item(
     extension = Path(name).suffix.lower()
     safe_stem = files.slugify_stem(Path(name).stem)
     synthetic_name = f"{parent_slug}-nested-{idx}-{safe_stem}{extension}"
-    temp_path = files.unique_destination(drain.processing_dir, synthetic_name)
     try:
-        files.write_new_nofollow(temp_path, data, 2)
+        if origin is None:
+            temp_path = files.unique_destination(drain.processing_dir, synthetic_name)
+            files.write_new_nofollow(temp_path, data, 2)
+        else:  # a member of a deliverable archive is claimed as one, never below the archive
+            part = files.new_claim_part(drain.inbox, claims.MEMBER_PREFIX)
+            files.write_new_nofollow(part, data, 4)
+            level = max(origin.level, parent_tier, key=cls.rank)
+            temp_path = files.publish_claim(part, level, origin.project, synthetic_name)
     except OSError as exc:
         _record_nested_preflight(
             drain,
@@ -100,6 +110,7 @@ def _admit_nested_item(
             size_bytes=len(data),
         )
         return False
+    member = claims.origin_of(temp_path)
     record = ClaimRecord(
         drain=drain,
         path=temp_path,
@@ -111,6 +122,9 @@ def _admit_nested_item(
         depth=depth + 1,
         budget=budget,
         parent=parent_slug,
+        deliverable=member is not None,
+        project=member.project if member else None,
+        requested_classification=member.level if member else "",
         tier_floor=parent_tier,
         tier_floor_authority=parent_tier_authority,
         parent_receipt_id=parent_receipt_id,
@@ -121,10 +135,20 @@ def _admit_nested_item(
         return bool(getattr(res, "lineage_complete", True))
     except Exception as exc:
         if common._is_systemic_error(exc):
+            if origin is not None and temp_path.exists():
+                # If this fails too, the stale sweep holds it later.
+                with contextlib.suppress(OSError):
+                    record.held = files.give_back(temp_path, drain.inbox)
+                    drain.report["quarantined"].append(
+                        {"file": name, "reason": "archive_member_interrupted", "parent": parent_slug,
+                         **claims.held_fields(temp_path, record.held)})
+                    receipt_hooks.record_claim_outcome(
+                        record, "failed", reason="archive_member_interrupted",
+                        classification=record.requested_classification)
             raise
         reason = "nested_processing_error"
         if temp_path.exists():
-            files.quarantine_claim(
+            record.held = files.quarantine_claim(
                 temp_path,
                 drain.quarantine_dir,
                 reason,
@@ -137,7 +161,8 @@ def _admit_nested_item(
             warnings=[f"{type(exc).__name__}: {exc}"],
             classification=parent_tier or "Internal",
         )
-        entry = {"file": name, "reason": reason, "parent": parent_slug}
+        entry = {"file": name, "reason": reason, "parent": parent_slug,
+                 **claims.held_fields(temp_path, record.held)}
         vis = receipt_hooks.visible_receipt_id(
             drain, record.receipt_id, min_classification=parent_tier or None,
         )
@@ -159,6 +184,7 @@ def process_nested(
     parent_tier: str = "",
     parent_tier_authority: str = "trusted_parent",
     parent_receipt_id: str | None = None,
+    origin: claims.Origin | None = None,
 ) -> bool:
     """Re-enter admission for each safe synthetic nested candidate.
 
@@ -205,6 +231,7 @@ def process_nested(
             parent_tier=parent_tier,
             parent_tier_authority=parent_tier_authority,
             parent_receipt_id=parent_receipt_id,
+            origin=origin,
         )
         if not ok:
             all_complete = False

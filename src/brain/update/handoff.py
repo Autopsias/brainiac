@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import sys
 import time
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Generator
 
 from .. import config
 from .._support.launch_jobs import reload_and_verify_mac_job
@@ -162,7 +162,7 @@ class HostSchedulerAdapter:
 @contextlib.contextmanager
 def acquire_handoff_locks(
     brainiac_home: Path, vaults: list[Path], *, timeout: float = 30.0,
-) -> Iterator[None]:
+) -> Generator[None]:
     """Wait without deadlock until BOTH update.lock and every target vault's maintenance lock are free."""
     ensure_host_dir(brainiac_home)
     sorted_vaults = sorted({Path(v).expanduser().resolve() for v in vaults}, key=vault_slug8)

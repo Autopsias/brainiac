@@ -122,12 +122,6 @@ class LifecycleProtocol(Protocol):
         dispositions: dict[str, dict] | None = ...,
     ) -> dict[str, Any]: ...
 
-    def _discard_staging(self, tmp_path: Path, manifest_path: Path) -> None: ...
-
-    def _partial_is_resumable(self, tmp_path: Path) -> bool: ...
-
-    def _try_resume(self, tmp_path: Path, manifest_path: Path) -> '_ResumeState | None': ...
-
     def _finalize_rebuild(self, tmp_path: Path, manifest_path: Path, orig_db_path: Path) -> None: ...
 
     def _rebuild_impl(
@@ -232,7 +226,7 @@ class IdentityProtocol(Protocol):
 
 
 class FamilyProtocol(Protocol):
-    """Methods FamilyService (_families.py) gives BrainIndex."""
+    """Duplicate-family collapse, which BrainIndex runs as an index stage."""
 
     def _collapse_duplicate_families(
         self,
@@ -321,7 +315,9 @@ class SearchProtocol(Protocol):
         final_rank: int | None,
     ) -> dict[str, Any]: ...
 
-    def freshness(self, newest_hit_date: str, max_tier: str) -> dict[str, Any]: ...
+    def freshness(
+        self, newest_hit_date: str, max_tier: str, *, exclude_ids: list[str] | None = None,
+    ) -> dict[str, Any]: ...
 
 
 class GraphProtocol(Protocol):

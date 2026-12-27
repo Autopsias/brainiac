@@ -449,7 +449,7 @@ async def _probe_stdio_vault(
     async with stdio_client(params) as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as session:
             init = await session.initialize()
-            server_info = (
+            server_info: Any = (
                 getattr(init, "server_info", None)
                 or getattr(init, "serverInfo", None)
             )

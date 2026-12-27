@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from .. import maintenance
 from .._support.core_protocols import CoreBound
+from .._support.isolated_boot import module_argv
 
 
 RunnerCall = Callable[[list[str], int], tuple[int, str, str]]
@@ -63,7 +64,7 @@ def _codex_probe_command(vault: Path, probes_path: Path, timeout: int, result_fi
     prompt = ('Call the run_golden_probe tool exactly once with empty arguments. '
               'Return ONLY its JSON measurement verbatim. Do not grade it, '
               'interpret it, run commands, or call other tools.')
-    executor_args = ['-m', 'brain.golden_executor', '--vault', str(vault),
+    executor_args = [*module_argv('brain.golden_executor')[1:], '--vault', str(vault),
                      '--probes', str(probes_path), '--timeout', str(timeout),
                      '--result-file', str(result_file)]
     argv = ['codex', 'exec', '--ignore-user-config', '--ignore-rules', '--ephemeral',
@@ -123,9 +124,7 @@ def _run_self_probe(
 ) -> dict[str, Any]:
     """Run the deterministic self fallback and validate its JSON document."""
     argv = [
-        sys.executable,
-        "-m",
-        "brain.golden_probe",
+        *module_argv("brain.golden_probe"),
         str(probes_path),
         "--vault",
         str(core.vault),
@@ -180,7 +179,7 @@ class GoldenOpsService(CoreBound):
         )
         call_codex: RunnerCall = codex_call or _default_runner_call
         call_self: RunnerCall = self_call or _default_runner_call
-        brain_command = shlex.join([sys.executable, "-m", "brain.cli"])
+        brain_command = shlex.join(module_argv("brain.cli"))
         result, codex_error = _try_codex_probe(
             self._host,
             probes_path,

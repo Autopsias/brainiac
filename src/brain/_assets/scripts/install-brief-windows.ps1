@@ -23,6 +23,23 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+# Every value written into a task's text goes through ONE rule: this check, then .Replace("'", "''")
+# inside single quotes. The check refuses what doubling cannot make safe: a double quote ends
+# -Command "...", PowerShell reads U+2018 to U+201B as single quotes (and the readers of the task
+# text undouble only the plain one), and Task Scheduler expands %NAME% and $(Arg0) in the arguments
+# when the task runs, so a %NAME% that is undefined during setup is refused too.
+function Test-UnsafeTaskText {
+    param([string]$s)
+    return $s -match '["\x00-\x1F\u2018-\u201B]|\$\(Arg[0-9]|%[^%]+%'
+}
+function Assert-TaskText {
+    param([string]$name, [string]$value)
+    if (Test-UnsafeTaskText $value) {
+        Write-Host ($name + " contains a disallowed quote, control character or %variable%: no task was installed or changed.")
+        exit 2
+    }
+}
+
 # The task, its name and its records all carry ONE absolute vault path: a relative one would
 # resolve against the task's own folder later, and uninstall could not prove it owns the task.
 # This resolves against the shell's location, as the user typed it (the vault need not exist yet).
@@ -62,6 +79,50 @@ if ($appData) {
     $appData = [System.IO.Path]::GetFullPath($appData)
     $env:BRAIN_APP_DATA_DIR = $appData
 }
+foreach ($chkPair in @(
+    @('VaultPath', $VaultPath), @('LogDir', $LogDir), @('TaskName', $TaskName), @('BrainExe', $BrainExe),
+    @('BRAIN_APP_DATA_DIR', $appData), @('BRAINIAC_HOME', $env:BRAINIAC_HOME)
+)) { Assert-TaskText $chkPair[0] $chkPair[1] }
+foreach ($name in 'BRAIN_AUDIT_KEYCHAIN_SERVICE', 'BRAIN_AUDIT_KEYCHAIN_ACCOUNT', 'BRAIN_NO_AUTO_UPDATE',
+                  'BRAIN_ENCRYPTION_KEYCHAIN_SERVICE', 'BRAIN_ENCRYPTION_KEYCHAIN_ACCOUNT') {
+    Assert-TaskText $name ([Environment]::GetEnvironmentVariable($name))
+}
+
+# Values an earlier task or the Windows profile supplies: read and checked here too, so a
+# refusal always comes before the first change to this computer (the key file below).
+# The update opt-out lives in the installed task (ADR-0005 Ruling 6): set it here to
+# carry it, or leave it unset and a re-register keeps the one the task already has.
+$noAuto = [Environment]::GetEnvironmentVariable('BRAIN_NO_AUTO_UPDATE')
+if ($null -eq $noAuto) {
+    $priorTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($priorTask) {
+        $m = [regex]::Match([string](@($priorTask.Actions)[0].Arguments), "BRAIN_NO_AUTO_UPDATE = '((?:[^']|'')*)'")
+        if ($m.Success) { $noAuto = $m.Groups[1].Value.Replace("''", "'") }
+    }
+}
+Assert-TaskText 'BRAIN_NO_AUTO_UPDATE' $noAuto
+$hostAppBase = if ($appData) { $appData } else { Join-Path $env:LOCALAPPDATA 'profile-a-brain' }
+$careDir = Join-Path $hostAppBase 'autonomous-care'
+$hostHome = $env:BRAINIAC_HOME
+if (-not $hostHome) {
+    $priorHomeTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($priorHomeTask) {
+        $mh = [regex]::Match((($priorHomeTask.Actions | ForEach-Object { $_.Arguments }) -join "`n"),
+                             "\`$hostHome = '((?:[^']|'')*)'")
+        if ($mh.Success) { $hostHome = $mh.Groups[1].Value.Replace("''", "'") }
+    }
+}
+if ($hostHome) {
+    if ($hostHome -notmatch '^([A-Za-z]:[\\/]|\\\\)') {
+        Write-Host "BRAINIAC_HOME must be an absolute path: no task was installed or changed."
+        exit 3
+    }
+    $hostHome = [System.IO.Path]::GetFullPath($hostHome).TrimEnd('\')
+} else {
+    $hostHome = Join-Path $env:USERPROFILE '.brainiac'
+}
+Assert-TaskText 'BRAINIAC_HOME' $hostHome
+Assert-TaskText 'LOCALAPPDATA' $careDir
 
 # Audit signing key file: create-if-absent (never rotates); the job reads it at
 # runtime, so nothing key-shaped goes into the task action below. A native
@@ -104,16 +165,6 @@ foreach ($name in 'BRAIN_AUDIT_KEYCHAIN_SERVICE', 'BRAIN_AUDIT_KEYCHAIN_ACCOUNT'
     $value = [Environment]::GetEnvironmentVariable($name)
     if ($value) { $identityLines += ('$env:' + $name + " = '" + $value.Replace("'", "''") + "'") }
 }
-# The update opt-out lives in the installed task (ADR-0005 Ruling 6): set it here to
-# carry it, or leave it unset and a re-register keeps the one the task already has.
-$noAuto = [Environment]::GetEnvironmentVariable('BRAIN_NO_AUTO_UPDATE')
-if ($null -eq $noAuto) {
-    $priorTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-    if ($priorTask) {
-        $m = [regex]::Match([string](@($priorTask.Actions)[0].Arguments), "BRAIN_NO_AUTO_UPDATE = '((?:[^']|'')*)'")
-        if ($m.Success) { $noAuto = $m.Groups[1].Value.Replace("''", "'") }
-    }
-}
 if ($noAuto) { $identityLines += ("`$env:BRAIN_NO_AUTO_UPDATE = '" + $noAuto.Replace("'", "''") + "'") }
 $identityLine = $identityLines -join "`n"
 
@@ -126,41 +177,16 @@ $identityLine = $identityLines -join "`n"
 $record = Join-Path $VaultPath '.brain\scheduled-last-success.json'
 $busyRecord = Join-Path $VaultPath '.brain\scheduled-last-busy.json'
 $registration = Join-Path $VaultPath '.brain\scheduled-registration.json'
-$hostAppBase = if ($appData) { $appData } else { Join-Path $env:LOCALAPPDATA 'profile-a-brain' }
-$careDir = Join-Path $hostAppBase 'autonomous-care'
 $hostComp = Join-Path $careDir ('completion-' + $slug + '.json')
 $hostReg = Join-Path $careDir ('enrollment-' + $slug + '.json')
 $hostBusy = Join-Path $careDir ('busy-' + $slug + '.json')
-$hostHome = $env:BRAINIAC_HOME
-if (-not $hostHome) {
-    $priorHomeTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-    if ($priorHomeTask) {
-        $mh = [regex]::Match((($priorHomeTask.Actions | ForEach-Object { $_.Arguments }) -join "`n"),
-                             "\`$hostHome = '((?:[^']|'')*)'")
-        if ($mh.Success) { $hostHome = $mh.Groups[1].Value.Replace("''", "'") }
-    }
-}
-if ($hostHome) {
-    if ($hostHome -notmatch '^([A-Za-z]:[\\/]|\\\\)') {
-        Write-Host "BRAINIAC_HOME must be an absolute path: no task was installed or changed."
-        exit 3
-    }
-    $hostHome = [System.IO.Path]::GetFullPath($hostHome).TrimEnd('\')
-} else {
-    $hostHome = Join-Path $env:USERPROFILE '.brainiac'
-}
 $hostHandoff = Join-Path $hostHome 'repair-handoff.json'
-foreach ($chkPair in @(
-    @('VaultPath', $VaultPath), @('LogDir', $LogDir), @('TaskName', $TaskName),
-    @('BRAIN_APP_DATA_DIR', $appData), @('BRAINIAC_HOME', $hostHome)
-)) {
-    if ($chkPair[1] -and ($chkPair[1] -match '["\x00-\x1F]')) {
-        Write-Host ($chkPair[0] + " contains a disallowed quote or control character: no task was installed or changed.")
-        exit 2
-    }
-}
 # Quoted before the block: it rides inside -Command "..." and may hold no double quote.
 $VaultPathQuoted = $VaultPath.Replace("'", "''")
+$LogDirQuoted = $LogDir.Replace("'", "''")
+$recordQuoted = $record.Replace("'", "''")
+$busyRecordQuoted = $busyRecord.Replace("'", "''")
+$registrationQuoted = $registration.Replace("'", "''")
 $careDirQuoted = $careDir.Replace("'", "''")
 $hostCompQuoted = $hostComp.Replace("'", "''")
 $hostRegQuoted = $hostReg.Replace("'", "''")
@@ -197,7 +223,7 @@ try {
     $sameEngine = $false
     $enginePy = ''
     foreach ($cand in $pyCandidates) {
-        if (-not $exeOk -or -not (Test-Path -LiteralPath $cand)) { continue }
+        if (-not $exeOk -or (Test-UnsafeTaskText $cand) -or -not (Test-Path -LiteralPath $cand)) { continue }
         $pyVersion = (& $cand -I -m brain --version 2>$null | Out-String).Trim()
         if (($LASTEXITCODE -eq 0) -and ($pyVersion -eq $exeVersion)) { $sameEngine = $true; $enginePy = $cand; break }
     }
@@ -617,10 +643,10 @@ $scriptBlock = @"
 $appDataLine
 $identityLine
 # One log per task: tasks that catch up together must not share one open log file.
-`$log = '$LogDir\brief-' + '$TaskNameQuoted-' + (Get-Date -Format 'yyyy-MM-dd') + '.log'
-`$rec = '$record'
-`$busy = '$busyRecord'
-`$regRec = '$registration'
+`$log = '$LogDirQuoted\brief-' + '$TaskNameQuoted-' + (Get-Date -Format 'yyyy-MM-dd') + '.log'
+`$rec = '$recordQuoted'
+`$busy = '$busyRecordQuoted'
+`$regRec = '$registrationQuoted'
 `$careDir = '$careDirQuoted'
 `$hostComp = '$hostCompQuoted'
 `$hostReg = '$hostRegQuoted'
@@ -628,7 +654,7 @@ $identityLine
 `$hostHome = '$hostHomeQuoted'
 `$hostHandoff = '$hostHandoffQuoted'
 # Rotate logs older than 30 days
-Get-ChildItem '$LogDir\brief-*.log' | Where-Object { `$_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force
+Get-ChildItem '$LogDirQuoted\brief-*.log' | Where-Object { `$_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force
 `$start = [DateTimeOffset]::UtcNow
 `$startEp = `$start.ToUnixTimeSeconds()
 # Throttle reads ONLY host-owned completion and enrollment records off ALL mounted workspaces,
@@ -940,7 +966,7 @@ if ((Test-Path -LiteralPath $careEnroll -PathType Leaf) -and (Test-WinNoReparse 
         $sysPyPath = $null
         foreach ($candCmd in @(Get-Command python -All -ErrorAction SilentlyContinue)) {
             $src = $candCmd.Source
-            if (-not $src -or ($src -match '["\x00-\x1F]') -or (-not (Test-WinNoReparse $src))) { continue }
+            if (-not $src -or (Test-UnsafeTaskText $src) -or (-not (Test-WinNoReparse $src))) { continue }
             if ($src -match '(?i)\\Microsoft\\WindowsApps\\') { continue }
             $candDir = Split-Path -Parent $src
             $candParent = Split-Path -Parent $candDir
@@ -949,7 +975,7 @@ if ((Test-Path -LiteralPath $careEnroll -PathType Leaf) -and (Test-WinNoReparse 
             $sysPyPath = $src
             break
         }
-        if ($sysPyPath -and ($careScript -notmatch '["\x00-\x1F]')) {
+        if ($sysPyPath -and (-not (Test-UnsafeTaskText $careScript))) {
             # Windows Scheduled Tasks do not carry an EnvironmentVariables map; launch via
             # powershell.exe so BRAINIAC_HOME, BRAIN_APP_DATA_DIR, BRAIN_LOG_DIR, and
             # BRAIN_NO_AUTO_UPDATE propagate and single quotes are parsed by PowerShell
@@ -960,7 +986,7 @@ if ((Test-Path -LiteralPath $careEnroll -PathType Leaf) -and (Test-WinNoReparse 
             )
             if ($appData) { $careEnvLines += ('$env:BRAIN_APP_DATA_DIR = ''' + $appData.Replace("'", "''") + "'") }
             if ($noAuto) { $careEnvLines += ('$env:BRAIN_NO_AUTO_UPDATE = ''' + $noAuto.Replace("'", "''") + "'") }
-            if ($engineFile -and ($engineFile -notmatch '["\x00-\x1F]')) {
+            if ($engineFile -and (-not (Test-UnsafeTaskText $engineFile))) {
                 $careEnvLines += ('$env:BRAIN_BIN = ''' + $engineFile.Replace("'", "''") + "'")
             }
             $sysPyQuoted = $sysPyPath.Replace("'", "''")
@@ -992,7 +1018,7 @@ if ((Test-Path -LiteralPath $careEnroll -PathType Leaf) -and (Test-WinNoReparse 
 
 Write-Host "Installed: $TaskName (hourly umbrella)"
 Write-Host "  Logs:      $LogDir\brief-$TaskName-YYYY-MM-DD.log"
-Write-Host "  Status:    Get-ScheduledTask -TaskName '$TaskName'"
-Write-Host "  Run now:   Start-ScheduledTask -TaskName '$TaskName'"
-Write-Host "  Uninstall: Unregister-ScheduledTask -TaskName '$TaskName' -Confirm:`$false"
+Write-Host "  Status:    Get-ScheduledTask -TaskName '$TaskNameQuoted'"
+Write-Host "  Run now:   Start-ScheduledTask -TaskName '$TaskNameQuoted'"
+Write-Host "  Uninstall: Unregister-ScheduledTask -TaskName '$TaskNameQuoted' -Confirm:`$false"
 Write-Host "             then delete $VaultPath\.brain\scheduled-*.json"

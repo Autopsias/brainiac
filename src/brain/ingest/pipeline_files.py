@@ -13,11 +13,13 @@ import tempfile
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
+from . import deliverable_claims as claims
 from . import pipeline_common as common
 from .pipeline_move_rescue import _DIR_FLAGS as _DIR_FLAGS
 from .pipeline_move_rescue import UnsafeVaultDir as UnsafeVaultDir
 from .pipeline_move_rescue import _open_dir_nofollow as _open_dir_nofollow
 from ..atomic_temp import write_text_atomic
+from .._support.regular_file import read_regular_text
 from ..notes import _SLUG_RE
 
 
@@ -44,8 +46,8 @@ def load_manifest(vault: Path) -> dict[str, str]:
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = json.loads(read_nofollow(path).decode("utf-8"))
+    except (OSError, ValueError, ReadRefused):
         return {}
     if not isinstance(data, dict):
         return {}
@@ -70,8 +72,8 @@ def load_failures(vault: Path) -> dict[str, int]:
     if not path.exists():
         return {}
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return json.loads(read_nofollow(path).decode("utf-8"))
+    except (OSError, ValueError, ReadRefused):
         return {}
 
 
@@ -101,13 +103,44 @@ def read_nofollow(path: Path, *, max_bytes: int | None = None, dir_fd: int | Non
     """Read a regular file WITHOUT following a symlink at the final component.
 
     A core copy of ``cos._read_nofollow`` (ADR 0013: ingest runs without COS),
-    kept separate for the reason ``core._durability`` gives for its own copy of
+    kept separate for the reason ``supersession.durability`` gives for its own copy of
     the atomic writer. ``O_NOFOLLOW`` refuses a swapped-in symlink at the
     syscall; Windows has no such flag, so ``is_symlink`` carries it there. The
     cap is enforced on the OPEN DESCRIPTOR, never on a ``stat()`` of the name,
     so every decision is made about the one object actually read (INT-04).
     With ``dir_fd``, ``path`` is a name inside that pinned directory.
     """
+    fd = _open_regular_nofollow(path, dir_fd)
+    try:
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            b = os.read(fd, 1 << 16)
+            if not b:
+                return b"".join(chunks)
+            total += len(b)
+            if max_bytes is not None and total > max_bytes:
+                raise ReadTooLarge(f"{path.name} exceeds the {max_bytes}-byte cap")
+            chunks.append(b)
+    finally:
+        os.close(fd)
+
+
+def sha256_nofollow(path: Path, max_bytes: int) -> str:
+    """Hash at most ``max_bytes`` of a regular file in chunks, never following a symlink."""
+    fd = _open_regular_nofollow(path, None)
+    try:
+        digest = hashlib.sha256()
+        while b := os.read(fd, min(1 << 16, max_bytes)):
+            digest.update(b)
+            max_bytes -= len(b)
+        return digest.hexdigest()
+    finally:
+        os.close(fd)
+
+
+def _open_regular_nofollow(path: Path, dir_fd: int | None) -> int:
+    """Open a regular file read-only, refusing a symlink or any other entry."""
     import stat as _stat
 
     if dir_fd is None and path.is_symlink():
@@ -125,18 +158,10 @@ def read_nofollow(path: Path, *, max_bytes: int | None = None, dir_fd: int | Non
     try:
         if not _stat.S_ISREG(os.fstat(fd).st_mode):
             raise ReadRefused(f"{path.name} is not a regular file — refused")
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            b = os.read(fd, 1 << 16)
-            if not b:
-                return b"".join(chunks)
-            total += len(b)
-            if max_bytes is not None and total > max_bytes:
-                raise ReadTooLarge(f"{path.name} exceeds the {max_bytes}-byte cap")
-            chunks.append(b)
-    finally:
+    except BaseException:
         os.close(fd)
+        raise
+    return fd
 
 
 def content_key(path: Path) -> str:
@@ -285,7 +310,7 @@ def move_path(src: Path, dest: Path, levels: int = 0) -> None:
                 finish_failed_rename(src, name, dir_fd, exc)
 
 
-def claim_path(path: Path, processing_dir: Path) -> Path | None:
+def claim_path(path: Path, processing_dir: Path, levels: int = 2) -> Path | None:
     """Atomically claim a drop, returning ``None`` when another worker won."""
     dest = processing_dir / path.name
     i = 0
@@ -293,7 +318,7 @@ def claim_path(path: Path, processing_dir: Path) -> Path | None:
         while dest.exists():
             i += 1
             dest = processing_dir / f"{path.stem}.{i}{path.suffix}"
-        with pinned_parent(dest, 2) as (name, dir_fd):
+        with pinned_parent(dest, levels) as (name, dir_fd):
             try:
                 os.rename(path, name, dst_dir_fd=dir_fd)
             except OSError:
@@ -318,6 +343,83 @@ def unique_destination(target_dir: Path, name: str) -> Path:
     return dest
 
 
+#: Every folder from the drop zone down to the file is opened without following a link.
+_CLAIM_LEVELS, _HELD_LEVELS = 6, 5
+
+
+def _fresh_folder(root: Path, levels: int, prefix: str | None = None) -> Path:
+    refuse_symlinked_dirs(root, levels)
+    root.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+
+
+def new_claim_part(inbox: Path, prefix: str | None = None) -> Path:
+    """Where to write a copy until it is complete: no run sees it here, so a half-written
+    copy is never imported. :func:`publish_claim` turns it into a deliverable's claim.
+    shortcut: a run killed during the copy leaves its ``.part`` (the source still
+    exists); sweep these files when they take space."""
+    return _fresh_folder(claims.claims_root(inbox), 3, prefix) / ".part"
+
+
+def publish_claim(part: Path, level: str, project: str | None, name: str) -> Path:
+    dest = claims.claim_folder(part.parent, level, project) / name
+    move_path(part, dest, _CLAIM_LEVELS)
+    return dest
+
+
+def claim_deliverable(path: Path, inbox: Path, level: str, project: str | None) -> Path | None:
+    """Claim a drop, or a claim that waits. ``None`` when another run took it, or when
+    the move failed and the file is still where it was."""
+    try:
+        fresh = _fresh_folder(claims.claims_root(inbox), 3,
+                              claims.RETRY_PREFIX if claims.is_retry(path) else None)
+        if claims.origin_of(path) is not None:  # no longer waiting, before it shows in the new folder
+            claims.set_time(path, _dt.datetime.now().timestamp())
+        return claim_path(path, claims.claim_folder(fresh, level, project), _CLAIM_LEVELS)
+    except OSError:
+        return None
+
+
+def give_back(claimed: Path, folder: Path) -> Path | None:
+    """After a passing failure: a deliverable stays in its claim folder for the next
+    run, and any other file goes back to ``folder``. An archive member is held
+    instead (``claims.MEMBER_PREFIX``); the held path is returned."""
+    origin = claims.origin_of(claimed)
+    if origin is not None and claims.is_member(claimed):
+        return _hold(claimed, origin, "archive_member_interrupted", [
+            "the import of this file from inside an archive was interrupted; a retry "
+            "on its own would reset the archive limits"])
+    if origin is not None:
+        claims.release(claimed)
+    else:
+        move_path(claimed, unique_destination(folder, claimed.name))
+    return None
+
+
+def _hold(claimed: Path, origin: claims.Origin, reason: str, warnings: list[str]) -> Path:
+    """Keep a deliverable that cannot be imported; return where it is now."""
+    inbox = claimed.parents[5]
+    root = inbox / claims.HELD_DIRNAME / origin.level / (origin.project or "_none")
+    dest = _fresh_folder(root, 4) / claimed.name
+    move_path(claimed, dest, _HELD_LEVELS)
+    lines = [f"held_reason: {reason}", *(f"- {w}" for w in warnings),
+             f"- {claims.held_fields(claimed, dest)['remedy']}"]
+    with contextlib.suppress(OSError):  # the run report says the same
+        write_sidecar(dest.with_name(f"{dest.name}.reason.txt"), "\n".join(lines) + "\n",
+                      _HELD_LEVELS)
+    return dest
+
+
+def _give_back_stale(stuck: Path, inbox: Path, key: str, failures: dict[str, int],
+                     report: dict[str, list[Any]] | None) -> None:
+    if (held := give_back(stuck, inbox)) is None:
+        return
+    failures.pop(key, None)  # an archive member: held, so its next drop starts fresh
+    if report is not None:
+        report["quarantined"].append({"file": stuck.name, "reason": "archive_member_interrupted",
+                                      **claims.held_fields(stuck, held)})
+
+
 def sweep_stale_processing(
     processing_dir: Path,
     inbox: Path,
@@ -327,7 +429,10 @@ def sweep_stale_processing(
     failures: dict[str, int],
     report: dict[str, list[Any]] | None = None,
 ) -> None:
-    """Return abandoned claims to the inbox or quarantine repeated crashes."""
+    """Return abandoned claims to the inbox or quarantine repeated crashes.
+
+    A deliverable's claim folder is swept too, one call per folder: there the
+    claim stays where it is for the next run, or is held (``deliverable_claims``)."""
     import stat as _stat
 
     if not processing_dir.is_dir():
@@ -344,7 +449,7 @@ def sweep_stale_processing(
             st = stuck.lstat()  # the entry itself, never a link's target
         except OSError:
             continue
-        if now - st.st_mtime < common.STALE_PROCESSING_SECONDS:
+        if now - st.st_mtime < common.STALE_PROCESSING_SECONDS or claims.is_released(stuck, st):
             continue
         if _stat.S_ISLNK(st.st_mode):
             # Never a legitimate claim (the inbox scan skips links). Hand the link
@@ -361,7 +466,7 @@ def sweep_stale_processing(
         failures[key] = count
         touched = True
         if count >= common.MAX_INGEST_FAILURES:
-            quarantine_claim(
+            held = quarantine_claim(
                 stuck,
                 quarantine_dir,
                 "repeated_ingest_failure",
@@ -373,9 +478,10 @@ def sweep_stale_processing(
             )
             failures.pop(key, None)
             if report is not None:
-                report["quarantined"].append({"file": stuck.name, "reason": "repeated_ingest_failure"})
+                report["quarantined"].append({"file": stuck.name, "reason": "repeated_ingest_failure",
+                                              **claims.held_fields(stuck, held)})
         else:
-            move_path(stuck, unique_destination(inbox, stuck.name))
+            _give_back_stale(stuck, inbox, key, failures, report)
     if touched:
         save_failures(vault, failures)
 
@@ -460,15 +566,19 @@ def existing_note_classification(vault: Path, existing_id: str) -> str | None:
     from .. import frontmatter as fm
 
     try:
-        meta, _ = fm.parse_text(note_path.read_text(encoding="utf-8"))
+        meta, _ = fm.parse_text(read_regular_text(note_path))
     except OSError:
         return None
     value = meta.get("classification")
     return str(value) if value else None
 
 
-def set_aside_operational(claimed: Path, inbox: Path, declared: str) -> None:
-    """Consume an operational artifact without admitting it as knowledge."""
+def set_aside_operational(claimed: Path, inbox: Path, declared: str) -> Path | None:
+    """Consume an operational artifact without admitting it as knowledge.
+
+    A deliverable is held instead, at its level; the held path is returned."""
+    if (origin := claims.origin_of(claimed)) is not None:
+        return _hold(claimed, origin, f"operational_artifact:{declared}", [])
     dest_dir = inbox / common.OPERATIONAL_DIRNAME / declared
     dest = unique_destination(dest_dir, claimed.name)
     move_path(claimed, dest, 3)
@@ -480,6 +590,7 @@ def set_aside_operational(claimed: Path, inbox: Path, declared: str) -> None:
         "- set BRAIN_INGEST_ALLOW_OPERATIONAL=1 and re-drop it to override\n",
         3,
     )
+    return None
 
 
 def quarantine_claim(
@@ -487,10 +598,15 @@ def quarantine_claim(
     quarantine_dir: Path,
     reason: str,
     warnings: list[str],
-) -> None:
-    """Move a failed claim into a collision-safe quarantine sink."""
+) -> Path | None:
+    """Move a failed claim into a collision-safe quarantine sink.
+
+    A deliverable is held instead, at its level; the held path is returned."""
+    if (origin := claims.origin_of(claimed)) is not None:
+        return _hold(claimed, origin, reason, warnings)
     dest_dir = quarantine_dir / reason
     dest = unique_destination(dest_dir, claimed.name)
     move_path(claimed, dest, 3)
     report_lines = [f"quarantine_reason: {reason}"] + [f"- {w}" for w in warnings]
     write_sidecar(dest_dir / f"{dest.name}.reason.txt", "\n".join(report_lines) + "\n", 3)
+    return None

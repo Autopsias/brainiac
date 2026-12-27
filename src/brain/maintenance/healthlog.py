@@ -1,7 +1,9 @@
 """Health-metrics history: append, rotate, sparse metrics, and reads (OBS-01)."""
 from __future__ import annotations
 
+import contextlib
 import datetime
+import fnmatch
 import hashlib
 import itertools as itertools
 import json
@@ -11,6 +13,7 @@ import shlex as shlex
 from pathlib import Path
 from typing import Any
 import os
+import stat
 import time
 import uuid
 
@@ -78,6 +81,7 @@ def _count_files(dir_path: Path) -> int:
 
 def _acquire_health_history_lock(
     lock_path: Path, *, stale_after: float = HEALTH_HISTORY_LOCK_STALE_SECONDS,
+    deadline: float = 2 * HEALTH_HISTORY_LOCK_STALE_SECONDS,
 ) -> None:
     """Best-effort exclusive lock scoped ONLY to the tiny append+rotate
     critical section (correction 3) — deliberately separate from
@@ -86,47 +90,59 @@ def _acquire_health_history_lock(
     much-shorter-lived lock or two overlapping runs could both decide to
     rotate onto the same archive name. Blocks briefly (busy-wait), self-heals
     a lock older than ``stale_after`` (a crash mid-critical-section), and
-    never blocks indefinitely."""
-    import time
+    never blocks indefinitely: the VM can write here, so an entry no holder
+    makes (dated ahead, a link, a FIFO) is broken at once, and a lock that stays
+    fresh past ``deadline`` seconds raises ``TimeoutError`` (an ``OSError``)."""
+    from ..ingest.pipeline_files import pinned_parent
 
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    while True:
-        try:
-            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, str(time.time()).encode("ascii"))
-            os.close(fd)
-            return
-        except FileExistsError:
+    give_up = time.monotonic() + deadline
+    with pinned_parent(lock_path, 1) as (ref, dir_fd):
+        while True:
             try:
-                age = time.time() - lock_path.stat().st_mtime
-            except OSError:
-                age = stale_after + 1
-            if age > stale_after:
-                lock_path.unlink(missing_ok=True)
-                continue
-            time.sleep(0.05)
+                fd = os.open(ref, os.O_CREAT | os.O_EXCL | os.O_WRONLY, dir_fd=dir_fd)
+                os.write(fd, str(time.time()).encode("ascii"))
+                os.close(fd)
+                return
+            except FileExistsError:
+                if time.monotonic() > give_up:
+                    raise TimeoutError(f"{lock_path.name}: lock still held after {deadline:g}s") from None
+                try:
+                    st = os.stat(ref, dir_fd=dir_fd, follow_symlinks=False)
+                    # One second of slack for clock granularity on a live holder's lock.
+                    live = stat.S_ISREG(st.st_mode) and -1.0 <= time.time() - st.st_mtime <= stale_after
+                except OSError:
+                    live = False
+                if not live:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(ref, dir_fd=dir_fd)
+                    continue
+                time.sleep(0.05)
 
 
 def _release_health_history_lock(lock_path: Path) -> None:
-    lock_path.unlink(missing_ok=True)
+    from ..ingest.pipeline_files import pinned_parent
+
+    with (contextlib.suppress(FileNotFoundError),
+          pinned_parent(lock_path, 1, create=False) as (ref, dir_fd)):
+        os.unlink(ref, dir_fd=dir_fd)
 
 
 def _rotate_health_history(path: Path, archive_dir: Path) -> str:
     """Move the current file to a MONOTONICALLY-NAMED, create-exclusive
     archive segment — never overwrites an existing segment even if two
-    rotations somehow land in the same millisecond."""
-    import time
+    rotations somehow land in the same millisecond. A linked archive folder,
+    or a linked folder above it, raises ``OSError``."""
+    from ..ingest.pipeline_files import pinned_parent
 
-    archive_dir.mkdir(parents=True, exist_ok=True)
     for attempt in range(1000):
         stamp = f"{int(time.time() * 1000):x}-{attempt:03d}"
         dest = archive_dir / f"health-history-{stamp}.jsonl"
-        try:
-            fd = os.open(str(dest), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.close(fd)
-        except FileExistsError:
-            continue
-        os.replace(path, dest)
+        with pinned_parent(path, 1) as (src, src_fd), pinned_parent(dest, 2) as (ref, dest_fd):
+            try:
+                os.close(os.open(ref, os.O_CREAT | os.O_EXCL | os.O_WRONLY, dir_fd=dest_fd))
+            except FileExistsError:
+                continue
+            os.replace(src, ref, src_dir_fd=src_fd, dst_dir_fd=dest_fd)
         return str(dest)
     raise RuntimeError("could not allocate a unique health-history archive segment")
 
@@ -134,21 +150,34 @@ def _rotate_health_history(path: Path, archive_dir: Path) -> str:
 def _prune_old_files(dir_path: Path, pattern: str, retention_days: int) -> None:
     """Delete files under ``dir_path`` matching ``pattern`` whose mtime is
     older than ``retention_days``. Best-effort: a file that vanishes mid-scan
-    or resists deletion is skipped, never raised. Mirrors
+    or resists deletion is skipped, never raised, and so is the whole folder when
+    it, or the folder above it, is a link (the VM can plant one). Mirrors
     ``scripts/brain-synthesis.sh``'s ``find -mtime +N -delete`` posture. One
     shared implementation for the two near-identical mtime pruners this
     session added — the health-archive and the notify-marker cleanups (review
     finding [8])."""
+    from ..ingest.pipeline_files import pinned_parent
 
     if not dir_path.is_dir():
         return
     cutoff = time.time() - retention_days * 86400.0
-    for p in dir_path.glob(pattern):
-        try:
-            if p.stat().st_mtime < cutoff:
-                p.unlink(missing_ok=True)
-        except OSError:
-            continue
+    try:
+        with pinned_parent(dir_path / pattern, 2, create=False) as (_, dir_fd):
+            if dir_fd is None:
+                names = os.listdir(dir_path)
+            else:  # the pin can be search-only, so list through a readable handle on it
+                listing = os.open(".", os.O_RDONLY, dir_fd=dir_fd)
+                try:
+                    names = os.listdir(listing)
+                finally:
+                    os.close(listing)
+            for name in fnmatch.filter(names, pattern):
+                ref = dir_path / name if dir_fd is None else name
+                with contextlib.suppress(OSError):
+                    if os.stat(ref, dir_fd=dir_fd, follow_symlinks=False).st_mtime < cutoff:
+                        os.unlink(ref, dir_fd=dir_fd)
+    except OSError as exc:
+        _log.warning("[health] %s not pruned: %s", dir_path, exc)
 
 
 def _prune_health_archive(archive_dir: Path, retention_days: int) -> None:
@@ -187,8 +216,7 @@ def append_health_record(
         rotated = None
         if path.is_file() and path.stat().st_size + len(line) + 1 > limit:
             rotated = _rotate_health_history(path, archive_dir)
-        with path.open("a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
+        _append_line(path, line)
         _append_sparse_metrics(_config.health_sparse_path(vault), record)
         _prune_health_archive(archive_dir, retention)
         return {"appended": True, "rotated": rotated}
@@ -217,6 +245,38 @@ def append_health_record(
 SPARSE_METRICS = ("golden_score", "invariant_unreachable_gold", "remediation_cost_usd")
 
 
+def _read_log(path: Path) -> str:
+    """Text of a log on the VM-writable mount, or ``OSError``: a planted link or
+    FIFO is refused, never followed or blocked on."""
+    from ..ingest.pipeline_files import ReadRefused, read_nofollow
+
+    try:
+        return read_nofollow(path).decode("utf-8")
+    except ReadRefused as exc:
+        raise OSError(str(exc)) from None
+
+
+def _append_line(path: Path, line: str) -> None:
+    """Append one line to a log on the VM-writable mount, or raise ``OSError``.
+
+    The folder is pinned and the name opened ``O_NOFOLLOW | O_NONBLOCK``, so a
+    planted link is refused, not followed, and a planted FIFO never blocks.
+    """
+    from ..ingest.pipeline_files import pinned_parent
+
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+    for name in ("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY"):
+        flags |= getattr(os, name, 0)
+    with pinned_parent(path, 1) as (ref, dir_fd):
+        if dir_fd is None and ref.is_symlink():  # Windows has no O_NOFOLLOW
+            raise OSError(f"{path.name} is a symlink — refused")
+        fd = os.open(ref, flags, 0o666, dir_fd=dir_fd)
+        with os.fdopen(fd, "a", encoding="utf-8") as fh:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError(f"{path.name} is not a regular file — refused")
+            fh.write(line + "\n")
+
+
 def _append_sparse_metrics(sparse_path: Path, record: dict[str, Any]) -> None:
     """Mirror a record's non-null sparse metrics into the never-rotated
     sidecar (review finding [7]). No-op when the record carries none — so the
@@ -231,9 +291,7 @@ def _append_sparse_metrics(sparse_path: Path, record: dict[str, Any]) -> None:
     sparse["ts"] = record.get("ts")
     sparse["run_id"] = record.get("run_id")
     try:
-        sparse_path.parent.mkdir(parents=True, exist_ok=True)
-        with sparse_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(sparse, sort_keys=True) + "\n")
+        _append_line(sparse_path, json.dumps(sparse, sort_keys=True))
     except OSError:
         _log.warning("[health] sparse sidecar append failed (main record kept): %s",
                      sparse_path)
@@ -248,7 +306,7 @@ def read_sparse_history(vault: Path) -> list[dict[str, Any]]:
 
     path = _config.health_sparse_path(vault)
     try:
-        text = path.read_text(encoding="utf-8")
+        text = _read_log(path)
     except OSError:
         return []
     records: dict[str, dict[str, Any]] = {}
@@ -334,7 +392,7 @@ def read_health_history(
         paths.append(live)
     for p in paths:
         try:
-            text = p.read_text(encoding="utf-8")
+            text = _read_log(p)
         except OSError:
             continue
         for rec in parse_recommendation_lines(text):
@@ -408,9 +466,7 @@ def _local_log_dir(vault: Path) -> Path:
 def _append_local_jsonl(path: Path, record: dict[str, Any]) -> bool:
     """Best-effort JSONL append for local count-only logs."""
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, sort_keys=True) + "\n")
+        _append_line(path, json.dumps(record, sort_keys=True))
         return True
     except OSError:
         return False
@@ -423,7 +479,7 @@ def _read_local_jsonl(
     end_date: datetime.date | None = None,
 ) -> list[dict[str, Any]]:
     try:
-        text = path.read_text(encoding="utf-8")
+        text = _read_log(path)
     except OSError:
         return []
     out: list[dict[str, Any]] = []

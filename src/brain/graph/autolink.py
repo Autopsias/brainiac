@@ -28,7 +28,7 @@ import unicodedata
 from pathlib import Path
 
 from . import parse_wikilinks
-from ..notes import scan_vault
+from ..notes import load_note, scan_vault
 
 _DEFAULT_SCAN_VAULT = scan_vault
 AUTOLINK_ENV = "BRAIN_AUTOLINK"
@@ -40,6 +40,28 @@ def _scan_brain_notes(vault: Path) -> list:
     if scan_vault is _DEFAULT_SCAN_VAULT:
         return list(scan_vault(vault, zones=("brain",)))
     return list(scan_vault(vault))
+
+
+def preload_notes(vault: Path) -> list | None:
+    """One ``brain/`` scan for a batch to share; None on failure or when
+    autolink is off, so ``apply_autolinks`` behaves as with no preload."""
+    if not enabled():
+        return None
+    try:
+        return _scan_brain_notes(vault)
+    except Exception:  # noqa: BLE001 — linking never blocks a capture
+        return None
+
+
+def refresh_notes(notes: list, path: Path, vault: Path) -> list | None:
+    """``notes`` with the just-written ``path`` re-read, in scan (path) order;
+    None on failure, which makes the next preload rescan."""
+    try:
+        note = load_note(path, vault)
+        kept = [n for n in notes if n.path != path]
+        return sorted(kept + [note], key=lambda n: n.path) if note else kept
+    except Exception:  # noqa: BLE001 — linking never blocks a capture
+        return None
 
 
 def enabled() -> bool:
@@ -111,16 +133,19 @@ def _append_related(body: str, note_ids: list[str]) -> str:
 
 def apply_autolinks(
     body: str, *, title: str = "", origin: str = "", vault: Path,
+    notes: list | None = None,
 ) -> tuple[str, list[str]]:
     """Propose + apply conservative wikilinks to ``body``. Returns
     ``(new_body, added_note_ids)`` — ``added_note_ids`` is empty (and
     ``new_body is body``) on zero matches OR on any internal failure; never
-    raises, so every capture-time caller can call this unconditionally."""
+    raises, so every capture-time caller can call this unconditionally.
+    ``notes`` is an optional ``preload_notes`` result shared by a batch."""
     if not enabled():
         return body, []
     try:
         search_text = "\n".join(t for t in (title, body) if t)
-        notes = _scan_brain_notes(vault)  # one brain/-only scan per record; no cross-record cache
+        if notes is None:
+            notes = _scan_brain_notes(vault)  # one brain/-only scan per record
         candidates = list(find_person_links(search_text, vault, notes))
         candidates.extend(find_project_link("\n".join(t for t in (title, origin) if t), vault, notes))
         existing = set(parse_wikilinks(body))

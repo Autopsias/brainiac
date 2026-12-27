@@ -11,6 +11,7 @@ from .context import MaintenanceRun
 from .. import config, maintenance
 from ..atomic_temp import atomic_temp_path
 from .._support.core_protocols import CoreBound
+from .._support.regular_file import read_regular_bytes
 
 #: Stable ``notify_key`` of the refusal below. Without one the action item never
 #: reaches ``degradation_findings`` -> ``notify-sent/current.json`` -> ``brain
@@ -143,7 +144,7 @@ class GoldenFoldsService(CoreBound):
         raises into golden_fold's handler: nothing is scored, nothing crashes.
         """
         pin = config.golden_probes_pin_path(self._host.vault)
-        live = probes_path.read_bytes()
+        live = read_regular_bytes(probes_path)
         if not pin.is_file():
             pin.parent.mkdir(parents=True, exist_ok=True)
             config.secure_file_permissions(pin.parent, 0o700)

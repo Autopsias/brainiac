@@ -189,7 +189,7 @@ def read_raw_note_origin_suffix(vault: Path, note_id: str) -> str | None:
     if target.is_symlink() or not target.is_file():
         return None
     try:
-        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(fd, "r", encoding="utf-8") as fh:
             text = fh.read()
     except OSError:
@@ -283,7 +283,7 @@ def _read_disk_note_tier(vault: Path, rel_path: str) -> str:
     if target.is_symlink() or not target.is_file():
         return cls.DEFAULT_DENY_TIER
     try:
-        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(fd, "r", encoding="utf-8") as fh:
             text = fh.read()
     except OSError:

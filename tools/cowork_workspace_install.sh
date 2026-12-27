@@ -442,9 +442,20 @@ export BRAIN_MODEL_CACHE="$BRAIN_DIR/model"
 # (the common case) drops from a ~1h full re-embed to seconds/minutes instead
 # of always paying the full-rebuild cost. A hard failure (e.g. a corrupt index
 # file `sync` can't even open) falls back to an explicit full `rebuild`.
-if ! PYTHONPATH="$REPO/src" "$HOST_PY" -m brain.cli sync; then
+_sync_err_file="$(mktemp)"
+if ! PYTHONPATH="$REPO/src" "$HOST_PY" -m brain.cli sync 2>"$_sync_err_file"; then
+  cat "$_sync_err_file" >&2
+  if grep -q '^sync failed (WriterLockBusy)' "$_sync_err_file"; then
+    rm -f "$_sync_err_file"
+    echo "[install]   sync skipped: writer lock busy (another brain sync/maintain is running) — wait for it to finish and re-run instead of rebuilding" >&2
+    exit 1
+  fi
+  rm -f "$_sync_err_file"
   echo "[install]   sync failed (index missing/corrupt beyond sync's own guard) — falling back to full rebuild" >&2
   PYTHONPATH="$REPO/src" "$HOST_PY" -m brain.cli rebuild
+else
+  cat "$_sync_err_file" >&2
+  rm -f "$_sync_err_file"
 fi
 # The dest is VM-writable when co-located: a `mktemp`/`tee`/`chmod` there follows
 # a link the VM planted at the folder. Re-check the folder right before the

@@ -16,7 +16,7 @@ from pathlib import Path
 import re
 import stat
 import tempfile
-from typing import Any, BinaryIO, Callable, Collection, Iterator
+from typing import Any, BinaryIO, Callable, Collection, Generator
 import urllib.error
 import urllib.request
 import zipfile
@@ -235,7 +235,7 @@ def open_verified_zip(
     max_bytes: int = MAX_WHEEL_BYTES,
     missing_code: str = "missing_wheel",
     hash_code: str = "bad_wheel_hash",
-) -> Iterator[tuple[zipfile.ZipFile, str, int]]:
+) -> Generator[tuple[zipfile.ZipFile, str, int]]:
     """Copy a wheel once into a private file, verify its SHA-256 before ZIP parsing, and yield it."""
     buf, digest, size = copy_regular_verified(
         path, dest_path=dest_path, max_bytes=max_bytes, missing_code=missing_code, type_code=hash_code,

@@ -6,105 +6,22 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-from ..lock import _atomic_temp_path
-
-def _fsync_dir_strict(d: Path) -> None:
-    """fsync a directory ENTRY and RAISE if it fails.
-
-    ``cos._fsync_dir`` swallows every ``OSError`` from both the open and the
-    fsync. That is the right call for a best-effort flush, and the wrong one
-    to build a durability DECISION on: ``supersede`` unlinks its crash journal
-    on the strength of "both notes are on disk", and a silently-failed fsync
-    means it isn't. One extra directory fsync is microseconds; a silent one is
-    a lost rollback record (adversarial review round 3, 2026-08-10)."""
-    if os.name == "nt":
-        return          # Windows has no directory descriptors to sync
-    dfd = os.open(d, getattr(os, "O_DIRECTORY", os.O_RDONLY))
-    try:
-        os.fsync(dfd)
-    finally:
-        os.close(dfd)
+from ..atomic_temp import _fsync_dir_strict, write_bytes_durable
 
 def _write_atomic_durable(
     path: Path, data: bytes, *, mode: int, dir_fd: int | None = None
 ) -> None:
-    """Replace ``path`` with ``data`` atomically and DURABLY, or raise.
+    """:func:`brain.atomic_temp.write_bytes_durable` with an explicit ``mode``.
 
-    Same shape as ``cos._write_atomic`` — unpredictable temp name,
-    ``O_CREAT|O_EXCL|O_NOFOLLOW`` (a pre-created symlink at the temp name is
-    how a predictable ``<target>.tmp`` gets an attacker's file overwritten),
-    regular-file check, short-write loop, ``fsync``, ``os.replace``, parent
-    fsync. It is a SEPARATE function on purpose, and the reason is layering,
-    not preference: a vault note write must not route through a
-    chief-of-staff helper. Pointing ``write_note`` at ``cos._write_atomic``
-    made every note write intercept a COS *test double*
-    (``test_cos_approved_queue.py`` monkeypatches that symbol to inject a
-    staging crash), so an unrelated COS test started crashing the drain. A
-    shared primitive whose substitutions are scoped to one subsystem is not
-    actually shared.
-
-    Unlike ``cos._fsync_dir``, the parent fsync RAISES on failure —
-    ``supersede`` unlinks its crash journal on the strength of "both notes are
-    on disk", and a silently-failed fsync means they are not.
-
-    ``dir_fd``: an open handle on ``path.parent`` (see ``_open_dir_pinned``).
-    The temp create, the replace, the cleanup and the directory fsync then all
-    go through THAT handle by bare name, so a parent swapped for a link after
-    the caller's containment check cannot redirect the write (F72). ``None``
-    (the default) keeps the path-based calls unchanged."""
-    import stat as _stat
-
-    tmp = _atomic_temp_path(path)
-    pinned = dir_fd is not None
-    ref = tmp.name if pinned else tmp
-    kw = {"dir_fd": dir_fd} if pinned else {}
-    flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL
-             | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
-    fd = os.open(ref, flags, 0o600, **kw)
-    closed = False
-    try:
-        if not _stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError(f"refusing to write {tmp.name}: not a regular file")
-        view = memoryview(data)
-        while view:                       # os.write may write only part of it
-            n = os.write(fd, view)
-            if n <= 0:
-                raise OSError(f"write made no progress on {tmp.name} "
-                              f"({len(view)} bytes left)")
-            view = view[n:]
-        os.fsync(fd)
-        if mode != 0o600 and hasattr(os, "fchmod"):   # Windows has no fchmod; its mode bits mean nothing
-            os.fchmod(fd, mode)           # on the FD — the name is never re-resolved
-        os.close(fd)
-        closed = True
-        if pinned:   # the leaf is replaced, never followed, as with os.replace(tmp, path)
-            os.replace(ref, path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-        else:
-            os.replace(tmp, path)
-    except BaseException:
-        if not closed:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-        try:
-            if pinned:
-                os.unlink(ref, dir_fd=dir_fd)
-            else:
-                tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
-    if dir_fd is None:
-        _fsync_dir_strict(path.parent)
-    else:
-        os.fsync(dir_fd)                  # strict, like _fsync_dir_strict
+    Never route this through a chief-of-staff helper: pointing ``write_note`` at
+    ``cos._write_atomic`` made every note write hit a COS test double."""
+    write_bytes_durable(path, data, mode=mode, dir_fd=dir_fd)
 
 # Pinning needs directory handles and dir_fd on open/rename (not Windows).
 # ``os.replace`` is absent from ``supports_dir_fd`` but takes src/dst_dir_fd
 # wherever ``os.rename`` does.
-_CAN_PIN_DIR = (hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd
-                and os.rename in os.supports_dir_fd)
+_CAN_PIN_DIR = (hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
+                and os.open in os.supports_dir_fd and os.rename in os.supports_dir_fd)
 
 # Search-only directory handle (``x`` without ``r``): O_SEARCH (macOS, BSDs) or
 # Linux O_PATH; ``None`` where neither exists. Used for ANCESTORS only, and only
@@ -115,7 +32,10 @@ _CAN_PIN_DIR = (hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd
 _SEARCH_ONLY = getattr(os, "O_SEARCH", getattr(os, "O_PATH", None))
 
 def _open_dir_at(name: str, dir_fd: int | None, ancestor: bool) -> int:
-    flags = os.O_DIRECTORY | os.O_NOFOLLOW
+    directory, nofollow = getattr(os, "O_DIRECTORY", 0), getattr(os, "O_NOFOLLOW", 0)
+    if not (directory and nofollow):  # without them the open would follow a link
+        raise OSError(errno.ENOTSUP, "cannot pin a directory on this platform")
+    flags = directory | nofollow
     try:
         return os.open(name, os.O_RDONLY | flags, dir_fd=dir_fd)
     except PermissionError:

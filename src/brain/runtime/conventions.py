@@ -175,6 +175,13 @@ NOTE_CREATION_POLICIES: dict[str, dict[str, str]] = {
                   "no autolink pass — the one link that matters is the "
                   "owner-confirmed anchor, and the daily folds link the rest",
     },
+    "maintenance.interview_apply._drop_record": {
+        "path": "maintenance.interview_apply._drop_record (INT-01: the owner-interview "
+                "record -> raw/)",
+        "kind": "exempt",
+        "reason": "a raw/ source, outside the brain/ linking obligation "
+                  "(AGENTS.md §3); it already cites every note the questions named",
+    },
     "_assets.scripts.brain_synthesis_codex.commit": {
         "path": "_assets/scripts/brain_synthesis_codex.py commit (the opt-in "
                 "Codex Sunday synthesis: a NEW brain/resources/ source-derived "

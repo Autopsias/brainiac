@@ -27,6 +27,7 @@ from .._support.mcp_profiles import (
     PROFILE_READ_ONLY as PROFILE_READ_ONLY,
     PROFILES as PROFILES,
     READ_TOOLS as READ_TOOLS,
+    TOOL_POLICIES,
     TOOLS as TOOLS,
     WRITE_TOOLS as WRITE_TOOLS,
     _ACTIVE_PROFILE as _ACTIVE_PROFILE,
@@ -297,8 +298,10 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
 
 TOOL_SPEC_BY_NAME: dict[str, ToolSpec] = {spec.name: spec for spec in TOOL_CATALOG}
 
-if tuple(spec.name for spec in TOOL_CATALOG) != TOOLS:  # pragma: no cover - static invariant
-    raise RuntimeError("TOOL_CATALOG order drifted from brain._support.mcp_profiles.TOOLS")
+if [(s.name, s.kind) for s in TOOL_CATALOG] != [
+    (p.name, p.kind) for p in TOOL_POLICIES
+]:  # pragma: no cover - static invariant
+    raise RuntimeError("TOOL_CATALOG drifted from brain._support.mcp_profiles.TOOL_POLICIES")
 
 
 #: Active canonical local principal inside an in-flight broker/dispatch call.

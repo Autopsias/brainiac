@@ -50,18 +50,6 @@ def check_cos_deployed_skill() -> dict | None:
 # Surface 8 — staged Cowork workspaces (tools/workspace_registry.py entries)
 # --------------------------------------------------------------------------
 
-def _cowork_vault_dir(entry: dict) -> str:
-    """The dir a cowork-vm entry's `.brain` actually lives under: the
-    registry's ``vault_path`` — the same field ``cowork_workspace_install.sh``
-    treats as ``$VAULT`` and the Cowork VM reads. ``workspace_path`` is the
-    PARENT checkout dir; its own `.brain` (if any) is the unrelated host
-    stage — reading it here is exactly the false-green bug (a stale
-    cowork-vm engine at `vault_path/.brain` hid behind a current
-    `workspace_path/.brain`). Falls back to ``workspace_path`` only if
-    ``vault_path`` is absent (malformed/legacy entry)."""
-    return entry.get("vault_path") or entry.get("workspace_path", "")
-
-
 # `check_staged_workspaces` and `check_staged_skill_bundles` are RE-EXPORTS,
 # not definitions. They were defined here, hardcoding
 # `Path(vault_dir) / ".brain"`. Closed Stacks (2026-08-29) rewrote both in
@@ -75,6 +63,7 @@ def _cowork_vault_dir(entry: dict) -> str:
 # second copy to drift. `check_workspace_schema` below keeps its own
 # `<vault>/.brain`: the snapshot is not a STAYS-on-the-mount directory.
 from .vmstaging import (  # noqa: E402,F401  (facade re-export)
+    _cowork_vault_dir as _cowork_vault_dir,
     check_staged_skill_bundles as check_staged_skill_bundles,
     check_staged_workspaces as check_staged_workspaces,
 )
@@ -747,7 +736,7 @@ def _build_registry_opener(scope: _DeadlineScope) -> Any:
 
     class _DeadlineHTTPSHandler(urllib.request.HTTPSHandler):
         def https_open(self, req: Any) -> Any:
-            return self.do_open(https_cls, req, context=self._context)
+            return self.do_open(https_cls, req, context=self._context)  # ty: ignore[unresolved-attribute]  # typeshed omits HTTPSHandler._context
 
     opener = urllib.request.OpenerDirector()
     opener.add_handler(urllib.request.ProxyHandler({}))
@@ -925,7 +914,7 @@ def fetch_pypi_latest_version_detailed(
         code, reason = exc.code, exc.reason
         _quiet(exc.close)
         return _fetch_err("lookup_http_error", f"HTTP {code}: {reason}", http_status=code)
-    except Exception as exc:  # noqa: BLE001 - network boundary: classify timeout vs network error
+    except Exception as exc:  # noqa: BLE001 — network boundary: classify timeout vs network error
         if _is_timeout_error(exc):
             return _fetch_err("lookup_timeout", f"timeout after {bounded:.1f}s")
         return _fetch_err("lookup_network_error", f"{type(exc).__name__}: {exc}")

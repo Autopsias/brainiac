@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import frontmatter as fm
+from ..notes import _vault_root_id, read_note_text_safe
 from .folds import (
     BranchOutcome, EXTRACT_RETRY, EXTRACT_RETRY_MAX_ATTEMPTS, Intent,
     KEY_SUBFLOOR, RETRY_COPY_TO_INBOX,
@@ -114,14 +115,12 @@ def subfloor_retry_targets(core: Any) -> list[tuple[str, Path]]:
     vault = Path(core.vault)
     originals = vault.resolve() / "raw" / "originals"
     metric = subfloor_families(core.index.conn)
+    vault_id = _vault_root_id(vault)
     out: list[tuple[str, Path]] = []
     for nid in sorted(metric.get("members") or []):
         note_path = vault / "raw" / f"{nid}.md"
-        try:
-            text = note_path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        if NO_TEXT_MARKER not in text:
+        text = read_note_text_safe(note_path, vault, vault_id)
+        if text is None or NO_TEXT_MARKER not in text:
             continue
         try:
             meta, _body = fm.parse_text(text)
@@ -181,11 +180,8 @@ def _retry_already_resolved(vault: Path, content_hash: str) -> bool:
     note_id = manifest.get(content_hash)
     if not note_id:
         return False
-    try:
-        text = (vault / "raw" / f"{note_id}.md").read_text(encoding="utf-8")
-    except OSError:
-        return False
-    return NO_TEXT_MARKER not in text
+    text = read_note_text_safe(vault / "raw" / f"{note_id}.md", vault)
+    return text is not None and NO_TEXT_MARKER not in text
 
 
 def _entry_converted(row: dict[str, Any], content_hash: str) -> list[str]:

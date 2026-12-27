@@ -4,11 +4,9 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 from ..cowork.snapshot_guard import snapshot_lands_on_the_mount
-from .stage_failure import _failed, _stage_failure
 from ..doctor.vmstaging import put_file_nofollow
 from ..doctor import (
     CHANNEL_EDITABLE,
@@ -39,17 +37,6 @@ ENGINE_INSTALL_TIMEOUT_S = 1800
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 ChannelDetector = Callable[[Optional[Path]], str]
 VenvBinResolver = Callable[[Path, str], Path]
-
-
-@dataclass(frozen=True)
-class WorkspaceStageCallbacks:
-    """Source callbacks for filesystem staging seams."""
-
-    packaged_script: Callable[[str, Optional[Path]], Optional[Path]]
-    resolve_model_source: Callable[[], tuple[Path, str]]
-    stage_model_cache: Callable[[Path, tuple[Path, str]], dict]
-    ssot_version: Callable[[Path], Optional[str]]
-    read_version_stamp: Callable[[Path], Optional[str]]
 
 
 def _read_installed_version(
@@ -686,7 +673,13 @@ def stage_engine_and_skills(
     *,
     workspace_path: str | None = None,
     model_source: tuple[Path, str] | None = None,
-    callbacks: WorkspaceStageCallbacks,
+    # Passed in by the `brain.update` facade: importing `.venv` here is a cycle,
+    # and the facade's names are what callers patch.
+    packaged_script: Callable[[str, Optional[Path]], Optional[Path]],
+    resolve_model_source: Callable[[], tuple[Path, str]],
+    stage_model_cache: Callable[[Path, tuple[Path, str]], dict],
+    ssot_version: Callable[[Path], Optional[str]],
+    read_version_stamp: Callable[[Path], Optional[str]],
 ) -> dict:
     """Stage one Cowork workspace from the current checkout.
 
@@ -725,8 +718,8 @@ def stage_engine_and_skills(
     for cache_dir in (engine_dir / "brain").rglob("__pycache__"):
         shutil.rmtree(cache_dir, ignore_errors=True)
 
-    source = model_source or callbacks.resolve_model_source()
-    model_status = callbacks.stage_model_cache(brain_dir, source)
+    source = model_source or resolve_model_source()
+    model_status = stage_model_cache(brain_dir, source)
 
     skills_src_dir = engine_src / "dist" / "cowork-skills"
     skills_dst_dir = brain_dir / "skills"
@@ -753,13 +746,13 @@ def stage_engine_and_skills(
     _stage_agents_with_reference(engine_src, brain_dir)
 
     for script_name in ("vm-selftest.sh", "vm-boundary-probe.sh"):
-        script_src = callbacks.packaged_script(script_name, engine_src)
+        script_src = packaged_script(script_name, engine_src)
         if script_src is not None:
             destination = brain_dir / script_name
             put_file_nofollow(script_src, destination, 0o755)
 
-    ssot = callbacks.ssot_version(engine_src)
-    staged = callbacks.read_version_stamp(engine_dir / "brain" / "_version.py")
+    ssot = ssot_version(engine_src)
+    staged = read_version_stamp(engine_dir / "brain" / "_version.py")
     return {
         "ssot_version": ssot,
         "staged_version": staged,
@@ -818,6 +811,28 @@ def _sync_timeout_result(workspace_path: str, target: Any) -> dict:
             "this workspace with tools/cowork_workspace_install.sh"
         ),
     }
+
+
+def _failed(workspace_path: str, target: Any, reason: str) -> dict:
+    """One shape for every failure row this restage can produce."""
+    return {"workspace_path": workspace_path, "target": target,
+            "status": "failed", "reason": reason}
+
+
+def _stage_failure(stage_info: dict) -> str | None:
+    """Reason a re-stage landed wrong, or None when it is sound."""
+    if not stage_info["version_ok"]:
+        return (
+            f"staged engine version {stage_info['staged_version']!r} != "
+            f"SSOT {stage_info['ssot_version']!r} after re-stage — "
+            "engine copy landed a missing/stale _version.py stamp"
+        )
+    if not stage_info.get("binaries_ok", True):
+        return stage_info["binaries_detail"]
+    if stage_info["skills_shipped"] == 0:
+        return (f"no .skill bundles found in {stage_info['skills_src_dir']} "
+                "to refresh — run tools/package_clients.py in the checkout")
+    return None
 
 
 def _restage_cowork_workspace(

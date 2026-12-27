@@ -22,6 +22,11 @@ PRE_HAND_IN_TESTS: tuple[str, ...] = (
     "tests/test_export_cleanroom.py",
     "tests/test_cowork_skill_verbs.py",
     "tests/test_architecture_invariants.py",
+    "tests/test_no_fixed_tmp_sibling.py",
+    "tests/test_remediation_enforcement.py",
+    "tests/test_publish_import_convention.py",
+    "tests/test_windows_ast_guard.py",
+    "tests/test_no_splitlines_in_parsers.py",
 )
 SHARED_CONFIG_PATHS: frozenset[str] = frozenset({
     "pyproject.toml",
@@ -383,7 +388,7 @@ def select_tests(
             return SelectionResult([], True, f"changed file maps to no test: {ch.path}", total, changed_paths)
         selected |= mapped
 
-    # Always include the four pre-hand-in files when they exist in this tree.
+    # Always include the pre-hand-in files and the static invariant guards when they exist in this tree.
     for core_test in PRE_HAND_IN_TESTS:
         if core_test in test_files:
             selected.add(core_test)

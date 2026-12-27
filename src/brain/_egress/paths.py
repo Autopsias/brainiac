@@ -6,12 +6,15 @@ the 200 ms budget and every module stays within the repo size/complexity gates.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
 import stat
+import sys
 import time
-from typing import Any
+from collections.abc import Callable, Sequence
+from typing import Any, NamedTuple
 
 #: Strict byte cap for dereferenced `@file` / `< file` payload inspection.
 #: Larger attachments fail closed rather than risking Claude Code's 5s timeout.
@@ -50,6 +53,42 @@ def _is_fs_root(path_str: str) -> bool:
     if re.match(r"^[a-z]:/?$", norm):
         return True
     return False
+
+
+def joined(base: str, word: str) -> list[str]:
+    """``base/word`` normalized, plus the raw join when ``..`` may cross a symlink."""
+    raw = os.path.join(base, word) if base else word
+    if "$" not in raw:
+        norm = os.path.normpath(raw)
+        return [norm, raw] if ".." in raw.split("/") else [norm]
+    parts: list[str] = []
+    for part in raw.split("/"):
+        if part == ".." and parts and "$" not in parts[-1]:
+            parts.pop()
+        elif part not in ("", ".", ".."):
+            parts.append(part)
+    return [("/" if raw.startswith("/") else "") + "/".join(parts)]
+
+
+def path_pieces(token: str) -> list[str]:
+    """The token and each part of it that can be a path (``of=X``, ``-oX``, ``a:X``)."""
+    out = [token]
+    if token.startswith("-") and not token.startswith("--"):
+        out.append(token[2:])
+    for sep in "=:":
+        if sep in token:
+            out.append(token.split(sep, 1)[1])
+    out.extend(p for p in re.split(r"[=:,]", token) if re.search(r"[/~$]", p))
+    return [p for p in dict.fromkeys(out) if p and p != "-"]
+
+
+def reaches_home(path_str: str) -> bool:
+    """True for the home directory and for a path with more parts than it has."""
+    here, home = (
+        [part for part in os.path.normpath(p).casefold().split("/") if part]
+        for p in (path_str, os.path.expanduser("~"))
+    )
+    return here == home or len(here) > len(home)
 
 
 def _has_symlink_component(path_str: str) -> bool:
@@ -316,34 +355,225 @@ def update_session_union(
     return record
 
 
+GUARD_STEM = "brainiac-egress-guard"
+_GUARD_SUFFIXES = (".sh", ".engine", ".python", ".registry")
+_UNKNOWN_RE = re.compile(r"(?:\$\w*)+")
+
+
+class Reach(NamedTuple):
+    """A path that a shell command names, and what the command does to it."""
+
+    path: str
+    #: "" only names it, "file" writes or removes that one path, "tree" all below too.
+    change: str = ""
+    #: For a tree walked by ``find -name``: can it act on this ``(name, path)``?
+    may_reach: Callable[[str, str], bool] | None = None
+
+
+def _fold(path_str: str) -> str:
+    """Spell a path the way the host compares it: APFS and NTFS ignore case."""
+    is_win = _is_win_path(path_str)
+    norm = path_str.replace("\\", "/") if is_win else path_str
+    if not is_win and sys.platform not in ("darwin", "win32"):
+        return norm
+    if not norm.isascii():
+        import unicodedata
+
+        norm = unicodedata.normalize("NFD", norm)
+    return norm.casefold()
+
+
+def _parts(path_str: str) -> list[str]:
+    parts: list[str] = []
+    for part in _fold(path_str).split("/"):
+        if part not in ("", ".") and not (part == "**" and parts[-1:] == ["**"]):
+            parts.append(part)
+    return parts
+
+
+def _part_matches(pattern: str, name: str) -> bool:
+    if pattern == name:
+        return True
+    if name.startswith(".") and not pattern.startswith("."):
+        return False
+    return _glob_matches(pattern, name)
+
+
+def _glob_matches(pattern: str, name: str) -> bool:
+    pattern = re.sub(r"\[\[:\w+:\]\]", "?", pattern).replace("[^", "[!")
+    return fnmatch.fnmatchcase(name, pattern)
+
+
+def _path_matches(
+    pattern: list[str], own: list[str], mode: str, tried: set[tuple[int, int]] | None = None
+) -> bool:
+    """True when ``pattern`` can name ``own``.
+
+    ``exact`` stops there. ``tree`` also accepts a path below ``own``. ``word`` does
+    too, but wants the last part of ``own`` spelled out: ``/**/*.json`` in a read
+    names no file. ``tried`` holds the pairs of ends that did not match, so a pattern
+    with many ``**`` takes no more steps than ``pattern`` times ``own``.
+    """
+    tried = set() if tried is None else tried
+    ends = (len(pattern), len(own))
+    if ends in tried:
+        return False
+    tried.add(ends)
+    if not own:
+        return mode != "exact" or not pattern or pattern == ["**"]
+    if not pattern:
+        return False
+    spelled = mode == "word" and len(own) == 1
+    if pattern[0] == "**":
+        return _path_matches(pattern[1:], own, mode, tried) or (
+            not spelled and _path_matches(pattern, own[1:], mode, tried)
+        )
+    if spelled and not _is_telling(pattern[0]):
+        return False
+    return _part_matches(pattern[0], own[0]) and _path_matches(
+        pattern[1:], own[1:], mode, tried
+    )
+
+
+def _tree_holds_own(root: list[str], word: Reach, owns: list[list[str]]) -> bool:
+    """True when the walk of ``root`` acts on a control file or a directory above it."""
+    below = [*root, "**"]
+    if word.may_reach is None:
+        return any(_path_matches(below, own, "exact") for own in owns)
+    return any(
+        _path_matches(below, own[:n], "exact")
+        and word.may_reach(own[n - 1], "/" + "/".join(own[:n]))
+        for own in owns
+        for n in range(1, len(own) + 1)
+    )
+
+
+def _unknown_names_own(word: Reach, owns: list[list[str]]) -> bool:
+    """Judge a path with an unknown part (``$X/…``) by the literal end it does show.
+
+    Only the guard's own file names count: ``$X/.claude`` and ``$X/workspaces.json`` are
+    normally in a project. The registry and the session directory have generic names,
+    so those need the directory before them spelled out too.
+    """
+    known = _parts(word.path)
+    if not known:
+        return False
+    pattern: list[str] = []
+    for part in known:
+        part = "**" if _UNKNOWN_RE.fullmatch(part) else _UNKNOWN_RE.sub("*", part)
+        if part != "**" or pattern[-1:] != ["**"]:
+            pattern.append(part)
+    placed = len(known) > 1 and "$" not in known[-2]
+    return _is_telling(pattern[-1]) and any(
+        _path_matches(pattern, own, "exact")
+        for own in owns
+        if placed or own[-1].startswith(GUARD_STEM)
+    )
+
+
+def _is_telling(pattern: str) -> bool:
+    """False for ``*`` or ``*.json``: a wide glob in a read names no file."""
+    if not re.search(r"[*?\[]", pattern):
+        return True
+    return len(re.sub(r"[*?\[\]]", "", os.path.splitext(pattern)[0])) >= 5
+
+
+def _word_names_own(
+    word: Reach, hooks: list[list[str]], state: list[list[str]], union: list[list[str]]
+) -> bool:
+    """True when a word of a shell command is, or changes, a control file.
+
+    Another hook in the same directory is not one: sessions run and edit those by
+    their ``~/.claude/hooks/…`` name all day. ``state`` is the registry and the
+    session directory, ``union`` the files in the latter.
+    """
+    files = [[*d, GUARD_STEM + suffix] for d in hooks for suffix in _GUARD_SUFFIXES]
+    if "$" in word.path:
+        return _unknown_names_own(word, [*files, *state])
+    for parts in map(_parts, _spellings(word.path)):
+        if word.change == "tree" and _tree_holds_own(
+            parts, word, [*files, *state, *union]
+        ):
+            return True
+        if not parts or word.may_reach:
+            continue
+        mode = "tree" if word.change else "word"
+        if any(_path_matches(parts, s, mode) for s in state):
+            return True
+        if parts[-1].startswith(GUARD_STEM + "."):  # any file of the guard, new ones too
+            files.extend([*d, parts[-1]] for d in hooks)
+        if (word.change or _is_telling(parts[-1])) and any(
+            _path_matches(parts, f, "exact") for f in files
+        ):
+            return True
+    return False
+
+
+def _spellings(path_str: str) -> set[str]:
+    out = {os.path.normpath(path_str)}
+    try:
+        out.add(os.path.realpath(path_str))
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def _union_files(sessions_dir: str) -> list[list[str]]:
+    try:
+        return [[*_parts(sessions_dir), _fold(n)] for n in os.listdir(sessions_dir)]
+    except OSError:
+        return []
+
+
+def _with_real(paths: list[str]) -> list[str]:
+    out = list(paths)
+    for own in paths:
+        try:
+            out.append(os.path.realpath(own))
+        except OSError:
+            pass
+    return list(dict.fromkeys(out))
+
+
 def check_control_files(
     hooks_dir: str,
     registry_path: str,
     text: str,
     target: str,
     pairs: list[tuple[str, str]],
+    words: Sequence[Reach] = (),
+    deadline: float = float("inf"),
 ) -> str | None:
-    """Return the protected path if this call names the guard's own control files."""
-    protected: list[str] = []
-    if hooks_dir and is_abs_path(hooks_dir):
-        protected.append(hooks_dir)
-        try:
-            real_hooks = os.path.realpath(hooks_dir)
-            if real_hooks and real_hooks != hooks_dir:
-                protected.append(real_hooks)
-        except OSError:
-            pass
+    """Return the protected path if this call names the guard's own control files.
+
+    ``target`` is resolved by the caller, who knows the directory the tool runs in.
+    ``words`` are the paths :mod:`brain._egress.control` found in a shell command.
+    Raises ``TimeoutError`` when ``deadline`` passes first (a slow file system).
+    """
+    hooks = _with_real([hooks_dir] if hooks_dir and is_abs_path(hooks_dir) else [])
+    state = []
     if registry_path:
-        protected.append(
-            os.path.join(os.path.dirname(registry_path), "egress-sessions")
-        )
-        protected.append(registry_path)
+        sessions = os.path.join(os.path.dirname(registry_path), "egress-sessions")
+        state = _with_real([sessions, registry_path])
 
     pair_text = " ".join(f"{r} {p}" for r, p in pairs)
-    haystack = f"{text} {target} {pair_text}"
-    for own in protected:
-        if own and own in haystack:
+    haystack = _fold(f"{text} {target} {pair_text}")
+    for own in (*hooks, *state):
+        if _fold(own) in haystack:
             return own
+    if target:
+        written = [resolve_attachment_path(target, ""), *(r for r, _ in pairs if r)]
+        for parts in (_parts(s) for path_str in written for s in _spellings(path_str)):
+            for own in (*hooks, *state):
+                if parts[: len(_parts(own))] == _parts(own):
+                    return own
+    union = _union_files(state[0]) if any(w.may_reach for w in words) and state else []
+    own_parts = ([_parts(h) for h in hooks], [_parts(s) for s in state], union)
+    for word in words:
+        if time.monotonic() > deadline:
+            raise TimeoutError
+        if _word_names_own(word, *own_parts):
+            return word.path
     return None
 
 

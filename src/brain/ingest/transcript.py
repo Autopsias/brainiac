@@ -27,7 +27,7 @@ from typing import Any
 
 from . import pipeline as _pipeline
 from .handlers.base import density_gate
-from ..notes import safe_slug
+from ..notes import read_note_text, safe_slug
 
 MAX_TRANSCRIPT_BYTES = 50 * 1024 * 1024
 _ENCODINGS = ("utf-8", "utf-8-sig", "latin-1")
@@ -143,7 +143,8 @@ def _existing_note_result(
         return None
     from .. import frontmatter as fm
 
-    existing_meta, _ = fm.parse_text(note_path.read_text(encoding="utf-8"))
+    # Raises when the note cannot be read: unknown content is not a collision.
+    existing_meta, _ = fm.parse_text(read_note_text(note_path, vault))
     if str(existing_meta.get("sha256", "")) != body_sha:
         return {
             "ok": False,

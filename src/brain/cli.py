@@ -93,7 +93,6 @@ from .cli_cmds._common import (  # noqa: F401  (facade re-export)
     _emit as _emit,
     _excluded_note as _excluded_note,
     _filter_dicts as _filter_dicts,
-    _freshness_block as _freshness_block,
     _json_default as _json_default,
 )
 if TYPE_CHECKING:
@@ -585,7 +584,6 @@ def serve_warm(idle_s: float | None = None) -> int:
 
 from .cli_cmds._help import EPILOG as EPILOG  # noqa: E402,F401  (facade re-export)
 from .cli_cmds._render import (  # noqa: E402,F401  (facade re-export)
-    _capture_rerank_metadata as _capture_rerank_metadata,
     _concealment_notice as _concealment_notice,
     _header_line as _header_line,
     _own_mark as _own_mark,

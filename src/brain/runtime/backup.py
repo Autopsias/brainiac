@@ -82,6 +82,10 @@ class UnsafeLink(ValueError):
                          "replace it with the file itself, or remove it")
 
 
+class SigningKeyRequired(ValueError):
+    """The archive carries a signed history and there is no public key to check it."""
+
+
 class LowCapacityError(OSError):
     """The target disk does not have enough free space; nothing was written."""
 
@@ -272,6 +276,11 @@ def _read_chain(audit_log: Path | None, required: bool = False) -> bytes:
     return chain[: chain.rfind(b"\n") + 1]  # drop a line still being appended
 
 
+def _record_count(chain: bytes) -> int:
+    """Non-blank records, split on b"\n" as the chain verifier splits them."""
+    return sum(1 for line in chain.split(b"\n") if line.strip())
+
+
 def _write_tar_gz(sink, vault: Path, files: list[Path], chain: bytes) -> None:
     """Stream a gzip tar of ``files`` (+ the audit chain) into ``sink``: no
     whole-archive copy in memory, whatever the vault size."""
@@ -404,7 +413,7 @@ def create_backup(vault: Path, dest_dir: Path, *, name: str | None = None,
         plaintext_bytes=sink.plain_bytes,
         ciphertext_bytes=sink.written,
         notes=sum(1 for p in files if p.suffix == ".md"),
-        audit_chain_records=sum(1 for line in chain.splitlines() if line.strip()),
+        audit_chain_records=_record_count(chain),
         scheduled=scheduled,
         vault_id=_vault_id(vault, create=True),
         audit_chain_bytes=len(chain),
@@ -630,7 +639,7 @@ def proven_history(manifest: Path, key: bytes, public_key_pem: bytes | None = No
         if sha != data["plaintext_sha256"]:
             return None
         raw_rec = data.get("audit_chain_records", 0)
-        if isinstance(raw_rec, bool) or sum(1 for line in chain.splitlines() if line.strip()) != int(raw_rec):
+        if isinstance(raw_rec, bool) or _record_count(chain) != int(raw_rec):
             return None  # the history the manifest promises is not all there
         want = data.get("audit_chain_sha256")
         if want and hashlib.sha256(chain).hexdigest() != want:
@@ -787,7 +796,8 @@ def restore_backup(archive: Path, dest_dir: Path, *, audit_log: Path | None = No
     decryption — a tampered ``.enc`` or a wrong key raises rather than restoring
     garbage. The archived audit chain goes to ``audit_log`` (default: the new
     vault's own default log); every refusal happens before anything is written.
-    With ``public_key_pem`` a history whose signatures do not verify is refused.
+    An archive that carries a history needs ``public_key_pem``: without it, or when
+    the signatures do not verify, restore refuses. An archive with no history does not.
 
     Extraction is safe against path traversal AND symlink/hardlink escapes:
     Python 3.12+ (and the 3.8.17/3.9.17/3.10.12/3.11.4+ backports) use the
@@ -802,10 +812,15 @@ def restore_backup(archive: Path, dest_dir: Path, *, audit_log: Path | None = No
     members, sha, encrypted, chain = _scan(archive, require_encrypted=must_encrypt,
                                            keep=AUDIT_MEMBER)
     _check_members(members, dest_dir)
-    has_chain = any(m.name == AUDIT_MEMBER and m.isfile() for m in members)
-    if has_chain and public_key_pem is not None and not verify_chain_bytes(chain, public_key_pem):
-        raise ValueError(f"the signed history in {archive} does not verify with this "
-                         "signing key; nothing was restored")
+    # by name alone: a link or folder with that name is refused below, not skipped
+    has_chain = any(m.name == AUDIT_MEMBER for m in members)
+    if has_chain:
+        if public_key_pem is None:
+            raise SigningKeyRequired(f"{archive} carries a signed history and no signing key is "
+                                     "available to verify it; nothing was restored")
+        if not verify_chain_bytes(chain, public_key_pem):
+            raise ValueError(f"the signed history in {archive} does not verify with this "
+                             "signing key; nothing was restored")
     log, log_resumed = (
         _audit_target(dest_dir, audit_log, source_audit_log, archive_sha=sha, chain=chain)
         if has_chain else (None, False)
@@ -857,7 +872,7 @@ def restore_backup(archive: Path, dest_dir: Path, *, audit_log: Path | None = No
         "plaintext_sha256": sha,
         "dest": str(dest_dir),
         "audit_log": str(log) if log is not None else None,
-        "audit_chain_records": sum(1 for line in chain.splitlines() if line.strip()),
+        "audit_chain_records": _record_count(chain),
         # the archived vault's ids: the restored vault still sees those earlier copies
         "restored_from": restored_from,
     }

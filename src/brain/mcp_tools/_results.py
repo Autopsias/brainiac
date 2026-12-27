@@ -457,7 +457,7 @@ def _compact_envelope(out: dict[str, Any], budget: int) -> None:
     for field in ("care_warning", "query", "pattern", "note", "message"):
         if _json_size(out) > budget:
             _fit_str_field(out, field, out, budget)
-    for opt_key in ("care_warning", "freshness", "note", "message"):
+    for opt_key in ("embedder_notice", "care_warning", "freshness", "note", "message"):
         if _json_size(out) > budget:
             out.pop(opt_key, None)
     _compact_egress(out, budget)

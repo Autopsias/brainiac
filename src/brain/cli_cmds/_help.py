@@ -12,14 +12,15 @@ agentic tool surface (lexical-first, embed lazily):
                         alias/title leg (rrf_k=60; BRAIN_EXACT_LEG_ENABLED=0
                         disables). Cross-encoder rerank ON by default (window
                         20, cap 50; --no-rerank / BRAIN_RERANK_DISABLED=1;
-                        timeout $BRAIN_RERANK_TIMEOUT_S=30s). Adaptive gate
+                        timeout $BRAIN_RERANK_TIMEOUT_S, default 30s, 75s at 50). Adaptive gate
                         skips rerank on unique exact pin (--no-rerank-gate /
                         BRAIN_RERANK_GATE_DISABLED=1). --explain emits gated
                         per-stage attribution.
   --variant             repeatable alternative phrasing/translation (max 4,
                         BRAIN_VARIANTS_ENABLED=0 disables; outer BRAIN_MULTI_RRF_K=60,
                         BRAIN_MULTI_GUARD=1). 2+ variants run --rerank-fused
-                        by default (--no-rerank-fused / BRAIN_RERANK_FUSED_DISABLED=1).
+                        by default (--no-rerank-fused / BRAIN_RERANK_FUSED_DISABLED=1);
+                        that pass reads 50 candidates and ignores --rerank-top.
   BRAIN_ZONE_WEIGHTS    optional JSON dense-only zone multiplier (neutral by
                         default; BRAIN_ZONE_SCOPE=semantic_only|all,
                         BRAIN_ZONE_SOURCE_MODE=column).

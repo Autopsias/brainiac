@@ -1,6 +1,7 @@
 """Note model + vault scanning. Markdown files are the single source of truth."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from . import frontmatter
+from ._support.regular_file import read_regular_bytes
 from .provenance import index_frontmatter_json
 
 
@@ -29,7 +31,7 @@ def sha256_file(path: "Path | str") -> str:
     CR-only edit after signing invisible and a legitimately CRLF note report
     drift forever (M-7, 2026-09-02). One definition, because every caller that
     compares a file to `content_sha256` has to use the same one."""
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    return hashlib.sha256(read_regular_bytes(path)).hexdigest()
 
 
 # TMP-02: bitemporal frontmatter (ADR-0003 Ruling 2) — mirrors the id-resolution
@@ -285,12 +287,21 @@ def read_note_text_safe(path: Path, vault: Path, root: tuple[str, int, int] | No
     """The newline-normalised text of a contained regular file, or None when it
     is refused or unreadable. For callers that re-read a note after ``scan_vault``."""
     try:
-        return _read_note_bytes(path, vault, root).decode("utf-8").replace(
-            "\r\n", "\n").replace("\r", "\n")
+        return read_note_text(path, vault, root)
     except VaultRootChanged:
         raise
-    except (_UnsafeNote, UnicodeDecodeError, OSError):
+    except (UnicodeDecodeError, OSError):
         return None
+
+
+def read_note_text(path: Path, vault: Path, root: tuple[str, int, int] | None = None) -> str:
+    """``read_note_text_safe`` for a caller that must stop when the note cannot be
+    read: raises ``OSError`` (also for a refused file) or ``UnicodeDecodeError``."""
+    try:
+        raw = _read_note_bytes(path, vault, root)
+    except _UnsafeNote as exc:
+        raise OSError(errno.EINVAL, str(exc), str(path)) from exc
+    return raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def note_from_text(text: str, path: Path, vault: Path) -> Note | None:

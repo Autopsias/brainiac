@@ -18,6 +18,7 @@ from .embed_common import (
     _ort_threads as _ort_threads,
 )
 from .model_slot import model_slot, shared_model
+from .rerank import _files_stamp, _is_settled
 
 if TYPE_CHECKING:
     from onnxruntime import InferenceSession
@@ -256,6 +257,10 @@ def pool_and_normalise_hidden(
     ]
 
 
+# Files already hashed and matched in this process -> their stamps at that time.
+_VERIFIED_PINS: dict[tuple, tuple] = {}
+
+
 class OnnxEmbedder:
     """A model-specified encoder loaded DIRECTLY via ONNX Runtime.
 
@@ -446,20 +451,19 @@ class OnnxEmbedder:
             if os.path.exists(direct) and os.path.exists(
                 os.path.join(local_dir, "tokenizer.json")
             ):
-                return self._check_pins(direct, local_dir)
+                return self._check_pins_once(direct, local_dir)
             # Direct .onnx file path as local_dir.
             if os.path.isfile(self._local_dir) and self._local_dir.endswith(".onnx"):
-                return self._check_pins(self._local_dir, os.path.dirname(self._local_dir))
+                return self._check_pins_once(self._local_dir, os.path.dirname(self._local_dir))
             # HF cache root: contains models--<org>--<name>/.
             repo_dir = "models--" + self._hf_repo.replace("/", "--")
             if os.path.isdir(os.path.join(self._local_dir, repo_dir)):
                 from huggingface_hub import snapshot_download
 
-                base = snapshot_download(
-                    self._hf_repo, cache_dir=self._local_dir, allow_patterns=pat,
-                    revision=self._revision,
+                base = self._snapshot(
+                    snapshot_download, cache_dir=self._local_dir, allow_patterns=pat,
                 )
-                return self._check_pins(os.path.join(base, self._onnx_file), base)
+                return self._check_pins_once(os.path.join(base, self._onnx_file), base)
             raise EmbedderUnavailable(
                 f"local_dir {self._local_dir!r} is neither a snapshot dir nor an "
                 f"HF cache root for {self._hf_repo!r}"
@@ -479,8 +483,48 @@ class OnnxEmbedder:
                 f"or run `brain warmup` on a host with network access."
             ) from exc
 
-        base = snapshot_download(self._hf_repo, allow_patterns=pat, revision=self._revision)
+        base = self._snapshot(snapshot_download, allow_patterns=pat)
         return os.path.join(base, self._onnx_file), base
+
+    def _snapshot(self, snapshot_download: Any, **kwargs: Any) -> str:
+        """Snapshot folder, from the cache without a network call when possible."""
+        # Only for the spec's exact commit, which cannot go out of date.
+        if self._revision and self._revision == self._model_spec.revision:
+            try:
+                base = snapshot_download(
+                    self._hf_repo, revision=self._revision, local_files_only=True, **kwargs
+                )
+            except OSError:  # not cached
+                pass
+            else:
+                # HF returns a partly downloaded folder too; let the online call repair it.
+                if all(
+                    os.path.exists(os.path.join(base, f))
+                    for f in (self._onnx_file, "tokenizer.json")
+                ):
+                    return base
+        return snapshot_download(self._hf_repo, revision=self._revision, **kwargs)
+
+    def _check_pins_once(self, onnx_path: str, base: str) -> tuple[str, str]:
+        """``_check_pins``, skipped while the verified files keep the same stamps."""
+        pins = PINNED_SHA256.get(self._model_spec.model_id)
+        if not pins:  # nothing to verify; the unpinned opt-in is read on every call
+            return self._check_pins(onnx_path, base)
+        key = (self._hf_repo, self._revision, self._onnx_file, onnx_path, base,
+               tuple(sorted(pins.items())))
+        stamps = _files_stamp(onnx_path, base)
+        if _VERIFIED_PINS.get(key) == stamps:
+            return onnx_path, base
+        result = self._check_pins(onnx_path, base)
+        model, data, tokenizer = stamps
+        if (
+            _is_settled(model)
+            and _is_settled(tokenizer)
+            and (data is None or _is_settled(data))
+            and _files_stamp(onnx_path, base) == stamps
+        ):
+            _VERIFIED_PINS[key] = stamps
+        return result
 
     def _check_pins(self, onnx_path: str, base: str) -> tuple[str, str]:
         """Refuse a local model whose bytes are not the pinned revision's.

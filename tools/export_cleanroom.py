@@ -81,6 +81,7 @@ EXCLUDE_PREFIXES = (
     "tools/rehearse_autonomous_care.py",
     "tools/windows_check",
     "tools/rehearse_second_brain.py",
+    "tools/release_pilot.py",
     "eval/build_golden_set.py",
     # Same class again, found 2026-08-10 by the operator-home-path guard below
     # (it caught a session script) and then by scanning the tracked

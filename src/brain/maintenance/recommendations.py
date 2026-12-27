@@ -11,6 +11,12 @@ from pathlib import Path as Path
 from typing import Any
 import hashlib
 
+# Same one-JSON-object-per-line shape as the owner inbox.
+from ..inbox import (  # noqa: F401  (facade re-export)
+    parse_inbox as parse_recommendation_lines,
+    render_inbox as render_recommendation_lines,
+)
+
 
 # content). Lifecycle: open -> aging (implicit: an open entry past the aging
 # threshold) -> surfaced (flipped + queued into hot.md, exactly once) ->
@@ -20,33 +26,6 @@ import hashlib
 # directly, the same convention as `hot.md` itself (docs/session-memory.md).
 # ---------------------------------------------------------------------------
 DEFAULT_RECOMMENDATION_AGING_DAYS = 14
-
-
-def parse_recommendation_lines(text: str) -> list[dict[str, Any]]:
-    """Parse a ``recommendations-open.jsonl`` blob into entry dicts.
-
-    A blank or unparsable line is dropped, never raised — the aging fold is a
-    cheap unconditional maintain step and must never abort the run over one
-    corrupt line."""
-    out: list[dict[str, Any]] = []
-    for line in (text or "").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            entry = json.loads(line)
-        except (ValueError, TypeError):
-            continue
-        if isinstance(entry, dict):
-            out.append(entry)
-    return out
-
-
-def render_recommendation_lines(entries: list[dict[str, Any]]) -> str:
-    """Serialise entries back to the one-JSON-object-per-line file shape."""
-    if not entries:
-        return ""
-    return "\n".join(json.dumps(e, sort_keys=True) for e in entries) + "\n"
 
 
 def recommendations_aging_scan(

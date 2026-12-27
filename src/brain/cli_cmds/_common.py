@@ -14,7 +14,6 @@ from typing import Any
 from .. import classification as cls
 from .. import egress
 from ._render import (  # noqa: F401  (the command groups reach these via this module)
-    _capture_rerank_metadata as _capture_rerank_metadata,
     _concealment_notice as _concealment_notice,
     _egress_footer as _egress_footer,
     _header_line as _header_line,
@@ -59,9 +58,11 @@ def _json_default(o: Any) -> Any:
 _TERMINAL_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)")
 
 
-def _emit(obj: Any, as_json: bool, human: str | None = None) -> None:
+def _emit(obj: Any, as_json: bool, human: str | None = None, *, compact: bool = False) -> None:
     if as_json:
-        text = json.dumps(obj, ensure_ascii=False, indent=2, default=_json_default) + "\n"
+        # ``compact`` prints the bytes a byte-limited reply was measured in.
+        layout: dict[str, Any] = {"separators": (",", ":")} if compact else {"indent": 2}
+        text = json.dumps(obj, ensure_ascii=False, default=_json_default, **layout) + "\n"
     else:
         human = human if human is not None else str(obj)
         text = _TERMINAL_CONTROL.sub(lambda m: f"\\x{ord(m[0]):02x}", human) + "\n"
@@ -124,29 +125,3 @@ def _filter_dicts(
             f"to include them, rather than treating the vault as empty."
         )
     return surfaced, report
-
-
-def _freshness_block(core: Any, surfaced: list[dict], max_tier: str) -> dict | None:
-    """RET-09: the "the vault continues past your hits" signal. Computed from
-    the surfaced hits' valid-time dates; None when no hit carries a date (a
-    hitless or dateless result has nothing to compare against). The hint only
-    renders when newer material actually exists — an agent answering a
-    "latest/current" question must probe past its hits before declaring the
-    answer current (this is the exact failure of the 2026-07 G&P benchmark:
-    a coherent-but-stale curated answer with newer sources sitting in raw/)."""
-    dates = [h.get("date", "") for h in surfaced if h.get("date")]
-    if not dates:
-        return None
-    try:
-        fresh = core.source_freshness(max(dates), max_tier)
-    except Exception:  # noqa: BLE001 — a freshness probe must never break search
-        return None
-    if fresh.get("newer_count", 0) > 0:
-        fresh["hint"] = (
-            f"{fresh['newer_count']} note(s)/source(s) carry dates newer than your "
-            f"newest hit ({fresh['newest_hit_date']}; vault newest "
-            f"{fresh['vault_newest']}). For 'latest/current' questions, probe past "
-            f"these hits (brain recent, bases-query --latest-only, or a narrower "
-            f"search) before treating this result as the current state."
-        )
-    return fresh

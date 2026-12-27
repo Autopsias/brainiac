@@ -98,6 +98,26 @@ def unanswerable_pair(a_tier: object, b_tier: object) -> str:
     return ""
 
 
+def _changed_unsigned(core: Any, rel: str, text: str) -> bool:
+    """Is ``text`` neither what the chain signed last nor a change the owner ruled on?
+
+    shortcut: a note with no signed hash passes, so the raise is its first signature.
+    Refusing would leave the exposed copy at its LOWER level; refuse once such notes have
+    another way to get signed."""
+    from ..auditing.drift import load_drift_dispositions, match_disposition
+    from ..index_stages.sync import _chain_key
+    from ..notes import sha256_text
+
+    vault = Path(core.vault)
+    key = _chain_key(str(vault / rel), vault)
+    signed = core.audit.latest_signed_hashes().get(key)
+    actual = sha256_text(text)
+    if signed is None or actual == signed:
+        return False
+    record = {"path": key, "issue": "content_drift", "actual_sha256": actual}
+    return not match_disposition(record, load_drift_dispositions(vault))
+
+
 def accept_pair(core: Any, meta: Mapping[str, Any]) -> str:
     """Raise the low copy to the pair's high tier. ``""`` on success, else why not.
 
@@ -140,6 +160,10 @@ def accept_pair(core: Any, meta: Mapping[str, Any]) -> str:
                     "so it is not a lower copy to raise — label it first")
         if _classification.rank(now.get("classification")) >= _classification.rank(tier):
             return ""   # already at or above it: the exposure is closed
+        if _changed_unsigned(core, rel, text):
+            return (f"{meta['low_id']} changed after its last signature, so a raise "
+                    "would sign text that nobody checked — run `brain verify-audit "
+                    "--check-content` first")
         _rf.audited_write(
             core, rel, _fm.set_keys(text, {"classification": tier}),
             reason=(f"remediation exception {meta['id']}: the owner accepted "

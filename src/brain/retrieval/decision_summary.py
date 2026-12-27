@@ -6,6 +6,7 @@ egress-rechecked version comparison while keeping the package DAG acyclic.
 """
 from __future__ import annotations
 
+import copy
 import difflib
 import json
 import re
@@ -338,12 +339,12 @@ def _collect_safety_warnings(
             f"{eg['withheld']} note(s) were withheld above the {eg.get('max_tier', '')} ceiling; "
             "unavailable evidence remains unknown.",
         )
-    if payload.get("care_warning"):
-        _append_unique(warnings, seen, str(payload["care_warning"]))
     _collect_row_warnings(payload, warnings, seen)
     if comparison:
         for w in comparison.get("warnings") or []:
             _append_unique(warnings, seen, str(w))
+    if payload.get("care_warning"):
+        _append_unique(warnings, seen, str(payload["care_warning"]))
     return warnings
 
 
@@ -505,7 +506,8 @@ def build_compact_summary(
 
 
 def _serialized_utf8_len(payload: dict[str, Any]) -> int:
-    return len(json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8"))
+    """Bytes of the printed reply: compact JSON plus the CLI's closing newline."""
+    return 1 + len(json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8"))
 
 
 def _strip_excerpts_in_rows(rows: list[dict[str, Any]]) -> bool:
@@ -532,13 +534,42 @@ def _shed_list_until_fit(
     return _serialized_utf8_len(payload) <= limit_bytes
 
 
-def enforce_compact_limit(payload: dict[str, Any], limit_bytes: int) -> None:
-    """Enforce serialized UTF-8 byte budget while never truncating mandatory safety warnings."""
-    if _serialized_utf8_len(payload) <= limit_bytes:
+def json_bytes(value: Any) -> int:
+    """UTF-8 bytes of ``value`` as compact JSON."""
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def enforce_compact_limit(
+    payload: dict[str, Any], limit_bytes: int, *, reserve: int = 0, freshness_reserve: int = 0,
+) -> None:
+    """Enforce serialized UTF-8 byte budget while never truncating mandatory safety warnings.
+
+    ``freshness`` is advice, so it gives way before the reply fails. The reserves
+    are the bytes by which the other surface's wording is longer than this one's
+    (``freshness_reserve`` only while ``freshness`` is there): both surfaces then
+    measure one size and trim the same rows."""
+    limit = limit_bytes - reserve
+    with_freshness = limit - freshness_reserve if "freshness" in payload else limit
+    if _serialized_utf8_len(payload) <= with_freshness:
         return
+    untrimmed = copy.deepcopy({key: val for key, val in payload.items() if key != "freshness"})
+    fits = _shed_until_fit(payload, with_freshness)
+    if not fits and "freshness" in payload:
+        payload.clear()
+        payload.update(untrimmed, truncated=True)
+        fits = _shed_until_fit(payload, limit)
+    if not fits:
+        raise CompactDossierTooLarge(
+            f"Compact decision answer with mandatory safety warnings exceeds {limit_bytes} UTF-8 bytes."
+        )
+
+
+def _shed_until_fit(payload: dict[str, Any], limit_bytes: int) -> bool:
+    if _serialized_utf8_len(payload) <= limit_bytes:
+        return True
     summary = payload.get("decision_summary")
     if not isinstance(summary, dict):
-        return
+        return True
     for rows in (
         payload.get("sources"), summary.get("dated_sources"),
         payload.get("unconfirmed_decisions"), summary.get("drafts"),
@@ -548,7 +579,7 @@ def enforce_compact_limit(payload: dict[str, Any], limit_bytes: int) -> None:
         if isinstance(rows, list) and _strip_excerpts_in_rows(rows):
             payload["truncated"] = True
             if _serialized_utf8_len(payload) <= limit_bytes:
-                return
+                return True
     comp = payload.get("comparison")
     if isinstance(comp, dict) and isinstance(comp.get("differences"), list):
         while comp["differences"] and _serialized_utf8_len(payload) > limit_bytes:
@@ -556,15 +587,12 @@ def enforce_compact_limit(payload: dict[str, Any], limit_bytes: int) -> None:
             comp["truncated"] = True
             payload["truncated"] = True
         if _serialized_utf8_len(payload) <= limit_bytes:
-            return
+            return True
     for container, key in (
         (payload, "sources"), (summary, "dated_sources"),
         (payload, "unconfirmed_decisions"), (summary, "drafts"),
         (payload, "own_outputs"), (summary, "assistant_proposals"),
     ):
         if _shed_list_until_fit(payload, container, key, limit_bytes):
-            return
-    if _serialized_utf8_len(payload) > limit_bytes:
-        raise CompactDossierTooLarge(
-            f"Compact decision answer with mandatory safety warnings exceeds {limit_bytes} UTF-8 bytes."
-        )
+            return True
+    return False

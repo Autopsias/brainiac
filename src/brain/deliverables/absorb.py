@@ -38,28 +38,19 @@ order re-stages a payload the vault already holds.
 reinstatement is that nothing was ever touched. It is also what makes a resume
 always possible — the source of every unfinished row is still there.
 
-**And nothing already waiting in the drop lane is overwritten either.** That
-promise has two sides: a hand-dropped file sitting in the lane is a payload not
-yet ingested, the inbox is gitignored and never indexed, so a copy landing on
-its name destroys the only copy there is — silently, while the row reports an
-ordinary success. The preflight refuses the whole batch instead. A leftover
-staged copy of the row's OWN bytes is the one exemption, because rewriting a
-file with the bytes it already holds destroys nothing, and refusing it would
-make an interrupted run unresumable.
+**A row is staged into a claim folder of its own, never into a drop folder.** The
+path of that folder carries the row's tier and project
+(``brain.ingest.deliverable_claims``), so the copy replaces no waiting file, and
+the row's tier governs no other drop. A row whose import fails waits there, or
+is held, at the same tier and project.
 
-**A row's declared tier governs the FOLDER, not the row — so the lane has to be
-this batch's alone before any row is staged.** The tier is declared to the lane
-the only way the lane accepts one: a ``.classification`` control file beside the
-payload. That marker is folder-wide, and the drain empties the WHOLE lane in one
-pass, so every un-ingested file co-resident with a staged row is admitted at
-that row's tier instead of the lane's fail-closed default. A NAME collision is
-only the loudest case of it — a differently-named file leaks just as far, and a
-file one level over in a project folder with no marker of its own leaks under a
-row staged at the lane root. So the preflight refuses when the lane holds ANY
-payload this batch did not itself stage, and the marker write sits inside the
-same ``try``/``finally`` that restores it, so a failed copy cannot leave one
-governing the folder either. All three are one defect: a folder-wide
-declaration written for one file.
+**The drop folders still have to be this batch's alone before any row is staged.**
+The drain empties the WHOLE lane in one pass, so any un-ingested file waiting there
+would be imported in the middle of a batch that does not name it. The preflight
+refuses the whole batch instead. The one exemption is a copy of a row's OWN
+bytes that an older version of this driver staged in the lane. A deliverable that
+waits in its claim folder after a failed import is not refused: the drain takes it
+at its own tier, and a row whose bytes it signed below the row's tier fails.
 
 **Already present still gets an anchor.** A file whose bytes the vault already
 holds is not skipped: it is byte-identical, so re-ingesting it would be a
@@ -82,6 +73,8 @@ from pathlib import Path
 from typing import Any
 
 from .. import classification as CLS
+from ..ingest import deliverable_claims as claims
+from ..ingest import pipeline_files as files
 from . import apply as _batch
 from . import drop_lane as DLV
 
@@ -127,19 +120,18 @@ def row_sha(source: Path) -> str:
 
 
 def _lane_clash(lane: Path, project: str, name: str, sha: str) -> str:
-    """Why staging this row would destroy something already in the lane, or
-    ``""`` if it would not.
+    """Why this row clashes with something already in the lane, or ``""``.
 
-    A file already sitting at the row's target name is a payload waiting to be
-    ingested — most often a hand drop, which the lane exists for. Copying over
-    it is unrecoverable: the inbox is gitignored and never indexed, so the
-    overwritten bytes exist nowhere else.
+    A file already sitting at the row's name is a payload waiting to be
+    ingested — most often a hand drop, which the lane exists for. The row's copy
+    never touches it (it goes to its own claim folder), but the drain would take
+    both, under one name, and only one of them could keep it.
 
     The exemption is bytes: a target byte-identical to this row's source is
-    this driver's OWN staged copy, left behind by a run that died between the
-    copy and the drain. Rewriting it with the same bytes destroys nothing, and
-    refusing it would make that run unresumable. Anything else — different
-    bytes, a directory, a symlink — is somebody else's and is refused.
+    the staged copy that an older version of this driver left behind when it
+    died between the copy and the drain, and refusing it would make that run
+    unresumable. Anything else — different bytes, a directory, a symlink — is
+    somebody else's and is refused.
     """
     target = (lane / project if project else lane) / name
     if not target.exists() and not target.is_symlink():
@@ -147,35 +139,34 @@ def _lane_clash(lane: Path, project: str, name: str, sha: str) -> str:
     if target.is_file() and not target.is_symlink() and row_sha(target) == sha:
         return ""
     return (f"a different {name!r} is already waiting in the drop lane at "
-            f"{target} — staging this row would overwrite it, and the inbox is "
-            "not indexed and not versioned, so those bytes exist nowhere else")
+            f"{target} — the same drain would take both files under one name; "
+            "ingest or move that one first")
 
 
 def _lane_strays(lane: Path, inbox: Path,
                  planned: list[dict[str, Any]]) -> list[str]:
     """Payloads already in the drop lane that this batch did not stage itself.
 
-    Staging a row declares its tier in a FOLDER-WIDE control file, and the drain
-    empties the whole lane in one pass — so anything else waiting there is
-    ingested at that row's declared tier instead of the lane's fail-closed
-    default. That is the leak whatever the stray is called and whichever folder
-    it sits in, which is why this asks about the lane's CONTENTS rather than
-    about one target name.
+    The drain empties the whole lane in one pass, so anything else waiting there
+    is ingested in the middle of an approved batch that does not name it. That is
+    so whatever the stray is called and whichever folder it sits in, which is why
+    this asks about the lane's CONTENTS rather than about one target name.
 
-    ``DLV.scan`` answers "what will the drain see", so it is what is asked —
+    ``DLV.scan`` answers "what will the drain see" there, so it is what is asked —
     a second opinion here would be a second thing to keep in step with the lane.
 
-    The one exemption is this driver's own leftover: a file at a planned row's
-    exact target path whose bytes are that row's. A run killed between the copy
-    and the drain leaves exactly that, and refusing it would make the resume
-    the journal exists for impossible.
+    The one exemption is the leftover of an older version of this driver: a file
+    at a planned row's exact path whose bytes are that row's. The drain takes it
+    at the tier its FOLDER declares, so it is exempt only when that is not below
+    the row's.
     """
-    own = {(lane / r["project"] if r["project"] else lane) / r["name"]: r["sha"]
+    own = {(lane / r["project"] if r["project"] else lane) / r["name"]: r
            for r in planned}
     strays: list[str] = []
     for path in sorted(DLV.scan(inbox)):
-        sha = own.get(path)
-        if sha is not None and row_sha(path) == sha:
+        row = own.get(path)
+        if (row is not None and row_sha(path) == row["sha"]
+                and CLS.rank(DLV.classification_for(path, inbox)) >= CLS.rank(row["classification"])):
             continue
         strays.append(str(path))
     return strays
@@ -243,9 +234,8 @@ def preflight(vault: Any,
             shown += f", and {len(strays) - 5} more"
         reasons.append(
             f"the drop lane still holds {len(strays)} payload(s) this batch did "
-            f"not stage — {shown} — and staging any row declares a tier for the "
-            "whole folder that the drain would then apply to them instead of "
-            "the lane's fail-closed default; ingest or move them first")
+            f"not stage — {shown} — and the same drain would import them although "
+            "this batch does not name them; ingest or move them first")
     return planned, reasons
 
 
@@ -332,20 +322,11 @@ def _absorb_row(core: Any, row: dict[str, Any]) -> dict[str, Any]:
         return {**_row_result(row, existing),
                 "already_present": True,
                 "anchor": _ensure_anchor(core, existing, row)}
-    marker, prior = _lane_marker(core.vault, row)
-    try:
-        # Both writes live INSIDE this try. The marker governs admission for
-        # the whole folder, so a copy that raises must not leave this row's
-        # tier behind deciding what a later drop is admitted at.
-        marker.write_text(row["classification"], encoding="utf-8")
-        shutil.copy2(row["source"], marker.parent / row["name"])
-        report = core.ingest_dropzone()
-    finally:
-        _restore_marker(marker, prior)
+    staged = _stage(Path(core.vault), row)
+    report = core.ingest_dropzone()
     existing = _manifest_id(core.vault, row["sha"])
-    if not existing:
-        return {**_row_result(row, ""), "ingested": False,
-                "reason": _why_not(report, row)}
+    if not existing or _refuse_low_twin(core.vault, existing, row) is not None:
+        return {**_row_result(row, ""), "ingested": False, **_why_not(report, staged)}
     return {**_row_result(row, existing), "ingested": True,
             "anchor": _ensure_anchor(core, existing, row)}
 
@@ -400,37 +381,19 @@ def _refuse_low_twin(vault: Path, existing_id: str,
             "declared_classification": row["classification"]}
 
 
-def _lane_marker(vault: Path, row: dict[str, Any]) -> tuple[Path, str | None]:
-    """Make this row's folder and report its tier marker with whatever the
-    marker held BEFORE the row — but write NOTHING.
+def _stage(vault: Path, row: dict[str, Any]) -> Path:
+    """Copy this row into a claim folder of its own, at its tier and project.
 
-    Both writes belong to the caller's ``try``, whose ``finally`` restores this
-    ``prior``: the marker governs ADMISSION for every later drop into that
-    folder, so one left behind — by a completed row OR by a copy that raised —
-    admits a hand-dropped file at this row's declared tier instead of the lane's
-    fail-closed default, or replaces the owner's own standing declaration for
-    good.
-
-    The copy is unguarded on that path on purpose: whether it would land on
-    somebody else's pending drop, or share the folder with one, is the
-    preflight's question (``_lane_clash`` and ``_lane_strays``), asked before
-    any row is staged. Asking it again here could only refuse a row mid batch,
-    after earlier rows are signed into an immutable ``raw/``.
-    """
-    lane = Path(vault) / "inbox" / DLV.DELIVERABLES_DIRNAME
-    target_dir = lane / row["project"] if row["project"] else lane
-    target_dir.mkdir(parents=True, exist_ok=True)
-    marker = target_dir / DLV.CLASSIFICATION_FILENAME
-    prior = marker.read_text(encoding="utf-8") if marker.is_file() else None
-    return marker, prior
-
-
-def _restore_marker(marker: Path, prior: str | None) -> None:
-    """Put the lane back exactly as this row found it."""
-    if prior is None:
-        marker.unlink(missing_ok=True)
-    else:
-        marker.write_text(prior, encoding="utf-8")
+    The folder is new and its path carries both, so the copy replaces no waiting
+    file and declares nothing for any other drop. A copy that raises is never
+    imported: it becomes a claim only when it is complete. The project's drop folder
+    is made too, for the owner who has to drop a held row again."""
+    (vault / "inbox" / DLV.DELIVERABLES_DIRNAME / row["project"]).mkdir(parents=True, exist_ok=True)
+    part = files.new_claim_part(vault / "inbox")
+    shutil.copy2(row["source"], part)
+    staged = files.publish_claim(part, row["classification"], row["project"], row["name"])
+    claims.release(staged)
+    return staged
 
 
 def _ensure_anchor(core: Any, note_id: str, row: dict[str, Any]) -> str:
@@ -487,11 +450,15 @@ def _anchor_tier(vault: Path, note_id: str, row: dict[str, Any]) -> str:
     return CLS.TIERS[max(ranks)]
 
 
-def _why_not(report: dict[str, Any], row: dict[str, Any]) -> str:
+def _why_not(report: dict[str, Any], staged: Path) -> dict[str, Any]:
     """Name what the drain did with a row that produced no raw id — a
-    quarantine reason or a refusal, never a bare 'it did not work'."""
+    quarantine reason or a refusal, never a bare 'it did not work' — and where
+    its copy is kept, when it is held. Matched on this row's own claim: another
+    project's file of the same name can be in the same report."""
+    claim = claims.claim_fields(staged)["claim"]
     for bucket in ("quarantined", "skipped", "duplicates"):
         for item in report.get(bucket) or []:
-            if str(item.get("file") or "") == row["name"]:
-                return f"{bucket}: {item.get('reason') or item.get('existing_id') or '?'}"
-    return "the drain reported no outcome for this file"
+            if item.get("claim") == claim:
+                return {"reason": f"{bucket}: {item.get('reason') or item.get('existing_id') or '?'}",
+                        **{k: item[k] for k in ("held", "remedy") if k in item}}
+    return {"reason": "the drain reported no outcome for this file"}

@@ -2,21 +2,16 @@
 
 from __future__ import annotations
 
-import os
 import sys
 import time
 
 from . import _common as shared
 from ..core._retrieval_ops import project_variant_summary, variant_coverage_limit
-from ..retrieval import search_deadline
-from ..retrieval.decision_support import (
-    CompactDossierTooLarge,
-    finalize_dossier as _finalize_dossier,
-)
+from ..retrieval import gated_read
+from ..retrieval.decision_support import CompactDossierTooLarge
 
 _emit = shared._emit
 _filter_dicts = shared._filter_dicts
-_freshness_block = shared._freshness_block
 _egress_footer = shared._egress_footer
 _concealment_notice = shared._concealment_notice
 _header_line = shared._header_line
@@ -25,68 +20,12 @@ _variant_block = shared._variant_block
 _render_variant_block = shared._render_variant_block
 _render_explain_hit = shared._render_explain_hit
 _render_diagnose = shared._render_diagnose
-_capture_rerank_metadata = shared._capture_rerank_metadata
 
 
-def _care_warning(payload, ctx) -> str:
-    """Add ``care_warning`` to a JSON reply, and return the text line, only
-    when background care is known to have stopped; otherwise change nothing."""
-    from ..alerts.care import stopped_warning
-
-    warning = stopped_warning(ctx.core.vault, role=ctx.role)
-    if not warning:
-        return ""
-    payload["care_warning"] = warning
-    return f"WARNING: {warning}\n"
-
-
-def _search_hits(args, core, capture_enabled: bool):
-    """Run the selected single-query or fan-out ranking primitive."""
-    trace = None
-    fanout = None
-    # RET-05: the ORIGINAL query is always variant 0 — every identity and
-    # create-safety guarantee is anchored to it (see core.search_multi).
-    # With no --variant this branch is not taken at all, so the single-query
-    # ranking is untouched, byte for byte.
-    variants = [args.query] + list(getattr(args, "variant", None) or [])
-    if len(variants) > 1:
-        fan_hits, fanout = core.search_multi(
-            variants,
-            k=args.k,
-            rerank=args.rerank,
-            rerank_top=args.rerank_top,
-            rrf_k=args.rrf_k,
-            rerank_gate=args.rerank_gate,
-            rerank_fused=args.rerank_fused,
-            return_trace=True,
-            include_retired=getattr(args, "include_retired", False),
-        )
-        hits = [hit.to_dict() for hit in fan_hits]
-    elif args.explain or capture_enabled:
-        trace_hits, trace = core.hybrid_search_with_trace(
-            args.query,
-            k=args.k,
-            rerank=args.rerank,
-            rerank_top=args.rerank_top,
-            rrf_k=args.rrf_k,
-            rerank_gate=args.rerank_gate,
-            include_retired=getattr(args, "include_retired", False),
-        )
-        hits = [hit.to_dict() for hit in trace_hits]
-    else:
-        hits = [
-            h.to_dict()
-            for h in core.hybrid_search(
-                args.query,
-                k=args.k,
-                rerank=args.rerank,
-                rerank_top=args.rerank_top,
-                rrf_k=args.rrf_k,
-                rerank_gate=args.rerank_gate,
-                include_retired=getattr(args, "include_retired", False),
-            )
-        ]
-    return hits, trace, fanout
+def _care_line(payload: dict) -> str:
+    """The text form of the ``care_warning`` a reply carries, else nothing."""
+    warning = payload.get("care_warning")
+    return f"WARNING: {warning}\n" if warning else ""
 
 
 def _annotate_explain(
@@ -140,41 +79,6 @@ def _search_payload(args, trace, fanout, surfaced: list[dict], report: dict) -> 
     return payload
 
 
-def _capture_search(
-    args,
-    ctx,
-    querylog,
-    capture_started,
-    trace,
-    fanout,
-    surfaced: list[dict],
-    redacted_ids: set[str],
-) -> None:
-    """Append the bounded post-egress query record when capture is enabled."""
-    if capture_started is None or fanout is not None:
-        return
-    capture_top, capture_digest = querylog.projection_from_gated(
-        surfaced,
-        trace=trace,
-        redacted_ids=redacted_ids,
-    )
-    querylog.capture_post_egress(
-        vault=ctx.core.vault,
-        role=ctx.role,
-        index=ctx.core.index,
-        query=args.query,
-        mode=args.cmd,
-        k=args.k,
-        rrf_k=args.rrf_k,
-        exact_leg_enabled=bool(getattr(trace, "exact_leg_enabled", False)),
-        rerank=_capture_rerank_metadata(ctx.core, trace, args),
-        latency_ms=(time.perf_counter() - capture_started) * 1000,
-        top=capture_top,
-        candidate_digest=capture_digest,
-        max_tier=args.max_tier,
-    )
-
-
 def _render_search(
     args,
     payload: dict,
@@ -211,58 +115,61 @@ def _render_search(
 def _run_search(args, ctx) -> int:
     """Coordinate retrieval, egress, observability, and presentation."""
     from .. import querylog
+    from ..alerts.care import stopped_warning
 
     core = ctx.core
-    # S02/CS-01: expose a cold hash-placeholder index as FTS-only rather than
-    # letting an agent conclude the vault is thin.
-    embedder_pending = core.embedder_pending()
-    capture_enabled = querylog.capture_requested(ctx.role)
-    capture_started = time.perf_counter() if capture_enabled else None
-    with search_deadline.started() as deadline:
-        hits, trace, fanout = _search_hits(args, core, capture_enabled)
-    surfaced, report = _filter_dicts(hits, args.max_tier)
-    # ADR-0008: identity ownership is computed before egress, but its
-    # create/no-create conclusion must be finalized after the gate so a
-    # withheld collision can only yield the conservative ``unknown`` enum.
-    identity_redacted_ids = core.annotate_create_safety(
+    notice = gated_read.embedder_notice(core)
+    started = time.perf_counter() if querylog.capture_requested(ctx.role) else None
+    hits, trace, fanout, deadline = gated_read.rank(
+        core,
         args.query,
-        surfaced,
-        args.max_tier,
+        [args.query] + list(getattr(args, "variant", None) or []),
+        want_trace=args.explain or started is not None,
+        rerank_fused=args.rerank_fused,
+        k=args.k,
+        rerank=args.rerank,
+        rerank_top=args.rerank_top,
+        rrf_k=args.rrf_k,
+        rerank_gate=args.rerank_gate,
+        include_retired=getattr(args, "include_retired", False),
     )
-    freshness = _freshness_block(core, surfaced, args.max_tier)
-    notice = (
-        "embedder pending — dense/semantic ranking is skipped (FTS-only "
-        "results) until the real model is applied to this index; run "
-        "`brain warmup` then `brain sync`."
-        if embedder_pending
-        else None
+    surfaced, report, redacted_ids, freshness = gated_read.gate_search(
+        core, args.query, hits, max_tier=args.max_tier, gate=_filter_dicts, surface="cli",
     )
-    _annotate_explain(args, trace, surfaced, identity_redacted_ids)
+    _annotate_explain(args, trace, surfaced, redacted_ids)
     payload = _search_payload(args, trace, fanout, surfaced, report)
-    if (hit := search_deadline.hit_report(deadline)) is not None:
-        payload["deadline"] = hit
-    _capture_search(
-        args,
-        ctx,
-        querylog,
-        capture_started,
-        trace,
-        fanout,
-        surfaced,
-        identity_redacted_ids,
+    if deadline is not None:
+        payload["deadline"] = deadline
+    # A fan-out is deliberately NOT captured here: `brain eval replay` re-runs
+    # each record as the single query it stores, so it would report the fan-out
+    # ranking as drift.
+    if fanout is None:
+        gated_read.capture_search(
+            querylog,
+            core,
+            ctx.role,
+            args.query,
+            surfaced,
+            started=started,
+            mode=args.cmd,
+            k=args.k,
+            max_tier=args.max_tier,
+            rerank=bool(args.rerank),
+            rerank_top=int(args.rerank_top or 0),
+            trace=trace,
+            redacted_ids=redacted_ids,
+            rrf_k=args.rrf_k,
+        )
+    gated_read.add_search_notices(
+        payload, core, ctx.role, stopped_warning, freshness=freshness, notice=notice,
     )
-    warning = _care_warning(payload, ctx)
     if args.json:
-        if freshness:
-            payload["freshness"] = freshness
-        if notice:
-            payload["embedder_notice"] = notice
         _emit(payload, True)
     else:
         _emit(
             None,
             False,
-            warning
+            _care_line(payload)
             + _render_search(
                 args,
                 payload,
@@ -277,37 +184,21 @@ def _run_search(args, ctx) -> int:
 
 
 def _run_diagnose(args, ctx) -> int:
-    core = ctx.core
-    # The trace-returning call executes the same production candidate cut,
-    # scoring, suppression and reranking as search.  Only after that work
-    # is complete do we inspect the requested target out of band.
-    trace_hits, trace = core.hybrid_search_with_trace(
+    diagnosis, reply = gated_read.diagnose(
+        ctx.core,
         args.query,
+        args.target,
+        max_tier=args.max_tier,
+        gate=_filter_dicts,
         k=args.k,
         rerank=args.rerank,
         rerank_top=args.rerank_top,
         rrf_k=args.rrf_k,
     )
-    hits = [hit.to_dict() for hit in trace_hits]
-    surfaced, report = _filter_dicts(hits, args.max_tier)
-    core.annotate_create_safety(args.query, surfaced, args.max_tier)
-    final_ranks = {hit["id"]: rank for rank, hit in enumerate(surfaced, start=1)}
-    diagnosis = core.diagnose_target(
-        args.query,
-        args.target,
-        max_tier=args.max_tier,
-        trace=trace,
-        final_rank=final_ranks.get(args.target),
-    )
     if args.json:
-        payload = {**diagnosis, "egress": report}
-        # The strict withheld response intentionally omits query/target
-        # metadata beyond the public sentinel and aggregate gate count.
-        if diagnosis.get("verdict") != "withheld":
-            payload = {"query": args.query, **payload}
-        _emit(payload, True)
+        _emit(reply, True)
     else:
-        _emit(None, False, _render_diagnose(diagnosis, report))
+        _emit(None, False, _render_diagnose(diagnosis, reply["egress"]))
     return 0
 
 
@@ -359,13 +250,17 @@ def _render_comparison(lines: list[str], comp: dict | None) -> None:
         lines.append(f"  next: {comp['next_action']}")
 
 
-def _render_compact_notes(lines: list[str], summary: dict | None) -> None:
+def _render_compact_notes(
+    lines: list[str], summary: dict | None, care_warning: str | None,
+) -> None:
     if not isinstance(summary, dict):
         return
     cov = summary.get("coverage_limit")
     if isinstance(cov, dict) and cov.get("warning"):
         lines.append(f"WARNING: {cov['warning']}")
     for w in summary.get("safety_warnings") or []:
+        if w == care_warning:  # already the first line of the text reply
+            continue
         lines.append(f"SAFETY: {w}")
     if summary.get("next_action"):
         lines.append(f"next: {summary['next_action']}")
@@ -374,6 +269,7 @@ def _render_compact_notes(lines: list[str], summary: dict | None) -> None:
 def _render_dossier(
     decisions, sources, res, report, freshness,
     *, unconfirmed=None, outcome=None, comparison=None, decision_summary=None,
+    care_warning=None,
 ) -> str:
     """The human dossier: decision layer, its tensions, then the sources.
 
@@ -421,7 +317,7 @@ def _render_dossier(
         if _concealment_notice(h):
             lines.append(_concealment_notice(h))
     _render_comparison(lines, comparison)
-    _render_compact_notes(lines, decision_summary)
+    _render_compact_notes(lines, decision_summary, care_warning)
     if res["retired_excluded"]:
         lines.append(f"-- {res['retired_excluded']} retired version(s) excluded")
     footer = _egress_footer(report)
@@ -432,24 +328,17 @@ def _render_dossier(
 
 def _run_dossier(args, ctx) -> int:
     core = ctx.core
-    role = ctx.role
     from .. import querylog
+    from ..alerts.care import stopped_warning
 
-    capture_enabled = querylog.capture_requested(role)
-    capture_started = time.perf_counter() if capture_enabled else None
+    started = time.perf_counter() if querylog.capture_requested(ctx.role) else None
     compact = bool(getattr(args, "compact", False))
     variants = [v for v in (getattr(args, "variant", None) or []) if str(v or "").strip()]
     compare_ids = getattr(args, "compare", None)
     try:
-        res = core.dossier(
-            args.query,
-            k=args.k,
-            grade_support=False,
-            variants=variants or None,
-            compare_ids=compare_ids,
+        res = gated_read.collect_dossier(
+            core, args.query, k=args.k, variants=variants, compare_ids=compare_ids,
         )
-    except TypeError:
-        res = core.dossier(args.query, k=args.k)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -457,12 +346,16 @@ def _run_dossier(args, ctx) -> int:
     variants_summary = project_variant_summary(fanout) if isinstance(fanout, dict) else None
     coverage_limit = variant_coverage_limit(variants_summary)
     try:
-        payload = _finalize_dossier(
+        payload = gated_read.answer_dossier(
             core,
+            ctx.role,
             args.query,
             res,
+            querylog=querylog,
+            care_check=stopped_warning,
+            started=started,
             max_tier=args.max_tier,
-            gate_fn=_filter_dicts,
+            gate=_filter_dicts,
             k=args.k,
             include_egress_hint=True,
             suppress_elevation_hint=shared._SUPPRESS_ELEVATION_HINT,
@@ -474,51 +367,20 @@ def _run_dossier(args, ctx) -> int:
     except CompactDossierTooLarge as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    decisions = payload["decisions"]
-    unconfirmed = payload.get("unconfirmed_decisions", [])
-    sources = payload["sources"]
-    report = payload["egress"]
-    freshness = _freshness_block(core, decisions + unconfirmed + sources, args.max_tier)
-    if freshness:
-        payload["freshness"] = freshness
-    if capture_enabled and capture_started is not None:
-        # A dossier composes hybrid candidates with a targeted decision
-        # probe, so it has no one production trace to expose.  The shared
-        # serializer still produces the bounded S03-compatible final-list
-        # digest from its gated decision/source response.
-        capture_top, capture_digest = querylog.projection_from_gated(
-            decisions + unconfirmed + sources,
-        )
-        querylog.capture_post_egress(
-            vault=core.vault,
-            role=role,
-            index=core.index,
-            query=args.query,
-            mode="dossier",
-            k=args.k,
-            rrf_k=60,
-            exact_leg_enabled=os.environ.get("BRAIN_EXACT_LEG_ENABLED", "1")
-            .strip()
-            .lower()
-            not in {"0", "false", "no", "off"},
-            rerank={"requested": False, "applied": False, "model": None, "top_n": 0},
-            latency_ms=(time.perf_counter() - capture_started) * 1000,
-            top=capture_top,
-            candidate_digest=capture_digest,
-            max_tier=args.max_tier,
-        )
-    warning = _care_warning(payload, ctx)
     if args.json:
-        _emit(payload, True)
+        _emit(payload, True, compact=compact)
     else:
         _emit(
             None,
             False,
-            warning + _render_dossier(
-                decisions, sources, res, report, freshness,
-                unconfirmed=unconfirmed, outcome=payload.get("outcome"),
+            _care_line(payload) + _render_dossier(
+                payload["decisions"], payload["sources"], res, payload["egress"],
+                payload.get("freshness"),
+                unconfirmed=payload.get("unconfirmed_decisions", []),
+                outcome=payload.get("outcome"),
                 comparison=payload.get("comparison"),
                 decision_summary=payload.get("decision_summary"),
+                care_warning=payload.get("care_warning"),
             ),
         )
     return 0

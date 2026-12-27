@@ -58,7 +58,7 @@ def _paths(manifest):
 
 def switch(home, root, archive, manifest):
     record = journal(home)
-    history = json.loads(record.read_text()) if record.exists() else []
+    history = json.loads(record.read_text(encoding="utf-8")) if record.exists() else []
     if any(item["root"] == str(root) for item in history):
         return
     root.mkdir(exist_ok=True, parents=True)
@@ -111,7 +111,7 @@ def finish(home, *, commit):
     if not record.exists():
         return
     record = journal(home)
-    history = json.loads(record.read_text())
+    history = json.loads(record.read_text(encoding="utf-8"))
     roots = {staging_root_for_write(e["vault_path"], e.get("workspace_path") or None)
              for e in destinations()}
     cleanup = []

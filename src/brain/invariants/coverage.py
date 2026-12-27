@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..atomic_temp import write_text_atomic
+from .._support.regular_file import open_regular, read_regular_text
 from .shared import SAMPLE_CAP, STATE_KEY as STATE_KEY
 from ..overlays.core import TIERS
 
@@ -60,15 +61,16 @@ def _frontmatter_links(vault: Path, paths: list[str]) -> list[str]:
     """
     from .. import frontmatter as fm
     from ..graph import parse_wikilinks
+    from ..notes import _vault_root_id, read_note_text_safe
 
     out: list[str] = []
+    vault_id = _vault_root_id(vault)
     for p in paths:
         path = Path(p)
         if not path.is_absolute():
             path = vault / p
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
+        text = read_note_text_safe(path, vault, vault_id)
+        if text is None:
             continue
         meta, _body = fm.parse_text(text)
         if not meta:
@@ -206,7 +208,7 @@ def _untrusted_draft(vault: Path, rel_path: str) -> bool:
     if not path.is_absolute():
         path = vault / rel_path
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
+        with open_regular(path, "r", encoding="utf-8", errors="replace") as fh:
             head = fh.read(4096)
     except OSError:
         return False
@@ -308,7 +310,7 @@ def write_link_lane(conn: Any, vault: Path, *, limit: int | None = None) -> dict
     out.parent.mkdir(parents=True, exist_ok=True)
     previous: dict[str, Any] | None = None
     try:
-        previous = json.loads(out.read_text(encoding="utf-8"))
+        previous = json.loads(read_regular_text(out))
     except (OSError, ValueError):
         previous = None
     payload.update(lane_consumption(previous, all_ids, payload["generated"]))

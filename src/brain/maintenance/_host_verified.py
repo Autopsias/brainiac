@@ -6,6 +6,8 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from .._support.regular_file import read_regular_bytes
+
 
 def _note_file(core: Any, note: dict[str, Any]) -> Path:
     path = Path(note["path"])
@@ -73,7 +75,7 @@ class _HostVerified:
 
         nid, path = note["id"], _note_file(self._core, note)
         try:
-            raw = path.read_bytes()
+            raw = read_regular_bytes(path)
             text = raw.decode("utf-8")
         except (OSError, UnicodeDecodeError):  # unreadable = fail closed
             self._untrusted[nid] = True

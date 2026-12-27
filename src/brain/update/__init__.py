@@ -45,20 +45,19 @@ from ..doctor import (
     CHANNEL_VENV_WHEEL,
     _compare,
     _ssot_version,
-    check_installed_cli_plugins,
+    check_installed_cli_plugins as check_installed_cli_plugins,
     detect_install_channel,
     fetch_pypi_latest_version,
     marketplace_install_location as marketplace_install_location,
-    render_human,
-    run_doctor,
+    render_human as render_human,
+    run_doctor as run_doctor,
 )
 from .channels import (
-    WorkspaceStageCallbacks,
     refresh_engine_channel as refresh_engine_channel,
     stage_engine_and_skills as stage_engine_and_skills_impl,
     restage_workspaces as restage_workspaces_impl,
 )
-from .flow import UpdateFlowCallbacks, run_update_flow
+from .flow import run_update_flow
 from . import release_policy as release_policy  # noqa: F401  (registers host policy resolvers)
 from .plugins import _default_runner as _default_runner  # noqa: F401
 from .state import (  # noqa: F401  (facade re-export)
@@ -273,19 +272,16 @@ def stage_engine_and_skills(
     """
     from ..cowork_staging import staging_root_for_write
 
-    callbacks = WorkspaceStageCallbacks(
-        packaged_script=_packaged_script,
-        resolve_model_source=_resolve_shipped_model_source,
-        stage_model_cache=_stage_model_cache,
-        ssot_version=_ssot_version,
-        read_version_stamp=_read_version_stamp,
-    )
     staged = stage_engine_and_skills_impl(
         engine_src,
         vault_path,
         workspace_path=workspace_path,
         model_source=model_source,
-        callbacks=callbacks,
+        packaged_script=_packaged_script,
+        resolve_model_source=_resolve_shipped_model_source,
+        stage_model_cache=_stage_model_cache,
+        ssot_version=_ssot_version,
+        read_version_stamp=_read_version_stamp,
     )
     # The frozen VM binaries go to the SAME staging root as the engine they
     # run --- `Path(workspace_path) / ".brain"` split them apart the moment
@@ -378,34 +374,21 @@ def run_update(
         from .components import matching_source
         if not matching_source(resolved_engine_src, pin_version):
             resolved_engine_src = None
-    callbacks = UpdateFlowCallbacks(
-        probe_capability=probe_cli_capability,
-        refresh_marketplace=refresh_marketplace,
-        run_doctor=run_doctor,
-        render_human=render_human,
-        decide_plugin_action=decide_plugin_action,
-        apply_plugin_action=apply_plugin_action,
-        check_installed_cli_plugins=check_installed_cli_plugins,
-        # A-03 / RELEASE-09: pass the attested version, artifact, and any verified dependency release.
-        refresh_engine_venv=functools.partial(
-            refresh_engine_venv,
-            pin_version=pin_version,
-            pin_artifact=pin_artifact,
-            dependency_release=dependency_release,
-            trusted_public_key=trusted_public_key,
-            stage_options=stage_options,
-        ),
-        rebuild_dist=rebuild_dist,
-        restage_workspaces=restage_workspaces,
-        render_before_after=render_before_after,
-        compare=_compare,
-        reexec_after_engine_move=reexec_after_engine_move,
+    # A-03 / RELEASE-09: pass the attested version, artifact, and any verified dependency release.
+    refresh_options = dict(
+        pin_version=pin_version,
+        pin_artifact=pin_artifact,
+        dependency_release=dependency_release,
+        trusted_public_key=trusted_public_key,
+        stage_options=stage_options,
     )
+    facade = sys.modules[__name__]
     if scheduled or os.environ.get('BRAIN_UPDATE_ENGINE_ONLY') == '1':
-        from .engine_only import run_engine_only_flow
+        from .flow import run_engine_only_flow
         flow = functools.partial(
             run_engine_only_flow, engine_src=resolved_engine_src, brainiac_home=brainiac_home,
-            claude_home=claude_home, run=run, dry_run=dry_run, callbacks=callbacks)
+            claude_home=claude_home, run=run, dry_run=dry_run, update=facade,
+            refresh_options=refresh_options)
     else:
         flow = functools.partial(
             run_update_flow,
@@ -416,7 +399,8 @@ def run_update(
             run=run,
             skip_capability_probe=skip_capability_probe,
             dry_run=dry_run,
-            callbacks=callbacks,
+            update=facade,
+            refresh_options=refresh_options,
         )
     if scheduled and not dry_run:
         from .transaction import run as run_transaction

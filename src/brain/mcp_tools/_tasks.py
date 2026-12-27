@@ -127,7 +127,7 @@ def _task_state_dir(vault: Any) -> Path:
 def _ensure_private_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
     try:
-        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
+        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions  # noqa: ERA001
         os.chmod(path, 0o700)  # owner-only directory permissions (stricter than 0o644)
     except OSError:
         pass

@@ -5,6 +5,7 @@ import hashlib
 import os
 from typing import Callable
 
+from . import deliverable_claims as claims
 from . import handlers as H
 from . import pipeline_common as common
 from . import pipeline_conflicts
@@ -20,6 +21,7 @@ from .pipeline_injection import apply_injection_assessment, injection_scan_stage
 from .pipeline_records import ClaimRecord as ClaimRecord
 from .pipeline_records import DrainRecord as DrainRecord
 from .pipeline_records import _quarantine_handler_failure as _quarantine_handler_failure
+from ..notes import read_note_text
 
 
 def sweep_stage(record: DrainRecord) -> DrainRecord:
@@ -32,12 +34,33 @@ def sweep_stage(record: DrainRecord) -> DrainRecord:
         failures=record.failures,
         report=record.report,
     )
+    for folder in claims.folders(record.inbox):
+        try:
+            files.sweep_stale_processing(
+                folder,
+                record.inbox,
+                vault=record.vault,
+                quarantine_dir=record.quarantine_dir,
+                failures=record.failures,
+                report=record.report,
+            )
+        except OSError as exc:  # one stuck deliverable must not stop the other files
+            record.report["skipped"].append({
+                "file": claims.CLAIMS_DIRNAME, "failed": True,
+                "reason": f"deliverable_claim_stuck:{type(exc).__name__}: {exc}",
+            })
+    claims.tidy(record.inbox)
     return record
 
 
 def claim_stage(record: ClaimRecord) -> ClaimRecord:
     """Acquire the atomic processing claim."""
-    record.claimed = files.claim_path(record.path, record.drain.processing_dir)
+    record.claimed = (
+        files.claim_deliverable(record.path, record.drain.inbox,
+                                record.requested_classification, record.project)
+        if record.deliverable
+        else files.claim_path(record.path, record.drain.processing_dir)
+    )
     if record.claimed is None:
         # The source is gone only when another worker took it; a move that
         # failed leaves it in the inbox, and that is a failed import.
@@ -45,6 +68,41 @@ def claim_stage(record: ClaimRecord) -> ClaimRecord:
         record.append("skipped", {"file": record.path.name, "reason": reason})
         record.terminal = True
     return record
+
+
+def _oversize_receipt_id(record: ClaimRecord) -> str | None:
+    """The staged receipt for an oversize claim, by the same lookup as a normal one."""
+    from pathlib import Path
+
+    from . import receipt_hooks
+    from .receipt_store import find_staged_receipt_for_claim, load_all_receipts
+
+    principal = getattr(record.drain, "principal", None)
+    if principal is None or getattr(record, "parent_receipt_id", None) is not None:
+        return None
+    assert record.claimed is not None
+    vault = Path(record.drain.vault)
+    destination = receipt_hooks._record_destination(record)
+    try:
+        size = record.claimed.lstat().st_size
+        # An oversize file is only worth reading again if a staged receipt can match it.
+        if not any(
+            r.get("status") == "received" and r.get("destination") == destination
+            and r.get("size_bytes") == size
+            for r in load_all_receipts(vault).values()
+        ):
+            return None
+        sha = files.sha256_nofollow(record.claimed, size)
+    except (files.ReadRefused, OSError):
+        return None  # unreadable now: a new quarantine receipt is recorded instead
+    existing = find_staged_receipt_for_claim(
+        vault,
+        destination=destination,
+        sha256=sha,
+        principal=principal,
+        staged_file=record.orig_name,
+    )
+    return str(existing["receipt_id"]) if existing is not None else None
 
 
 def nofollow_read_stage(record: ClaimRecord) -> ClaimRecord:
@@ -66,34 +124,18 @@ def nofollow_read_stage(record: ClaimRecord) -> ClaimRecord:
     except files.ReadTooLarge as exc:
         reason = "transfer_limit_exceeded" if cap < common.MAX_INGEST_BYTES else "file_too_large"
         warnings = [f"{exc} (ingest cap {cap})"]
-        files.quarantine_claim(
+        # Look up the receipt while the claim still holds these bytes.
+        existing_rid = getattr(record, "receipt_id", None) or _oversize_receipt_id(record)
+        record.held = files.quarantine_claim(
             record.claimed,
             record.drain.quarantine_dir,
             "file_too_large",
             warnings,
         )
-        existing_rid = getattr(record, "receipt_id", None) or None
-        if existing_rid is None:
-            from .receipt_store import load_all_receipts, normalize_principal
-
-            caller = normalize_principal(getattr(record.drain, "principal", None))
-            safe_name = receipt_hooks.safe_origin_name(record.orig_name)
-            dest = receipt_hooks._record_destination(record)
-            if caller is not None:
-                from pathlib import Path
-
-                for cand_rid, cand in load_all_receipts(Path(record.drain.vault)).items():
-                    if (
-                        cand.get("status") == "received"
-                        and cand.get("destination") == dest
-                        and cand.get("safe_origin") == safe_name
-                        and normalize_principal(cand.get("principal")) == caller
-                    ):
-                        existing_rid = cand_rid
-                        break
         if existing_rid:
             from pathlib import Path
-            from .receipt_store import recovery_instructions_for, update_receipt
+            from .receipt_store import update_receipt
+            from .receipts import recovery_instructions_for
 
             update_receipt(
                 Path(record.drain.vault),
@@ -103,7 +145,10 @@ def nofollow_read_stage(record: ClaimRecord) -> ClaimRecord:
                     "stage": "quarantined",
                     "reason": reason,
                     "warnings": warnings,
-                    "recovery_instructions": recovery_instructions_for(reason, warnings),
+                    "recovery_instructions": (
+                        receipt_hooks.held_remedy(record)
+                        or recovery_instructions_for(reason, warnings)
+                    ),
                 },
             )
             rid = existing_rid
@@ -114,6 +159,7 @@ def nofollow_read_stage(record: ClaimRecord) -> ClaimRecord:
                 "quarantined",
                 reason,
                 warnings=warnings,
+                remedy=receipt_hooks.held_remedy(record),
                 destination=receipt_hooks._record_destination(record),
                 classification=receipt_hooks._record_initial_classification(record),
             )
@@ -122,7 +168,7 @@ def nofollow_read_stage(record: ClaimRecord) -> ClaimRecord:
         record.terminal = True
         return record
     except files.ReadRefused as exc:
-        files.quarantine_claim(
+        record.held = files.quarantine_claim(
             record.claimed,
             record.drain.quarantine_dir,
             "irregular_entry",
@@ -135,6 +181,7 @@ def nofollow_read_stage(record: ClaimRecord) -> ClaimRecord:
             "failed" if is_failed else "quarantined",
             "irregular_entry",
             warnings=[str(exc)],
+            remedy=receipt_hooks.held_remedy(record),
             destination=receipt_hooks._record_destination(record),
             classification=receipt_hooks._record_initial_classification(record),
         )
@@ -165,7 +212,8 @@ def operational_set_aside_stage(record: ClaimRecord) -> ClaimRecord:
         return record
     declared = common._operational_type(source_text)
     if declared:
-        files.set_aside_operational(record.claimed, record.drain.inbox, declared)
+        record.held = files.set_aside_operational(
+            record.claimed, record.drain.inbox, declared)
         receipt_hooks.record_claim_outcome(
             record, "skipped", reason=f"operational_artifact:{declared}",
         )
@@ -196,6 +244,7 @@ def _record_deliverable_refusal_conflict(
 
 def _manifest_gate(record: ClaimRecord) -> tuple[ClaimRecord | None, str | None]:
     """(result, None) if known; (None, prior_id) retries a failed extraction (caller files a duplicate if it fails again)."""
+    from .. import classification as cls
     from . import tier_conflicts
 
     existing_id = record.drain.manifest.get(record.original_sha)
@@ -236,6 +285,14 @@ def _manifest_gate(record: ClaimRecord) -> tuple[ClaimRecord | None, str | None]
         if res.primary_conflict is not None:
             return record_duplicate(record, existing_id, conflict=res.primary_conflict), None
         return record_duplicate(record, existing_id), None
+    # SEC-07: the new note is never signed below the level of the one it tries again.
+    record.tier_floor = max(
+        getattr(record, "tier_floor", "") or "Public",
+        tier_conflicts.effective_tier_for(
+            record.drain.vault, note_id=existing_id, rel_path=f"raw/{existing_id}.md", zone="raw",
+            base_tier=cls.normalize(
+                files.existing_note_classification(record.drain.vault, existing_id))),
+        key=cls.rank)
     return None, existing_id
 
 
@@ -282,7 +339,8 @@ def extraction_handler_stage(record: ClaimRecord) -> ClaimRecord:
     if declared:
         from . import receipt_hooks
 
-        files.set_aside_operational(record.claimed, record.drain.inbox, declared)
+        record.held = files.set_aside_operational(
+            record.claimed, record.drain.inbox, declared)
         receipt_hooks.record_claim_outcome(
             record, "skipped", reason=f"operational_artifact:{declared}",
         )
@@ -376,7 +434,8 @@ def archive_original_stage(record: ClaimRecord) -> ClaimRecord:
             "archived-original target already holds different content: "
             f"{record.archive_path}",
         ]
-        files.quarantine_claim(record.claimed, record.drain.quarantine_dir, reason, warnings)
+        record.held = files.quarantine_claim(
+            record.claimed, record.drain.quarantine_dir, reason, warnings)
         receipt_hooks.record_claim_outcome(
             record,
             "quarantined",
@@ -402,7 +461,8 @@ def signed_note_write_stage(record: ClaimRecord) -> ClaimRecord:
     note_rel = f"raw/{record.slug}.md"
     note_path = record.drain.vault / note_rel
     if note_path.exists():
-        existing_meta, _ = fm.parse_text(note_path.read_text(encoding="utf-8"))
+        # Raises when the note cannot be read: unknown content is not a collision.
+        existing_meta, _ = fm.parse_text(read_note_text(note_path, record.drain.vault))
         if str(existing_meta.get("sha256", "")) != str(record.meta["sha256"]):
             retarget = pipeline_duplicates.take_rendition(
                 record, note_path, existing_meta)
@@ -411,7 +471,8 @@ def signed_note_write_stage(record: ClaimRecord) -> ClaimRecord:
 
                 reason = "note_id_collision"
                 warnings = [f"raw/{record.slug}.md already exists with different content"]
-                files.quarantine_claim(record.claimed, record.drain.quarantine_dir, reason, warnings)
+                record.held = files.quarantine_claim(
+                    record.claimed, record.drain.quarantine_dir, reason, warnings)
                 receipt_hooks.record_claim_outcome(
                     record,
                     "quarantined",
@@ -518,6 +579,7 @@ def _expand_nested(record: ClaimRecord) -> None:
             parent_tier=record.classification,
             parent_tier_authority=record.tier_floor_authority,
             parent_receipt_id=record.receipt_id,
+            origin=claims.origin_of(record.claimed) if record.claimed else None,
             admit=process_verified_claim,
         )
         if complete and is_container and record.original_sha:

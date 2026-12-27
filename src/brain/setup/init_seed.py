@@ -15,11 +15,11 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
 from .. import config
+from .._support.isolated_boot import module_argv
 
 
 def _build_index(vault: str | os.PathLike[str] | None) -> dict[str, Any]:
@@ -37,7 +37,7 @@ def _build_index(vault: str | os.PathLike[str] | None) -> dict[str, Any]:
     init (a box without the embedder can still scaffold; the user reruns
     `brain rebuild` once the engine is whole).
     """
-    argv = [sys.executable, "-m", "brain"]
+    argv = module_argv("brain")
     if vault is not None:
         argv += ["--vault", str(vault)]
     argv.append("rebuild")
@@ -101,7 +101,7 @@ def _sign_seeded_notes(
             failed.append({"path": relpath,
                            "reason": "changed since seeding — not signed"})
             continue
-        argv = [sys.executable, "-m", "brain"]
+        argv = module_argv("brain")
         if vault is not None:
             argv += ["--vault", str(vault)]
         argv += ["write", relpath, "--reason", "seeded by `brain init`"]
@@ -147,7 +147,7 @@ def _verify_ready(vault: str | os.PathLike[str] | None,
 
     note = rel.rsplit("/", 1)[-1].removesuffix(".md")
     query = sample_title(rel)
-    argv = [sys.executable, "-m", "brain"]
+    argv = module_argv("brain")
     if vault is not None:
         argv += ["--vault", str(vault)]
     argv += ["search", query, "--json", "--no-rerank",

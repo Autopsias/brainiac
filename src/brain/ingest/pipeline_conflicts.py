@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from . import deliverable_claims as claims
 from . import handlers as H
 from . import pipeline_common as common
 from . import pipeline_files as files
@@ -54,7 +55,8 @@ def applicable_incoming_floors(record: ClaimRecord) -> list[tuple[str, str]]:
             trusted.append((tier_floor, floor_auth))
         elif floor_auth in tier_conflicts.UNTRUSTED_AUTHORITIES:
             untrusted.append((tier_floor, floor_auth))
-    if getattr(record, "deliverable", False):
+    claimed = getattr(record, "claimed", None)
+    if getattr(record, "deliverable", False) and not (claimed and claims.is_retry(claimed)):
         req = getattr(record, "requested_classification", "") or ""
         if req in cls.TIERS:
             trusted.append((req, "deliverable_lane"))
@@ -124,7 +126,7 @@ def _raw_originals_sha_index(vault: Path) -> dict[str, str]:
             continue
         note_id = entry.name[:-3]
         try:
-            fd = os.open(entry.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            fd = os.open(entry.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
             with os.fdopen(fd, "r", encoding="utf-8") as fh:
                 meta, _ = fm.parse_text(fh.read())
         except OSError:
@@ -352,6 +354,7 @@ def _admit_unseen_members(
             provenance=getattr(record, "provenance", None),
             parent_tier=req_tier,
             parent_tier_authority=req_auth,
+            origin=claims.origin_of(record.claimed) if record.claimed else None,
             admit=admit_fn,
         )
 
@@ -466,7 +469,7 @@ def _read_archived_original_verified(
     if note_path.is_symlink() or not note_path.is_file():
         return None
     try:
-        fd = os.open(note_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(note_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(fd, "r", encoding="utf-8") as fh:
             text = fh.read()
     except OSError:

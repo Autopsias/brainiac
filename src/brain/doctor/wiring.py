@@ -51,11 +51,9 @@ _PROVISION_HINT = "brain provision-local {vault} --workspace {workspace}"
 
 
 def _registry_path() -> Path:
-    """``$BRAINIAC_HOME`` resolved HERE, at call time — never
-    ``workspaces.REGISTRY_PATH``, which binds at import and is inert to an
-    env pin set after this module first loads (the same class of bug
-    ``provision_wire.provision_local`` and ``sweepdirs`` were both written
-    to avoid)."""
+    """``$BRAINIAC_HOME`` resolved HERE, at call time, as
+    ``workspaces`` does for its own default, so an env pin set after import
+    still applies."""
     home = Path(os.environ.get("BRAINIAC_HOME", Path.home() / ".brainiac"))
     return home / "workspaces.json"
 

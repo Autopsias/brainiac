@@ -143,9 +143,83 @@ def _open_pinned(path: Path) -> int:
         os.close(fd)
 
 
-def _copy_retry_source(vault: Path, source: Path) -> tuple[str, str | None]:
-    """Copy ``source`` into ``inbox/``; return the sha256 of the source bytes,
-    plus the sha256 of the image-only PDF written instead, when one was.
+def _read_meta(vault: Path, rel: str) -> dict[str, Any]:
+    from .. import frontmatter as fm
+    from ..notes import read_note_text_safe
+
+    try:
+        meta, _body = fm.parse_text(read_note_text_safe(vault / rel, vault) or "")
+    except ValueError:
+        meta = {}
+    if not meta:
+        raise _SourceUnreadable(f"the level and project in {rel} cannot be read")
+    return meta
+
+
+def _effective_level(vault: Path, target: str, meta: dict[str, Any]) -> str:
+    """The level of the raw note ``target``: the one it stores, or a higher conflict floor."""
+    from .. import classification as cls
+    from ..runtime.tier_conflicts import effective_tier_for
+
+    try:
+        return effective_tier_for(
+            vault, note_id=Path(target).stem, rel_path=target, zone="raw",
+            base_tier=cls.normalize(meta.get("classification")))
+    except (OSError, RuntimeError, ValueError) as exc:  # fail closed: no retry
+        raise _SourceUnreadable(f"the level of {target} cannot be computed: {exc}") from exc
+
+
+def note_levels(vault: Path, targets: list[str]) -> str:
+    """The level of each raw note for an owner text; MNPI for one that cannot be computed."""
+    shown = []
+    for target in sorted(targets)[:5]:
+        try:
+            level = _effective_level(vault, target, _read_meta(vault, target))
+        except _SourceUnreadable:
+            level = "MNPI"
+        shown.append(f"`{target}` {level}")
+    return ", ".join(shown) + (", any other MNPI" if len(targets) > 5 else "")
+
+
+def _retry_claim(vault: Path, target: str) -> tuple[tuple[str, str | None] | None, str | None]:
+    """Where a new try of ``target`` goes, as ``(claim, known_as)`` (SEC-07).
+
+    ``claim`` is the effective level and the project of a deliverable, which gets a claim folder;
+    with ``None`` the copy goes to the ordinary inbox. ``known_as`` is the id of an
+    ordinary note above ``Internal``: the drain finds the level of that note by the
+    manifest (``_manifest_gate``), so the manifest must name it for these bytes.
+
+    Raises ``_SourceUnreadable`` while the level cannot be computed or the project
+    cannot be known: the drop lane wrote the note but its anchor, the only place with
+    the project, is missing.
+    """
+    from .. import classification as cls
+    from ..ingest.deliverables_anchor import PRODUCED_BY, existing_anchor_rel
+
+    if not target.startswith("raw/"):
+        return None, None
+
+    note = _read_meta(vault, target)
+    level = _effective_level(vault, target, note)
+    anchor = existing_anchor_rel(vault, Path(target).stem)
+    if anchor is None:
+        if note.get("provenance.produced_by") == PRODUCED_BY:
+            raise _SourceUnreadable("this deliverable has no anchor note yet, so its project is not known")
+        return None, Path(target).stem if cls.rank(level) > cls.rank("Internal") else None
+    project = str(_read_meta(vault, anchor).get("project") or "")
+    if project.startswith(".") or set(project) & set("/\\\0"):
+        raise _SourceUnreadable("the project in the anchor note is not a folder name")
+    return (level, project or None), None
+
+
+def _copy_retry_source(
+    vault: Path, source: Path, claim: tuple[str, str | None] | None = None,
+    known_as: str | None = None,
+) -> tuple[str, str | None]:
+    """Copy ``source`` into ``inbox/``, or into a claim folder at the level and
+    project in ``claim``; return the sha256 of the source bytes, plus the sha256
+    of the image-only PDF written instead, when one was. Refuses when the manifest
+    does not name these bytes as the note ``known_as``.
 
     Containment is re-checked here, not trusted from the planner, because
     both source trees sit on the VM-writable mount; and the hash and the copy
@@ -153,15 +227,17 @@ def _copy_retry_source(vault: Path, source: Path) -> tuple[str, str | None]:
     refused. That descriptor is opened on the path the check approved, walked
     from ``/`` one ``O_NOFOLLOW`` directory at a time (:func:`_open_pinned`),
     so a parent directory swapped for a link in the instant between the check
-    and the open is refused too. The copy is created ``O_NOFOLLOW`` at 0600,
-    then given the source's mode, as ``shutil.copy2`` did. Raises
+    and the open is refused too. The copy is created at 0600 in a new folder that
+    no run reads, then given the source's mode, as ``shutil.copy2`` did, and gets
+    its name when it is complete; a file that waits under that name stays. Raises
     ``_SourceUnreadable`` before any byte is written, ``OSError`` after."""
     import hashlib
     import os
     import shutil
     import stat
 
-    from ..ingest.pipeline_files import pinned_parent
+    from ..ingest import deliverable_claims as claims
+    from ..ingest import pipeline_files as files
 
     real = vault.resolve()
     approved = next((r for d in _RETRY_SOURCE_DIRS if (
@@ -188,23 +264,37 @@ def _copy_retry_source(vault: Path, source: Path) -> tuple[str, str | None]:
         except OSError as exc:
             raise _SourceUnreadable(str(exc)) from exc
         content_hash = digest.hexdigest()
+        if known_as and files.load_manifest(vault).get(content_hash) != known_as:
+            raise _SourceUnreadable("the ingest manifest does not name this note for these bytes, "
+                                    "so the new note would lose its level")
         # A quarantined file's parent dir IS its reason; an image-only PDF
         # lets the PDF handler's own OCR read what the original hides.
         converted = image_pdf(fh, source, source.parent.name)
         name = source.name if converted is None else f"{source.stem}.pdf"
-        dest = vault / "inbox" / f"retry-{content_hash[:12]}-{name}"
+        name = f"retry-{content_hash[:12]}-{name}"
+        inbox = vault / "inbox"
+        part = files.new_claim_part(inbox, claims.RETRY_PREFIX)
         # A planted link refuses, and the copy is made through the pinned directory.
-        with pinned_parent(dest, 1) as (target, dir_fd):
-            out_fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | nofollow,
+        with files.pinned_parent(part, 4) as (target, dir_fd):
+            out_fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow,
                              0o600, dir_fd=dir_fd)
             with os.fdopen(out_fd, "wb") as out:
                 if converted is None:
                     shutil.copyfileobj(fh, out)
                 else:
                     out.write(converted)
-                os.fchmod(out.fileno(), stat.S_IMODE(st.st_mode))  # keep 0600 private
+                if hasattr(os, "fchmod"):  # absent on Windows
+                    os.fchmod(out.fileno(), stat.S_IMODE(st.st_mode))  # keep 0600 private
             # as shutil.copy2 kept them
             os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns), dir_fd=dir_fd)
+        if claim:
+            claims.release(files.publish_claim(part, *claim, name))
+        else:
+            dest = inbox / name
+            if dest.is_file():
+                dest = files.unique_destination(inbox, name)
+            files.write_new_nofollow(dest, b"", 1)  # takes the name, or refuses: never replaces a file
+            files.move_path(part, dest, 1)
     return content_hash, (None if converted is None
                           else hashlib.sha256(converted).hexdigest())
 
@@ -214,7 +304,9 @@ def apply_extract_retry_intents(
     row: dict[str, Any], today: datetime.date,
 ) -> None:
     """FIX-03's own apply step: COPY (never move) the retried bytes into
-    ``inbox/`` for the existing ingest retry lane (26dbd97) to pick up.
+    ``inbox/`` for the existing ingest retry lane (26dbd97) to pick up. The scan
+    of a deliverable goes to a claim folder at its level and project instead
+    (``_retry_claim``).
 
     Never goes through ``rf.audited_write`` — ``inbox/`` is the drop zone,
     not the audited ``vault/brain``/``vault/raw`` zone, so nothing here signs
@@ -226,7 +318,7 @@ def apply_extract_retry_intents(
     for intent in intents:
         try:
             content_hash, converted_hash = _copy_retry_source(
-                vault, Path(intent.content))
+                vault, Path(intent.content), *_retry_claim(vault, intent.target))
         except _SourceUnreadable as exc:
             outcome.skipped.append({"target": intent.target,
                                     "reason": f"source unreadable: {exc}"})

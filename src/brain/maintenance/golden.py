@@ -6,7 +6,6 @@ import itertools as itertools
 import json
 import logging as logging
 import re as re
-import shlex
 from pathlib import Path
 from typing import Any
 import os as os
@@ -63,33 +62,6 @@ def golden_probes_path(vault: Path) -> Path:
     error (session context bundle: 'skips loudly when codex is absent' /
     here, when the probes file itself is absent)."""
     return Path(vault) / "eval" / "golden-probes.json"
-
-
-def build_codex_golden_prompt(probes_path: Path, vault: Path, python_exe: str) -> str:
-    """The FIXED instruction handed to `codex exec` (correction 1): run
-    ONLY the golden-probe scorer, read-only, and return ONLY its JSON — no
-    prose wrapper — so the caller's strict shape/range validation is
-    checking the scorer's own emitted document, not codex's summary of it.
-
-    ``python_exe`` (review fixes [2] + the re-review's OUTER-interpreter fix)
-    is the ABSOLUTE host interpreter that has ``brain`` importable
-    (``sys.executable`` from the running maintain). BOTH the outer
-    ``-m brain.golden_probe`` invocation AND the inner ``--brain-cmd`` use it:
-    a bare ``python3`` here would ``ModuleNotFoundError`` under codex's ambient
-    interpreter on a uv-tool/pipx-isolated brain install (the recommended
-    channels), so the codex leg would fail every Sunday to the degraded
-    self-run and cross-family EXECUTION would never actually happen."""
-    brain_cmd = shlex.join([python_exe, "-m", "brain.cli"])
-    return (
-        "Run exactly this command and reply with ONLY its stdout, verbatim, "
-        "and nothing else before or after it:\n\n"
-        f"{shlex.quote(python_exe)} -m brain.golden_probe {shlex.quote(str(probes_path))} "
-        f"--vault {shlex.quote(str(vault))} "
-        f"--brain-cmd {shlex.quote(brain_cmd)}\n\n"
-        "Do not modify any files. Do not run any other command. Do not "
-        "interpret, summarize, explain, or comment on the result — your "
-        "entire reply must be exactly that command's JSON stdout."
-    )
 
 
 def parse_codex_final_message(stdout: str) -> str | None:

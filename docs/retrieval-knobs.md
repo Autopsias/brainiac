@@ -9,9 +9,9 @@ Reference values moved out of `AGENTS.md` (§4, §5, §8) to keep that file smal
 | `RRF_K_FUSE` | 3 | fusion constant for BM25+dense+exact alias/title | `BRAIN_RRF_K=60` |
 | exact leg `rrf_k` | 60 | exact alias/title leg | `BRAIN_EXACT_LEG_ENABLED=0` plus restart |
 | rerank | ON, window 20, cap 50 | reranks fused hits | `--no-rerank` or `BRAIN_RERANK_DISABLED=1` |
-| `BRAIN_RERANK_TIMEOUT_S` | 30 | rerank timeout (seconds) | raise or disable rerank |
+| `BRAIN_RERANK_TIMEOUT_S` | 30, scaled up above 20 passages (75 at 50) | rerank timeout (seconds); a set value is exact; the search deadline still caps it | raise or disable rerank |
 | adaptive gate | ON | skips rerank on a unique pin | `--no-rerank-gate` or `BRAIN_RERANK_GATE_DISABLED=1` |
-| `--rerank-fused` | ON for 2+ variants | rerank the fused variant set | `--no-rerank-fused` or `BRAIN_RERANK_FUSED_DISABLED=1` |
+| `--rerank-fused` | ON for 2+ variants | one rerank pass over the fused set, none per variant; reads 50 candidates when rerank is on (`--rerank-top` not used), else 20 | `--no-rerank-fused` or `BRAIN_RERANK_FUSED_DISABLED=1` |
 | `BRAIN_ZONE_WEIGHTS`, `BRAIN_ZONE_SCOPE`, `BRAIN_ZONE_SOURCE_MODE` | unset | host opt-in zone weighting | unset the variable |
 | review relevance (`MEMORY-11`) | ON | separates material changes from confirmations, related updates, and unrelated sources before interrupting; held reviews stay discoverable in `dossier` and are counted by reason class with no note content | `BRAIN_REVIEW_RELEVANCE_DISABLED=1` |
 | decision support (`MEMORY-14`) | ON | separates supported decisions from low-confidence `unconfirmed_decisions` and reports post-egress `outcome` (`supported`, `insufficient_evidence`, `restricted_access`, `stale_index`, `model_failure`) without naming hidden notes | `BRAIN_DECISION_SUPPORT_DISABLED=1` |

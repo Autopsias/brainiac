@@ -162,7 +162,7 @@ def _run_icacls(*args: str) -> None:
     try:
         # argv list, no shell; SystemRoot is the OS's own variable, and whoever sets
         # this process's environment can already supply the key itself.
-        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
+        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args  # noqa: ERA001
         out = subprocess.run([exe, *args], capture_output=True, timeout=30)  # noqa: S603
     except (OSError, subprocess.SubprocessError) as exc:
         raise KeystoreError(f"icacls failed to run on {args[0]}: {exc}") from exc

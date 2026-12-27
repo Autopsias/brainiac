@@ -21,11 +21,10 @@ Four properties, each one a review finding rather than a nicety:
   proposal was true when it was written, not when it is run.
 
 * **A per-note journal, so a batch that dies halfway resumes to a consistent
-  state** and never leaves half the approved set stamped. It reuses the
-  ``_supersession_journal`` shape — version stamp, canonical checksum,
-  ``_write_atomic_durable`` + parent fsync, host-private and off the mount —
-  rather than inventing a second journal convention, because the file names
-  ids a host would then sign.
+  state** and never leaves half the approved set stamped. It is kept through
+  ``supersession/durable_journal.py``, like the supersession journal — version
+  stamp, canonical checksum, durable write + parent fsync, host-private and off
+  the mount — because the file names ids a host would then sign.
 
   Recovery is FORWARD, and the journal is what makes forward safe. Every row
   records the sha256 of its note BEFORE the batch (``pre``) and AFTER the
@@ -58,6 +57,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import frontmatter as fm
+from ..supersession import durable_journal
 
 #: Bump when a journal row's shape changes incompatibly. A journal carrying an
 #: unknown version is not acted on — fail closed, exactly as the supersession
@@ -87,7 +87,7 @@ class BatchPending(RuntimeError):
 
 
 # ---------------------------------------------------------------------------
-# the journal — same shape, checksum and durability as _supersession_journal
+# the journal — see supersession/durable_journal.py
 # ---------------------------------------------------------------------------
 
 def journal_path(vault: Any) -> Path:
@@ -113,35 +113,19 @@ def batch_id(plan: dict[str, Any]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
-def _checksum(core: Any, record: dict[str, Any]) -> str:
-    """The supersession journal's own canonical digest, not a second one."""
-    return core._supersede_journal_checksum(record)
-
-
 def write_journal(core: Any, record: dict[str, Any], path: Path | None = None,
                   *, version: int = JOURNAL_V) -> None:
     """The rollback/resume record, written atomically and durably BEFORE the
     write it covers. ``path``/``version`` are parameters so the absorption
-    driver next door reuses this shape rather than growing a third journal
-    convention (there are already two: this one and the drop lane's)."""
-    from .. import config
-    from ..supersession.durability import _write_atomic_durable
+    driver next door keeps its own record with the same functions."""
+    from ..supersession.durability import _require_durable_replace
 
-    core._require_durable_replace("journal a deliverables batch-apply")
-    record = {"v": version, **record}
-    record["checksum"] = _checksum(core, record)
-    path = path or journal_path(core.vault)
-    core._mkdir_durable(path.parent)
-    config.secure_file_permissions(path.parent, 0o700)
-    _write_atomic_durable(path, json.dumps(record).encode("utf-8"), mode=0o600)
+    _require_durable_replace("journal a deliverables batch-apply")
+    durable_journal.write(path or journal_path(core.vault), record, version=version)
 
 
 def clear_journal(core: Any, path: Path | None = None) -> None:
-    from ..supersession.durability import _fsync_dir_strict
-
-    path = path or journal_path(core.vault)
-    path.unlink(missing_ok=True)
-    _fsync_dir_strict(path.parent)
+    durable_journal.clear(path or journal_path(core.vault))
 
 
 def read_journal(core: Any, path: Path | None = None,
@@ -149,22 +133,12 @@ def read_journal(core: Any, path: Path | None = None,
     """The pending batch, or ``None``. An unreadable or torn journal RAISES:
     a batch record that cannot be trusted must not be silently discarded, for
     the same reason the supersession journal fails closed."""
-    path = path or journal_path(core.vault)
-    if not path.exists():
-        return None
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise BatchRefused("pending batch journal is unreadable", [str(exc)])
-    found = record.get("v") if isinstance(record, dict) else None
-    if found != version:
-        raise BatchRefused("pending batch journal is unreadable",
-                           [f"schema version {found!r}, expected {version}"])
-    want = _checksum(core, record)
-    if record.get("checksum") != want:
-        raise BatchRefused("pending batch journal is unreadable", [
-            f"checksum mismatch (recorded {record.get('checksum')!r}, computed "
-            f"{want!r}) — the record is torn or was edited"])
+        record = durable_journal.load(path or journal_path(core.vault))
+        if record is not None:
+            durable_journal.verify(record, version=version)
+    except durable_journal.JournalUnreadable as exc:
+        raise BatchRefused("pending batch journal is unreadable", [str(exc)]) from exc
     return record
 
 

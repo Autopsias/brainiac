@@ -111,7 +111,7 @@ def atomic_json(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, name = tempfile.mkstemp(prefix=".synthesis-", dir=path.parent)
     try:
-        with os.fdopen(fd, "w") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(obj, stream, indent=2, ensure_ascii=False)
             stream.flush()
             os.fsync(stream.fileno())
@@ -257,7 +257,7 @@ def run_model(args, packet, run_dir, *, max_budget_usd=None):
                if k in {"HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "USER", "LOGNAME", "CODEX_HOME"}}
         # No BRAIN_* key, role, or vault variable is inherited by the model.
         started = time.monotonic()
-        with (run_dir / "events.jsonl").open("w") as events, (run_dir / "codex.stderr.log").open("w") as errors:
+        with (run_dir / "events.jsonl").open("w", encoding="utf-8") as events, (run_dir / "codex.stderr.log").open("w", encoding="utf-8") as errors:
             cmd = codex_command(args, folder, max_budget_usd=max_budget_usd)
             process = subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE,
                                        stdout=events, stderr=errors, text=True, start_new_session=True)
@@ -276,10 +276,10 @@ def run_model(args, packet, run_dir, *, max_budget_usd=None):
         response_path = folder / "response.json"
         if not response_path.is_file() or response_path.stat().st_size > 150000:
             raise ValueError("Missing or oversized structured response")
-        response = json.loads(response_path.read_text())
+        response = json.loads(response_path.read_text(encoding="utf-8"))
         atomic_json(run_dir / "proposals.json", response)
     usage = None
-    for line in (run_dir / "events.jsonl").read_text().splitlines():
+    for line in (run_dir / "events.jsonl").read_text(encoding="utf-8").split("\n"):
         if not line.strip():
             continue
         event = json.loads(line)
@@ -449,7 +449,7 @@ def commit(args, core, notes, packet):
 def update_state(args, outcome):
     state_path = args.state
     try:
-        state = json.loads(state_path.read_text())
+        state = json.loads(state_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         state = {}
     if outcome.get("outcome") not in SYNTHESIS_OUTCOMES:

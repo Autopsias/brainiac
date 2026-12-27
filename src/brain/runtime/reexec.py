@@ -21,6 +21,8 @@ import os
 import re
 import sys
 
+from .._support.isolated_boot import module_argv
+
 #: Set in the child so it can never re-exec again.
 REEXEC_ENV = "BRAIN_UPDATE_REEXECED"
 
@@ -60,5 +62,5 @@ def reexec_after_engine_move(engine_result: dict, *, dry_run: bool = False) -> N
     # The annotation must sit on the line directly above the call — placed
     # further up it is silently ignored, which is how this first shipped.
     # nosemgrep: python.lang.security.audit.dangerous-os-exec-tainted-env-args.dangerous-os-exec-tainted-env-args  # noqa: ERA001
-    os.execve(sys.executable, [sys.executable, "-m", "brain.cli", *sys.argv[1:]],
+    os.execve(sys.executable, [*module_argv("brain.cli"), *sys.argv[1:]],
               {**os.environ, REEXEC_ENV: "1"})

@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import datetime
+import os
 import re
+import secrets
+import stat
 import sys
 from pathlib import Path
 
@@ -25,6 +28,19 @@ from tools.validate import (
 )
 
 __doc__ = _source.__doc__
+
+def read_note(path: Path) -> str:
+    """Text of a note; anything but a regular file is an error and reads as empty.
+    The Cowork VM can write to the vault, so a planted FIFO must not block the open."""
+    def nonblock(name: str, flags: int) -> int:
+        return os.open(name, flags | getattr(os, "O_NONBLOCK", 0))
+
+    with open(path, encoding="utf-8", opener=nonblock) as fh:
+        if stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            return fh.read()
+    err(f"{path.as_posix()}: not a regular file")
+    return ""
+
 
 def check_fence(rel: str, text: str) -> None:
     """Warn when a note's frontmatter fence is not LINE-EXACT (M-8, 2026-09-02).
@@ -281,6 +297,68 @@ def _resolve_links(notes: list[dict]) -> dict[str, set[str]]:
     return backlinks
 
 
+_HAS_DIR_FD = os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW")
+
+
+def _open_folder(path: Path, levels: int) -> int | None:
+    """A handle on ``path``, or ``None`` on Windows (check, then use). A link at one
+    of its last ``levels`` folders raises ``OSError``; a missing one is created."""
+    chain = [path, *path.parents][:levels][::-1]
+    if not _HAS_DIR_FD:
+        for folder in chain:
+            if folder.is_symlink():
+                raise OSError(f"{folder.name} is a symlink")
+            folder.mkdir(exist_ok=True)
+        return None
+    fd = os.open(chain[0].parent, os.O_RDONLY | os.O_DIRECTORY)
+    for folder in chain:
+        try:
+            try:
+                os.mkdir(folder.name, dir_fd=fd)
+            except FileExistsError:
+                pass
+            child = os.open(folder.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = child
+    return fd
+
+
+def _write_page(path: Path, levels: int, text: str) -> bool:
+    """Publish a generated page through a new file, so a link or FIFO planted at
+    its name is replaced, never opened. A regular page keeps its permissions. Mirrors
+    maintenance navigation ``_write_if_changed``; stdlib-only here. A failure is reported as an error."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    dir_fd = None
+    try:
+        dir_fd = _open_folder(path.parent, levels)
+        folder = path.parent if dir_fd is None else Path()
+        try:
+            st = os.stat(folder / path.name, dir_fd=dir_fd, follow_symlinks=False)
+            mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else None
+        except FileNotFoundError:
+            mode = None
+        tmp = folder / f".{path.name}.{secrets.token_hex(8)}.tmp"
+        fd = os.open(tmp, flags, 0o666 if mode is None else 0o600, dir_fd=dir_fd)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                if mode is not None and hasattr(os, "fchmod"):
+                    os.fchmod(fd, mode)
+                fh.write(text.encode("utf-8"))
+            os.replace(tmp, folder / path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        except BaseException:
+            os.unlink(tmp, dir_fd=dir_fd)
+            raise
+    except OSError as exc:
+        err(f"{path.as_posix()}: not written ({exc})")
+        return False
+    finally:
+        if dir_fd is not None:
+            os.close(dir_fd)
+    return True
+
+
 def _write_backlinks(
     brain_dir: Path, notes: list[dict], backlinks: dict[str, set[str]]
 ) -> None:
@@ -292,12 +370,12 @@ def _write_backlinks(
     title_by_id = {n["meta"].get("id"): n["meta"].get("title", n["meta"].get("id"))
                    for n in notes}
     for target in sorted(backlinks):
-        lines.append(f"## [[{target}]]")
+        lines.append(_source.one_line(f"## [[{target}]]"))
         for source in sorted(x for x in backlinks[target] if x):
-            lines.append(f"- [[{source}|{title_by_id.get(source, source)}]]")
+            lines.append(_source.one_line(f"- [[{source}|{title_by_id.get(source, source)}]]"))
         lines.append("")
-    (brain_dir / "backlinks.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"wrote {brain_dir.as_posix()}/backlinks.md ({len(backlinks)} targets)")
+    if _write_page(brain_dir / "backlinks.md", 1, "\n".join(lines) + "\n"):
+        print(f"wrote {brain_dir.as_posix()}/backlinks.md ({len(backlinks)} targets)")
 
 
 def _write_catalogs(brain_dir: Path, notes: list[dict]) -> None:
@@ -310,11 +388,8 @@ def _write_catalogs(brain_dir: Path, notes: list[dict]) -> None:
             by_zone[rel_parts[0]].append(note)
     for zone in PARA_ZONES:
         zone_dir = brain_dir / zone
-        zone_dir.mkdir(parents=True, exist_ok=True)
-        (zone_dir / "catalog.md").write_text(
-            build_zone_catalog(zone, by_zone[zone]), encoding="utf-8"
-        )
-        print(f"wrote {zone_dir.as_posix()}/catalog.md ({len(by_zone[zone])} notes)")
+        if _write_page(zone_dir / "catalog.md", 2, build_zone_catalog(zone, by_zone[zone])):
+            print(f"wrote {zone_dir.as_posix()}/catalog.md ({len(by_zone[zone])} notes)")
 
 
 def _print_summary(notes: list[dict]) -> int:
@@ -363,7 +438,7 @@ def main() -> int:
     check_type_lint(notes)
     check_section_staleness(notes)
     backlinks = _resolve_links(notes)
-    if do_backlinks:
+    if do_backlinks and brain_dir.is_dir():
         _write_backlinks(brain_dir, notes, backlinks)
     if do_catalogs and brain_dir.is_dir():
         _write_catalogs(brain_dir, notes)

@@ -229,7 +229,7 @@ def read_lookup_state(brainiac_home: Path) -> Optional[dict[str, Any]]:
         return None
     try:
         data = _loads_json_strict(path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001 - fail closed on corrupt record
+    except Exception:  # noqa: BLE001 — fail closed on corrupt record
         return _corrupt_lookup()
     if not isinstance(data, dict):
         return _corrupt_lookup()
@@ -440,7 +440,7 @@ def run_pypi_fetch(fetch: Callable[[], Any]) -> dict[str, Any]:
     except urllib.error.HTTPError as exc:
         return {"ok": False, "version": None, "reason_code": "lookup_http_error",
                 "detail": f"HTTP {exc.code}: {exc.reason}"}
-    except Exception as exc:  # noqa: BLE001 - injected fetch boundary
+    except Exception as exc:  # noqa: BLE001 — injected fetch boundary
         if _is_timeout_error(exc):
             return {"ok": False, "version": None, "reason_code": "lookup_timeout",
                     "detail": f"timeout: {exc}"}

@@ -51,7 +51,8 @@ def _quarantine_missing_anchor(
     """Quarantine a released attachment that has no valid acceptance anchor."""
     assert record.claimed is not None
     reason = "approved_anchor_missing"
-    files.quarantine_claim(record.claimed, record.drain.quarantine_dir, reason, messages)
+    record.held = files.quarantine_claim(
+        record.claimed, record.drain.quarantine_dir, reason, messages)
     _log_defect_via_hooks(
         hooks, record.drain.vault, "attachment-anchor-missing", defect_detail,
     )
@@ -90,10 +91,7 @@ def _acceptance_anchor_via_hooks(
         except Exception as exc:  # noqa: BLE001 — split refusal vs transient error
             if not _is_anchor_refusal_error(exc):
                 if record.claimed.exists():
-                    files.move_path(
-                        record.claimed,
-                        files.unique_destination(record.drain.inbox, record.claimed.name),
-                    )
+                    files.give_back(record.claimed, record.drain.inbox)
                 record.append("skipped", {
                     "file": record.path.name,
                     "reason": f"systemic_error:{type(exc).__name__}: {exc}",
@@ -101,7 +99,7 @@ def _acceptance_anchor_via_hooks(
                 record.terminal = True
                 record.stop_drain = True
                 return record
-            files.quarantine_claim(
+            record.held = files.quarantine_claim(
                 record.claimed,
                 record.drain.quarantine_dir,
                 "approved_anchor_mismatch",

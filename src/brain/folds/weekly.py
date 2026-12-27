@@ -111,7 +111,7 @@ class WeeklyFoldsService(CoreBound):
             if not run.dry_run:
                 try:
                     self._host.graph_report(today=run.date)
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001 — graph report rendering must not fail the computed hygiene metrics
                     pass
             run.mark("graph_hygiene", True)
         except Exception as exc:  # noqa: BLE001 — records the graph_hygiene branch failure; sibling branches still run
@@ -132,7 +132,7 @@ class WeeklyFoldsService(CoreBound):
                 f"{metrics.get('orphan_count')}",
                 maintenance.render_graph_hygiene_hot_entry(metrics, growth, run.date),
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 — a hot-queue write failure is surfaced as action_required
             run.action_required.append(
                 maintenance.action_required_item(
                     "graph-hygiene hot-queue entry could not be written",

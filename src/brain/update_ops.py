@@ -429,7 +429,7 @@ def _probe_live_installed(brain_bin: Any) -> str | None:
         txt = (out.stdout or out.stderr or "").strip()
         m = re.search(r"(\d+\.\d+\.\d+\S*)", txt)
         return m.group(1) if m else (txt or None)
-    except Exception:  # noqa: BLE001 - best-effort live version re-check under lock
+    except Exception:  # noqa: BLE001 — best-effort live version re-check under lock
         return None
 
 

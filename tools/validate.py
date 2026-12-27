@@ -445,6 +445,15 @@ def check_alias_collisions(notes: list[dict]) -> None:
 CATALOG_MAX_TIER = "Internal"
 
 
+# Every line break str.splitlines() knows, as in brain.frontmatter._LINE_BREAKS.
+_LINE_BREAKS = dict.fromkeys((10, 11, 12, 13, 28, 29, 30, 0x85, 0x2028, 0x2029), " ")
+
+
+def one_line(line: str) -> str:
+    """``line`` with every line break made a space (mirrors maintenance navigation._one_line)."""
+    return line.translate(_LINE_BREAKS)
+
+
 def build_zone_catalog(zone: str, zone_notes: list[dict]) -> str:
     """HYG-03 — a per-PARA-zone GENERATED catalog (do not hand-edit), the
     same posture as backlinks.md: derived purely from note frontmatter, so
@@ -469,18 +478,18 @@ def build_zone_catalog(zone: str, zone_notes: list[dict]) -> str:
     ]
     for n in sorted(zone_notes, key=lambda n: n["meta"].get("id") or ""):
         meta = n["meta"]
-        lines.append(
+        lines.append(one_line(
             f"| [[{meta.get('id', '')}]] | {meta.get('title', '')} | "
             f"{meta.get('type', '')} | {meta.get('updated', '')} | {meta.get('classification', '')} |"
-        )
+        ))
     lines.append("")
     return "\n".join(lines) + "\n"
 
 
 def check_note(path: Path, zone: str, okf: bool) -> dict | None:
-    text = path.read_text(encoding="utf-8")
-    fm = split_frontmatter(text)
+    text = read_note(path)
     rel = path.as_posix()
+    fm = split_frontmatter(text)
     check_fence(rel, text)
     if fm is None:
         err(f"{rel}: missing YAML frontmatter")
@@ -540,6 +549,7 @@ from tools.validate_invariants import (  # noqa: E402,F401
     check_bitemporal_global,
     check_section_staleness,
     main,
+    read_note,
 )
 
 if __name__ == "__main__":

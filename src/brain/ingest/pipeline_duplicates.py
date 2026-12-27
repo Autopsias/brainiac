@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from . import pipeline_files as files
 from .handlers.base import NO_TEXT_MARKER
 from .pipeline_anchor import record_attachment_receipt
+from .._support.regular_file import read_regular_text
 
 if TYPE_CHECKING:  # the stage record; a runtime import here would be a cycle
     from .pipeline_stages import ClaimRecord
@@ -40,7 +41,7 @@ def prior_extraction_failed(vault: Path, existing_id: str) -> bool:
     """
     note = vault / "raw" / f"{existing_id}.md"
     try:
-        return NO_TEXT_MARKER in note.read_text(encoding="utf-8", errors="replace")
+        return NO_TEXT_MARKER in read_regular_text(note, errors="replace")
     except OSError:
         return False
 

@@ -15,8 +15,9 @@ from .. import classification, config, egress
 from . import graphify as graphify_model
 from . import build_graph
 from ..runtime.progress import progress_note
-from ..atomic_temp import atomic_temp_path
+from ..atomic_temp import atomic_temp_path, write_text_atomic
 from .._support.core_protocols import CoreBound
+from .._support.regular_file import read_regular_text
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,7 @@ def _load_graph_manifest(path: Path) -> dict[str, Any]:
     starts from generation 1 and republishes a clean manifest.
     """
     try:
-        state = json.loads(path.read_text(encoding="utf-8"))
+        state = json.loads(read_regular_text(path))
     except (OSError, ValueError, RecursionError):
         return {}
     if isinstance(state, dict):
@@ -84,10 +85,8 @@ def _record_graph_failure(
     extra: dict[str, Any],
 ) -> None:
     """Persist a visible graph-build failure without touching the published graph."""
-    path.write_text(
-        json.dumps({"status": status, **extra, "attempted_at": attempted_at}, indent=2),
-        encoding="utf-8",
-    )
+    write_text_atomic(
+        path, json.dumps({"status": status, **extra, "attempted_at": attempted_at}, indent=2))
     core._note_graphify_build_outcome(
         status=status,
         detail=detail,

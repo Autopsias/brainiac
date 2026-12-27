@@ -52,10 +52,10 @@ Do not read either one as doing the other's job.
    :func:`brain.mcp_tools._mediation.mediate` (that module holds the tally reset, the
    fail-closed record and the four outcomes; every public name there is
    re-exported here, so ``mcp_adapter.mediate`` and
-   ``mcp_adapter.BODYLESS_TOOLS`` are unchanged addresses — a BINDING, not an
-   alias: ``call_tool`` reads the name in THIS module and ``dispatch`` the
-   name in :mod:`brain.mcp_tools._dispatch`, so patching
-   ``mcp_mediation.BODYLESS_TOOLS`` alone would not change what either sees).
+   ``mcp_adapter.BODYLESS_TOOLS`` are unchanged addresses. ``call_tool`` and
+   ``dispatch`` ask ``declared_bodyless()`` at call time. It intersects the
+   registry, ``_mediation`` and THIS name, so narrowing any one of them reaches
+   both routes and widening only one exempts nothing).
    Measured on the installed package (``mcp`` 1.28.1, the official Python SDK)
    on 2026-08-27:
    ``FastMCP._setup_handlers`` binds ``self.call_tool`` as THE ``tools/call``
@@ -120,9 +120,11 @@ from .mcp_tools._mediation import (  # re-exported: the mediation boundary lives
     BODYLESS_TOOLS,
     ReadRecordError,
     UngatedToolError,
+    declared_bodyless as _declared_bodyless,
     in_mediated_call,
     mediate,
     read_log_regime,
+    set_bodyless_narrowing as _set_bodyless_narrowing,
 )
 from .mcp_tools._capture_verbs import CaptureRecordError
 from .mcp_tools._catalog import (
@@ -259,7 +261,6 @@ from .mcp_tools._verbs import (
 from .mcp_tools._verbs import (
     DEFAULT_EGRESS_CEILING_TIER,
     EGRESS_CEILING_ENV_VAR,
-    _capture_rerank_metadata,
     _clamp_max_tier,
     _egress_ceiling_tier,
     _filtered,
@@ -304,9 +305,12 @@ __all__ = [
     "set_connection_type", "set_unattended", "events_eligible",
     "is_review_queue_uri",
     "DEFAULT_EGRESS_CEILING_TIER", "EGRESS_CEILING_ENV_VAR",
-    "_capture_rerank_metadata", "_clamp_max_tier", "_egress_ceiling_tier",
+    "_clamp_max_tier", "_egress_ceiling_tier",
     "_filtered", "_variant_queries",
 ]
+
+# A lambda, so the name is read on each call and a rebinding here is seen.
+_set_bodyless_narrowing(lambda: BODYLESS_TOOLS)
 
 class UnmediatedToolError(RuntimeError):
     """A tool was registered outside :func:`brain.mcp_tools.load`."""
@@ -546,7 +550,7 @@ async def _mediated_call_tool(
     try:
         return await _run_mediated_tool_call(
             server, name, arguments, principal=principal,
-            mediate_fn=mediate, bodyless_tools=BODYLESS_TOOLS,
+            mediate_fn=mediate, bodyless_tools=_declared_bodyless(),
             active_profile_var=_ACTIVE_PROFILE, context=context,
             protocol=protocol,
         )

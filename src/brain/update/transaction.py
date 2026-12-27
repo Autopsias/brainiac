@@ -5,7 +5,7 @@ import hmac
 import os
 from pathlib import Path
 import sys
-from typing import Any, Callable
+from typing import Any, Callable, cast
 import zipfile
 
 from ..atomic_temp import write_json_atomic
@@ -103,7 +103,7 @@ def _verify_policy_verdict(
         assert expected_sha256 is not None
         art = verdict.get("artifact")
         art_sha = art.get("sha256") if isinstance(art, dict) else None
-        if not is_hex64(art_sha) or not hmac.compare_digest(art_sha, expected_sha256):
+        if not is_hex64(art_sha) or not hmac.compare_digest(cast(str, art_sha), expected_sha256):
             return False, "feed_untrusted", "activated artifact digest disagrees with fresh signed release policy"
     return True, "ok_eligible", ""
 
@@ -175,7 +175,7 @@ def _default_activation_check(result: Any) -> Callable[[dict[str, Any]], dict[st
 def _safe_read_journal(home: Path) -> tuple[dict[str, Any] | None, str | None]:
     try:
         journal = rollback.read_journal(home)
-    except Exception as exc:  # noqa: BLE001 - unreadable journal must yield an explicit safe hold
+    except Exception as exc:  # noqa: BLE001 — unreadable journal must yield an explicit safe hold
         return None, f"failed to read activation journal: {type(exc).__name__}: {exc}"
     if journal is None:
         try:
@@ -191,7 +191,7 @@ def _safe_read_journal(home: Path) -> tuple[dict[str, Any] | None, str | None]:
 def _safe_recover(home: Path, journal: dict[str, Any]) -> dict[str, Any]:
     try:
         back = rollback.recover_full_update(home, journal)
-    except Exception as exc:  # noqa: BLE001 - recovery failure becomes an explicit safe hold
+    except Exception as exc:  # noqa: BLE001 — recovery failure becomes an explicit safe hold
         return {
             "restored": False, "recovered": False, "held": True, "interrupted": True,
             "reason_code": "rollback_error_held",
@@ -274,7 +274,7 @@ def _apply_rollback_to_result(result: dict[str, Any], journal: dict[str, Any], b
 def _complete(
     home,
     journal,
-    result,
+    result: Any,
     *,
     post_activation_check=None,
     policy_recheck=None,
@@ -305,7 +305,7 @@ def _complete(
             home, policy_recheck, require_policy=require_policy,
             expected_version=eff_ver, expected_sha256=eff_sha, expected_channel=eff_ch,
         )
-    except Exception as exc:  # noqa: BLE001 - any preparation failure rolls back or holds safely
+    except Exception as exc:  # noqa: BLE001 — any preparation failure rolls back or holds safely
         conf = _fail_activation(
             home, journal,
             failure_action="rolled_back_faulty",
@@ -336,7 +336,7 @@ def _complete(
         )
     if needs_refresh:
         try:
-            steps_dict: dict[str, Any] = result.setdefault("steps", {})
+            steps_dict = cast("dict[str, Any]", result.setdefault("steps", {}))
             step = steps_dict.setdefault("engine_refresh", {})
             info = rollback.record_pending_schedule_refresh(
                 home,
@@ -346,7 +346,7 @@ def _complete(
                 channel=str(step.get("channel") or rollback.CHANNEL_VENV_WHEEL),
             )
             step["job_refresh"] = info
-        except Exception as exc:  # noqa: BLE001 - failed handoff recording must recover or hold safely
+        except Exception as exc:  # noqa: BLE001 — failed handoff recording must recover or hold safely
             latest_journal, _ = _safe_read_journal(home)
             conf_err = _fail_activation(
                 home, latest_journal or journal,
@@ -413,7 +413,7 @@ def run(
     try:
         try:
             result = flow()
-        except Exception as exc:  # noqa: BLE001 - Roll back even unexpected failures before returning.
+        except Exception as exc:  # noqa: BLE001 — Roll back even unexpected failures before returning.
             result = {"ok": False, "notes": f"Update stopped: {exc}", "steps": {}}
         journal, j_err = _safe_read_journal(home)
         if j_err is not None:
@@ -510,7 +510,7 @@ def _run_policy_step(
         return True, "", "", ""
     try:
         policy = policy_recheck_fn(journal)
-    except Exception as exc:  # noqa: BLE001 - policy callback error must trigger rollback or safe hold
+    except Exception as exc:  # noqa: BLE001 — policy callback error must trigger rollback or safe hold
         return False, "rolled_back_policy_error", "policy_recheck_error", f"policy recheck raised {type(exc).__name__}: {exc}"
     ok, code, reason = _verify_policy_verdict(
         policy,
@@ -527,7 +527,7 @@ def _run_health_step(
 ) -> tuple[bool, str, str, Any]:
     try:
         check = check_fn(journal)
-    except Exception as exc:  # noqa: BLE001 - health callback error must trigger rollback or safe hold
+    except Exception as exc:  # noqa: BLE001 — health callback error must trigger rollback or safe hold
         return False, "post_activation_error", f"post-activation check raised {type(exc).__name__}: {exc}", None
     if isinstance(check, dict) and check.get("ok") is True:
         return True, "ok", "", check
@@ -552,7 +552,7 @@ def _commit_verified_activation(
     }
     try:
         write_json_atomic(rollback._journal(home), verified_journal)
-    except Exception as exc:  # noqa: BLE001 - phase not yet verified; safe to roll back
+    except Exception as exc:  # noqa: BLE001 — phase not yet verified; safe to roll back
         return _fail_activation(
             home, journal, failure_action="rolled_back_faulty", default_code="commit_error_held",
             reason=f"failed to persist verified activation phase: {type(exc).__name__}: {exc}",
@@ -561,7 +561,7 @@ def _commit_verified_activation(
     try:
         workspace_switch.finish(home, commit=True)
         rollback.discard(home)
-    except Exception as exc:  # noqa: BLE001 - verified phase recorded; hold so next run completes commit
+    except Exception as exc:  # noqa: BLE001 — verified phase recorded; hold so next run completes commit
         return {
             "ok": False, "held": True, "action": "held_commit_error", "reason_code": "commit_error_held",
             "reason": f"verified activation commit did not finish: {type(exc).__name__}: {exc}",

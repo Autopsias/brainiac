@@ -87,6 +87,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from . import frontmatter, provenance
+from ._support.regular_file import read_regular_bytes
 from .index import _boilerplate_patterns, _matches_boilerplate_pattern
 from .notes import sha256_text
 
@@ -523,7 +524,7 @@ def _load(core: Any) -> list[NoteView]:
         # ONE read: the bytes hashed below are the bytes parsed, so a mount
         # writer cannot swap the file between the check and the use.
         try:
-            raw = path.read_bytes()
+            raw = read_regular_bytes(path)
             # read_text's universal newlines, so content_hash below is unchanged
             text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         except (OSError, UnicodeDecodeError):

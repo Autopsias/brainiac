@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from typing import Any, cast
 
 from .. import update
 from .._version import __version__
@@ -26,7 +27,7 @@ def _read_repair_state(home, installed):
         return base
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001 - unreadable repair state resets cleanly
+    except Exception:  # noqa: BLE001 — unreadable repair state resets cleanly
         return base
     if not isinstance(data, dict) or data.get("latest") != installed:
         return base
@@ -143,7 +144,7 @@ def resume(home, installed, previous, today, record):
             if preserve_pending:
                 return _record_preserved_repair(
                     home, installed=installed, report=report, today=today,
-                    previous_attempts=int(previous.get("attempts", 0) or 0),
+                    previous_attempts=int(cast(Any, previous.get("attempts", 0)) or 0),
                 )
             if report.get("ok"):
                 _clear_repair_state(home)

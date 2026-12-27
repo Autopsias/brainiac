@@ -9,7 +9,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 _COMMENT_BOUNDARY_CHARS = frozenset(" \t;|&<>()\n")
-_HEREDOC_END_CHARS = frozenset(" \t\r\n;|&<>()")
+# No "\r": bash, zsh and sh keep it in the delimiter word, so a CRLF heredoc closes on "EOF\r".
+_HEREDOC_END_CHARS = frozenset(" \t\n;|&<>()")
 _BASH_REDIR_OPS = ("<<<", "&>>", "&>", ">>", ">|", ">&", "<&", ">", "<")
 _DQ_ESCAPABLE = frozenset({'"', "\\", "$", "`"})
 _IGNORED_REDIRECT_TARGETS = frozenset({"/dev/null", "/dev/stderr", "/dev/stdout", "-"})
@@ -130,7 +131,8 @@ def _extract_heredoc_items(
     """Extract heredocs as ``(cleaned_command, [(body, quoted_delim), ...], err)``."""
     if "<<" not in command:
         return (command, [], None)
-    lines = command.splitlines()
+    # Bash ends a line at "\n" only; str.splitlines() also breaks on \x0c, \u2028 and more.
+    lines = command.split("\n")
     out_lines: list[str] = []
     items: list[tuple[str, bool]] = []
     state = "normal"

@@ -43,6 +43,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ._support.regular_file import read_regular_text
+
 SIDECAR_SUFFIX = ".supersedes"
 FAILED = "supersede_declared_failed"
 PENDING = "supersede_declared"
@@ -155,7 +157,7 @@ def _note(core: Any, note_id: str) -> tuple[dict[str, Any], str] | None:
     path = Path(row["path"])
     path = path if path.is_absolute() else Path(core.vault) / path
     try:
-        return fm.parse_text(path.read_text(encoding="utf-8"))
+        return fm.parse_text(read_regular_text(path))
     except OSError:
         return None
 

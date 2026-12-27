@@ -9,12 +9,13 @@ from typing import Any
 from .. import classification as cls
 from .. import egress
 from .. import querylog
-from ..core._retrieval_ops import project_variant_summary, variant_coverage_limit
-from ..retrieval import search_deadline
-from ..retrieval.decision_support import (
-    COMPACT_DOSSIER_LIMIT_BYTES,
-    finalize_dossier as _finalize_dossier,
+from .._support.mcp_profiles import (
+    VM_READ_ALIASES as VM_READ_ALIASES,
+    VM_WRITE_ALIASES as VM_WRITE_ALIASES,
 )
+from ..core._retrieval_ops import project_variant_summary, variant_coverage_limit
+from ..retrieval import gated_read
+from ..retrieval.decision_support import COMPACT_DOSSIER_LIMIT_BYTES
 from ..retrieval.rerank import RERANK_TOP_DEFAULT, rerank_enabled
 
 
@@ -28,7 +29,9 @@ EGRESS_CEILING_ENV_VAR = "BRAIN_MAX_EGRESS_TIER"
 # only scraps. An operator narrows it back with $BRAIN_MAX_EGRESS_TIER; the
 # clamp below still binds whatever that resolves to.
 DEFAULT_EGRESS_CEILING_TIER = cls.HOST_MCP_DEFAULT_MAX_TIER
-#: The verbs the untrusted VM leg may dispatch through the broker. It grows
+#: ``VM_READ_ALIASES`` (imported above; declared as ``vm=True`` in
+#: :data:`brain._support.mcp_profiles.TOOL_POLICIES`):
+#: the verbs the untrusted VM leg may dispatch through the broker. It grows
 #: ONLY with verbs the s01 survey classifies `add_read` — a verb `cli.VM_ALLOWED`
 #: already trusts that leg with over the CLI (`vault_languages` predates this
 #: rule and is MCP-only: no such verb exists in `cli.py`, so it is not in
@@ -49,14 +52,8 @@ DEFAULT_EGRESS_CEILING_TIER = cls.HOST_MCP_DEFAULT_MAX_TIER
 #: are already CLI ``VM_ALLOWED`` (``alerts``, ``exceptions``) or deliberately
 #: NOT a CLI verb at all (``inbox`` is MCP-only, an alias of ``exceptions`` —
 #: see :func:`dispatch_exceptions`).
-VM_READ_ALIASES = frozenset(
-    {"search", "hybrid-search", "hybrid_search", "get", "read", "recent",
-     "bases-query", "bases_query", "dossier", "vault_languages",
-     "vault-languages", "grep", "graph-expand", "graph_expand", "diagnose",
-     "alerts", "exceptions", "inbox", "evidence_view"}
-)
-
-#: The WRITE-adjacent verbs the VM leg may dispatch. ``capture`` (S04,
+#:
+#: ``VM_WRITE_ALIASES``: the WRITE-adjacent verbs it may dispatch. ``capture`` (S04,
 #: DESK-04) is the first member — a quasi-write (AGENTS.md §5), so it belongs
 #: HERE, never quietly inside :data:`VM_READ_ALIASES`. The role gate in
 #: ``mcp_adapter.dispatch`` BRANCHES on this set before it consults
@@ -66,7 +63,6 @@ VM_READ_ALIASES = frozenset(
 #: distinct write-shaped read-log ``cmd`` prefix, ``mcp:capture``). So
 #: admitting a write-adjacent verb is one explicit line in one obvious place
 #: and every assertion about what is a READ stays true for everything else.
-VM_WRITE_ALIASES: frozenset[str] = frozenset({"capture"})
 
 
 def _egress_ceiling_tier() -> str:
@@ -113,35 +109,6 @@ def _variant_queries(args: dict[str, Any]) -> list[str]:
     return [query, *extras] if query.strip() else extras
 
 
-def _capture_rerank_metadata(
-    core: Any, trace: Any | None, *, requested: bool, rerank_top: int,
-) -> dict[str, Any]:
-    """Record the ranking mode used by the MCP search body."""
-    applied = bool(getattr(trace, "rerank_applied", False))
-    model = None
-    if applied:
-        cache = getattr(getattr(core, "index", None), "_reranker_cache", None)
-        if isinstance(cache, tuple) and len(cache) == 2:
-            model = getattr(cache[1], "model_id", None) or cache[0]
-    return {
-        "requested": requested,
-        "applied": applied,
-        "model": str(model) if model else None,
-        "top_n": rerank_top if applied else 0,
-    }
-
-
-def _add_care_warning(output: dict[str, Any], core: Any) -> None:
-    """``care_warning`` only when background care is known to have stopped;
-    absent otherwise. The check never raises, so the reply stays as it was."""
-    from ..alerts.care import stopped_warning
-
-    warning = stopped_warning(getattr(core, "vault", None),
-                              role=getattr(core, "role", "host"))
-    if warning:
-        output["care_warning"] = warning
-
-
 def dispatch_search(
     tool: str,
     args: dict[str, Any],
@@ -150,95 +117,54 @@ def dispatch_search(
     max_tier: str,
 ) -> dict[str, Any]:
     """Run the MCP search body, including gated capture projection."""
+    from ..alerts.care import stopped_warning
+
     role = getattr(core, "role", "host")
-    capture_enabled = querylog.capture_requested(role)
-    started = time.perf_counter() if capture_enabled else None
-    trace = None
-    fanout: dict[str, Any] | None = None
+    query = str(args["query"])
+    k = int(args.get("k", 10))
+    notice = gated_read.embedder_notice(core)
+    started = time.perf_counter() if querylog.capture_requested(role) else None
     use_rerank = rerank_enabled()
-    rerank_top = RERANK_TOP_DEFAULT
-    variants = _variant_queries(args)
-    include_retired = bool(args.get("include_retired", False))
-    with search_deadline.started() as deadline:
-        if len(variants) > 1:
-            fan_hits, fanout = core.search_multi(
-                variants,
-                k=int(args.get("k", 10)),
-                rerank=use_rerank,
-                rerank_top=rerank_top,
-                return_trace=True,
-                include_retired=include_retired,
-            )
-            hits = [hit.to_dict() for hit in fan_hits]
-        elif capture_enabled:
-            trace_hits, trace = core.hybrid_search_with_trace(
-                str(args["query"]),
-                k=int(args.get("k", 10)),
-                rerank=use_rerank,
-                rerank_top=rerank_top,
-                include_retired=include_retired,
-            )
-            hits = [hit.to_dict() for hit in trace_hits]
-        else:
-            hits = [
-                hit.to_dict()
-                for hit in core.hybrid_search(
-                    str(args["query"]),
-                    k=int(args.get("k", 10)),
-                    rerank=use_rerank,
-                    rerank_top=rerank_top,
-                    include_retired=include_retired,
-                )
-            ]
-    surfaced, report = _filtered(hits, max_tier)
-    redacted_ids = core.annotate_create_safety(
-        str(args["query"]), surfaced, max_tier,
+    hits, trace, fanout, deadline = gated_read.rank(
+        core,
+        query,
+        _variant_queries(args),
+        want_trace=started is not None,
+        k=k,
+        rerank=use_rerank,
+        rerank_top=RERANK_TOP_DEFAULT,
+        include_retired=bool(args.get("include_retired", False)),
+    )
+    surfaced, report, redacted_ids, freshness = gated_read.gate_search(
+        core, query, hits, max_tier=max_tier, gate=_filtered, surface="mcp",
     )
     output: dict[str, Any] = {"results": surfaced, "egress": report}
-    if (hit := search_deadline.hit_report(deadline)) is not None:
-        output["deadline"] = hit
+    if deadline is not None:
+        output["deadline"] = deadline
     if fanout is not None:
         output["variants"] = project_variant_summary(
             fanout, include_mcp_compat=True,
         )
-    _add_care_warning(output, core)
-    dates = [hit.get("date", "") for hit in surfaced if hit.get("date")]
-    if dates:
-        try:
-            freshness = core.source_freshness(max(dates), max_tier)
-        except Exception:  # noqa: BLE001 — freshness must never break search
-            freshness = None
-        if freshness and freshness.get("newer_count", 0) > 0:
-            freshness["hint"] = (
-                f"{freshness['newer_count']} note(s)/source(s) are newer than your "
-                f"newest hit ({freshness['newest_hit_date']}; vault newest "
-                f"{freshness['vault_newest']}) — for 'latest/current' questions, "
-                f"probe past these hits (recent, bases_query latest_only=True, "
-                f"or a narrower search) before treating this as current."
-            )
-        if freshness:
-            output["freshness"] = freshness
-    if capture_enabled and started is not None:
-        capture_top, capture_digest = querylog.projection_from_gated(
-            surfaced, trace=trace, redacted_ids=redacted_ids,
-        )
-        querylog.capture_post_egress(
-            vault=core.vault,
-            role=role,
-            index=core.index,
-            query=str(args["query"]),
-            mode=tool,
-            k=int(args.get("k", 10)),
-            rrf_k=60,
-            exact_leg_enabled=bool(getattr(trace, "exact_leg_enabled", False)),
-            rerank=_capture_rerank_metadata(
-                core, trace, requested=use_rerank, rerank_top=rerank_top,
-            ),
-            latency_ms=(time.perf_counter() - started) * 1000,
-            top=capture_top,
-            candidate_digest=capture_digest,
-            max_tier=max_tier,
-        )
+    # Unlike the CLI, this surface has always recorded a fan-out too, and
+    # test_mcp_search_variants pins it. REF-02 kept both as they were.
+    gated_read.capture_search(
+        querylog,
+        core,
+        role,
+        query,
+        surfaced,
+        started=started,
+        mode=tool,
+        k=k,
+        max_tier=max_tier,
+        rerank=use_rerank,
+        rerank_top=RERANK_TOP_DEFAULT,
+        trace=trace,
+        redacted_ids=redacted_ids,
+    )
+    gated_read.add_search_notices(
+        output, core, role, stopped_warning, freshness=freshness, notice=notice,
+    )
     return output
 
 
@@ -248,17 +174,14 @@ def dispatch_note(
     """Run the MCP get/read body.
 
     A null result carries the SAME ``egress`` report whether the id is absent or
-    sits above the caller's ceiling (until 2026-08-30 it differed, 1/1 vs 0/0 --
-    the S01 existence oracle). The gate still sees the withheld note and the
-    host read record still counts it; only the caller-visible report is
-    normalised. ``bases_query`` keeps its engine-wide counter (recorded, not
-    changed: survey ``s02_update.adversarial_review_2026_08_28``).
+    sits above the caller's ceiling: see :func:`gated_read.read_note`.
+    ``bases_query`` keeps its engine-wide counter (recorded, not changed: survey
+    ``s02_update.adversarial_review_2026_08_28``).
     """
-    note = core.get(str(args["id"]))
-    surfaced, report = _filtered([note] if note else [], max_tier)
-    if not surfaced:  # not a second gate call -- that would tally twice
-        report = cls.ClassificationFilter(max_tier=max_tier).redaction_report([])
-    return {"result": surfaced[0] if surfaced else None, "egress": report}
+    note, report = gated_read.read_note(
+        core, str(args["id"]), max_tier=max_tier, gate=_filtered,
+    )
+    return {"result": note, "egress": report}
 
 
 def _clean_version_ref(raw: Any) -> str:
@@ -389,9 +312,11 @@ def dispatch_dossier(
     max_tier: str,
 ) -> dict[str, Any]:
     """Run the MCP decision-state dossier body."""
+    from ..alerts.care import stopped_warning
+
     role = getattr(core, "role", "host")
-    capture_enabled = querylog.capture_requested(role)
-    started = time.perf_counter() if capture_enabled else None
+    query = str(args["query"])
+    started = time.perf_counter() if querylog.capture_requested(role) else None
     k = int(args.get("k", 12))
     compact = bool(args.get("compact", False))
     raw_variants = args.get("variants") or []
@@ -406,16 +331,9 @@ def dispatch_dossier(
             or not all(isinstance(x, str) and x.strip() for x in compare_ids)
         ):
             raise ValueError("compare requires exactly two non-empty note IDs.")
-    try:
-        result = core.dossier(
-            str(args["query"]),
-            k=k,
-            grade_support=False,
-            variants=variants or None,
-            compare_ids=compare_ids,
-        )
-    except TypeError:
-        result = core.dossier(str(args["query"]), k=k)
+    result = gated_read.collect_dossier(
+        core, query, k=k, variants=variants, compare_ids=compare_ids,
+    )
     fanout = result.get("_fanout") if isinstance(result, dict) else None
     variants_summary = (
         project_variant_summary(fanout, include_mcp_compat=True)
@@ -430,12 +348,16 @@ def dispatch_dossier(
             limit_bytes = min(max(512, int(raw_limit)), COMPACT_DOSSIER_LIMIT_BYTES)
         except ValueError:
             pass
-    output = _finalize_dossier(
+    return gated_read.answer_dossier(
         core,
-        str(args["query"]),
+        role,
+        query,
         result,
+        querylog=querylog,
+        care_check=stopped_warning,
+        started=started,
         max_tier=max_tier,
-        gate_fn=_filtered,
+        gate=_filtered,
         k=k,
         include_egress_hint=False,
         suppress_elevation_hint=(role == "vm"),
@@ -445,37 +367,6 @@ def dispatch_dossier(
         coverage_limit=coverage_limit,
         compact_limit_bytes=limit_bytes,
     )
-    decisions = output["decisions"]
-    unconfirmed = output.get("unconfirmed_decisions", [])
-    sources = output["sources"]
-    _add_care_warning(output, core)
-    if compact and output.get("care_warning") and isinstance(output.get("decision_summary"), dict):
-        warn_text = str(output["care_warning"])
-        warnings_list = output["decision_summary"].setdefault("safety_warnings", [])
-        if warn_text not in warnings_list:
-            warnings_list.append(warn_text)
-    if capture_enabled and started is not None:
-        capture_top, capture_digest = querylog.projection_from_gated(
-            decisions + unconfirmed + sources,
-        )
-        querylog.capture_post_egress(
-            vault=core.vault,
-            role=role,
-            index=core.index,
-            query=str(args["query"]),
-            mode="dossier",
-            k=int(args.get("k", 12)),
-            rrf_k=60,
-            exact_leg_enabled=os.environ.get(
-                "BRAIN_EXACT_LEG_ENABLED", "1",
-            ).strip().lower() not in {"0", "false", "no", "off"},
-            rerank={"requested": False, "applied": False, "model": None, "top_n": 0},
-            latency_ms=(time.perf_counter() - started) * 1000,
-            top=capture_top,
-            candidate_digest=capture_digest,
-            max_tier=max_tier,
-        )
-    return output
 
 
 def dispatch_vault_languages(
@@ -583,18 +474,16 @@ def dispatch_graph_expand(
     seeds = args.get("seeds") or []
     if isinstance(seeds, str):
         seeds = [seeds]
-    result = core.graph_expand(
+    return gated_read.expand_graph(
+        core,
         [str(s) for s in seeds],
+        max_tier=max_tier,
+        gate=_filtered,
         depth=int(args.get("depth", 2)),
         k=int(args.get("k", 10)),
         use_ppr=bool(args.get("use_ppr", True)),
         use_inferred=bool(args.get("use_inferred", False)),
-        max_tier=max_tier,
     )
-    surfaced, report = _filtered(result.get("results", []), max_tier)
-    result["results"] = surfaced
-    result["egress"] = report
-    return result
 
 
 def dispatch_diagnose(
@@ -628,27 +517,18 @@ def dispatch_diagnose(
     ``s02_update.adversarial_review_2026_08_28.recorded_not_changed[0]``) names
     them and carries the deferral.
     """
-    query = str(args["query"])
-    target = str(args["target"])
-    trace_hits, trace = core.hybrid_search_with_trace(
-        query,
+    _diagnosis, reply = gated_read.diagnose(
+        core,
+        str(args["query"]),
+        str(args["target"]),
+        max_tier=max_tier,
+        gate=_filtered,
         k=int(args.get("k", 10)),
         rerank=bool(args.get("rerank", False)),
         rerank_top=int(args.get("rerank_top", RERANK_TOP_DEFAULT)),
         rrf_k=int(args.get("rrf_k", 60)),
     )
-    hits = [hit.to_dict() for hit in trace_hits]
-    surfaced, report = _filtered(hits, max_tier)
-    core.annotate_create_safety(query, surfaced, max_tier)
-    final_ranks = {hit["id"]: rank for rank, hit in enumerate(surfaced, start=1)}
-    diagnosis = core.diagnose_target(
-        query, target, max_tier=max_tier, trace=trace,
-        final_rank=final_ranks.get(target),
-    )
-    payload = {**diagnosis, "egress": report}
-    if diagnosis.get("verdict") != "withheld":
-        payload = {"query": query, **payload}
-    return payload
+    return reply
 
 
 # Housekeeping verbs (closed-stacks S03, DESK-03: ``alerts``, ``exceptions``,

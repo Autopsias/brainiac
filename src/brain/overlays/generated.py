@@ -65,6 +65,7 @@ from typing import Any, NamedTuple
 
 from ..atomic_temp import write_text_atomic
 from .. import frontmatter
+from .._support.regular_file import read_regular_text
 from .core import KEYWORDS_GENERATED_DIR, TIERS, overlay_dir
 from .keywords import resolve_keyword_tiers
 
@@ -111,7 +112,7 @@ class Row(NamedTuple):
 def _note_rows(path: Path, hand_ring: set[str], stats: dict[str, int]) -> list[Row]:
     """Every term ONE note contributes: its title, then each alias."""
     try:
-        meta, _body = frontmatter.parse_text(path.read_text(encoding="utf-8"))
+        meta, _body = frontmatter.parse_text(read_regular_text(path))
     except Exception:  # pragma: no cover - an unreadable note is not a finding here  # noqa: BLE001 — logs at debug and returns no rows for this note
         logger.debug("overlay note unreadable; it contributes no terms", exc_info=True)
         return []
@@ -297,7 +298,7 @@ def regenerate(vault: str | os.PathLike[str],
     path = generated_path(vault, explicit)
     text = render(rows)
     try:
-        current = path.read_text(encoding="utf-8")
+        current = read_regular_text(path)
     except OSError:
         current = None
     changed = current != text

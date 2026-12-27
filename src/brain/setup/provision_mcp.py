@@ -73,7 +73,19 @@ def register_mcp(vault: Path, workspace: Path, *,
         name = mcp_server_name(workspace)
         want = _connect.mcp_server_entry(str(vault), name, max_tier)[name]
         with file_lock(vault, cfg):
-            existing = (_connect._load_json(cfg).get("mcpServers") or {}).get(name)
+            servers = _connect._load_json(cfg).get("mcpServers") or {}
+            existing = servers.get(name)
+            # One vault, one server: an entry under ANOTHER name that already
+            # serves this vault makes a second one a pure duplicate (measured
+            # 2026-12-25: 5 entries for 2 vaults, 10 processes, 853 MB). Same
+            # binding rule as the doctor's `_mcp_entry_present`.
+            if existing is None:
+                for other, entry in servers.items():
+                    held = ((entry.get("env") or {}).get("BRAIN_VAULT")
+                            if isinstance(entry, dict) else None)
+                    if held and same_path(held, vault):
+                        return {"status": "already-registered", "name": other,
+                                "config": str(cfg)}
             # The slot is ours ONLY if what sits in it is positively bound to
             # THIS vault. Guarding on `held and not same_path(...)` meant an
             # entry with no `BRAIN_VAULT` at all — any unrelated MCP server

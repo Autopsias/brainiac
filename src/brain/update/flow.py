@@ -1,47 +1,30 @@
-"""Update execution flow."""
+"""Update execution flow.
+
+``update`` is the ``brain.update`` module, passed in by its callers: an import
+of it here, also a lazy one, would close an import cycle (ADR-0016 section 9).
+Steps are looked up on it at call time, so a patch on ``brain.update`` works.
+"""
 from __future__ import annotations
 
-from dataclasses import dataclass
 import os
 from pathlib import Path
-from typing import Any, Callable, Optional
+from types import ModuleType
+from typing import Any, Optional
 
 from .channels import Runner
 from . import scheduled
 from ..runtime.reexec import engine_version_moved
 
 
-UpdateCallback = Callable[..., Any]
-
-
-@dataclass(frozen=True)
-class UpdateFlowCallbacks:
-    """Source callbacks used by the update execution flow."""
-
-    probe_capability: UpdateCallback
-    refresh_marketplace: UpdateCallback
-    run_doctor: UpdateCallback
-    render_human: UpdateCallback
-    decide_plugin_action: UpdateCallback
-    apply_plugin_action: UpdateCallback
-    check_installed_cli_plugins: UpdateCallback
-    refresh_engine_venv: UpdateCallback
-    rebuild_dist: UpdateCallback
-    restage_workspaces: UpdateCallback
-    render_before_after: UpdateCallback
-    compare: UpdateCallback
-    reexec_after_engine_move: UpdateCallback
-
-
 def _record_doctor_after(
     result: dict[str, Any],
-    callbacks: UpdateFlowCallbacks,
+    update: ModuleType,
     brainiac_home: Path,
     claude_home: Path,
 ) -> None:
     """Store the post-failure doctor rendering in the update result."""
-    result["steps"]["doctor_after"] = callbacks.render_human(
-        callbacks.run_doctor(
+    result["steps"]["doctor_after"] = update.render_human(
+        update.run_doctor(
             brainiac_home=brainiac_home,
             claude_home=claude_home,
         )
@@ -55,7 +38,7 @@ def _run_plugin_reinstall(
     run: Runner,
     *,
     dry_run: bool,
-    callbacks: UpdateFlowCallbacks,
+    update: ModuleType,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Apply the ordered CLI plugin actions selected by the doctor."""
     plugin_rows = [
@@ -70,14 +53,14 @@ def _run_plugin_reinstall(
         installed = raw.get("installed")
         marketplace = raw.get("marketplace")
         plugin_name = row["surface"].split("(", 1)[1].rstrip(")")
-        action = callbacks.decide_plugin_action(installed, marketplace)
+        action = update.decide_plugin_action(installed, marketplace)
         if raw.get("installed_elsewhere"):  # another marketplace's copy: never add a duplicate
             applied = {"action": "skip", "ok": True,
                        "detail": f"installed as {', '.join(raw['installed_elsewhere'])} — not managed here"}
         elif dry_run:
             applied = {"action": action, "ok": True, "detail": f"[dry-run] would {action}"}
         else:
-            applied = callbacks.apply_plugin_action(
+            applied = update.apply_plugin_action(
                 action,
                 plugin_name,
                 marketplace_name,
@@ -85,7 +68,7 @@ def _run_plugin_reinstall(
                 **({"targets": raw["stale_copies"]} if raw.get("stale_copies") else {}),
             )
             if action == "update" and applied.get("ok"):
-                refreshed = callbacks.check_installed_cli_plugins(
+                refreshed = update.check_installed_cli_plugins(
                     claude_home,
                     "",
                     marketplace_name,
@@ -128,7 +111,8 @@ def _run_engine_refresh(
     run: Runner,
     *,
     dry_run: bool,
-    callbacks: UpdateFlowCallbacks,
+    update: ModuleType,
+    refresh_options: dict[str, Any],
 ) -> dict[str, Any]:
     """Refresh the selected engine installation or describe a dry run."""
     if dry_run:
@@ -138,12 +122,13 @@ def _run_engine_refresh(
             "new_version": "[dry-run] not executed",
             "detail": "[dry-run] pip -e skipped",
         }
-    result = callbacks.refresh_engine_venv(
+    result = update.refresh_engine_venv(
         engine_src,
         brainiac_home,
         run=run,
+        **refresh_options,
     )
-    callbacks.reexec_after_engine_move(result, dry_run=dry_run)
+    update.reexec_after_engine_move(result, dry_run=dry_run)
     return result
 
 
@@ -152,7 +137,7 @@ def _run_dist_rebuild(
     run: Runner,
     *,
     dry_run: bool,
-    callbacks: UpdateFlowCallbacks,
+    update: ModuleType,
 ) -> tuple[dict[str, Any], bool, str]:
     """Rebuild distributable client bundles when a checkout is available."""
     engine_src_available = (
@@ -177,7 +162,7 @@ def _run_dist_rebuild(
             "detail": no_checkout_detail,
         }
     else:
-        dist_rebuild = callbacks.rebuild_dist(engine_src, run=run)
+        dist_rebuild = update.rebuild_dist(engine_src, run=run)
     return dist_rebuild, engine_src_available, no_checkout_detail
 
 
@@ -189,7 +174,7 @@ def _run_workspace_restage(
     dry_run: bool,
     engine_src_available: bool,
     no_checkout_detail: str,
-    callbacks: UpdateFlowCallbacks,
+    update: ModuleType,
 ) -> list[dict[str, Any]]:
     """Restage Cowork workspaces only when the update has a checkout."""
     if dry_run:
@@ -206,7 +191,7 @@ def _run_workspace_restage(
             "status": "skipped",
             "reason": no_checkout_detail,
         }]
-    return callbacks.restage_workspaces(
+    return update.restage_workspaces(
         engine_src,
         brainiac_home,
         run=run,
@@ -216,11 +201,11 @@ def _run_workspace_restage(
 _DESKTOP_SURFACES = ("Desktop/Cowork plugin store", "Claude Desktop Brainiac servers")
 
 
-def _doctor_snapshot(report: dict[str, Any], callbacks: UpdateFlowCallbacks) -> str:
+def _doctor_snapshot(report: dict[str, Any], update: ModuleType) -> str:
     """Only final Desktop actions belong in the user steps, never in both snapshots."""
     rows = [dict(row, remediation=None) if row["surface"].startswith(_DESKTOP_SURFACES) else row
             for row in report["rows"]]
-    return callbacks.render_human(dict(report, rows=rows))
+    return update.render_human(dict(report, rows=rows))
 
 
 def _desktop_residual(after_doctor: dict[str, Any], compare: Any) -> list[str]:
@@ -245,15 +230,15 @@ def _finalize_update(
     result: dict[str, Any],
     before_table: dict[str, str],
     after_doctor: dict[str, Any],
-    callbacks: UpdateFlowCallbacks,
+    update: ModuleType,
 ) -> None:
     """Build the final before/after table and completion note."""
-    result["steps"]["doctor_after"] = _doctor_snapshot(after_doctor, callbacks)
+    result["steps"]["doctor_after"] = _doctor_snapshot(after_doctor, update)
     result["desktop_plugins"] = {
         row["surface"]: row.get("raw", {}) for row in after_doctor["rows"]
         if row["surface"].startswith("Desktop/Cowork plugin store")
     }
-    result["residual_human_steps"].extend(_desktop_residual(after_doctor, callbacks.compare))
+    result["residual_human_steps"].extend(_desktop_residual(after_doctor, update._compare))
 
     table: list[dict[str, str]] = []
     surfaces = sorted(set(before_table) | {
@@ -273,7 +258,7 @@ def _finalize_update(
             "after": after_value,
         })
     result["before_after"] = table
-    result["before_after_rendered"] = callbacks.render_before_after(table)
+    result["before_after_rendered"] = update.render_before_after(table)
     result["ok"] = after_doctor["ok"]
     result["notes"] = (
         "update complete, all required surfaces current"
@@ -293,7 +278,7 @@ def _prepare_update(
     *,
     skip_capability_probe: bool,
     dry_run: bool,
-    callbacks: UpdateFlowCallbacks,
+    update: ModuleType,
 ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, str] | None]:
     """Run the guarded marketplace refresh and capture the before state."""
     result: dict[str, Any] = {
@@ -306,7 +291,7 @@ def _prepare_update(
     if skip_capability_probe:
         probe = {"ok": True, "reason": "probe skipped by caller", "manual_commands": []}
     else:
-        probe = callbacks.probe_capability(run=run)
+        probe = update.probe_cli_capability(run=run)
     result["steps"]["capability_probe"] = probe
     if not probe["ok"]:
         result["notes"] = (
@@ -326,7 +311,7 @@ def _prepare_update(
             ),
         }
     else:
-        marketplace_result = callbacks.refresh_marketplace(marketplace_name, run=run)
+        marketplace_result = update.refresh_marketplace(marketplace_name, run=run)
     result["steps"]["marketplace_refresh"] = marketplace_result
     if not marketplace_result["ok"]:
         result["notes"] = (
@@ -335,12 +320,12 @@ def _prepare_update(
         )
         return result, None, None
 
-    before_doctor = callbacks.run_doctor(
+    before_doctor = update.run_doctor(
         brainiac_home=brainiac_home,
         claude_home=claude_home,
     )
     before_table = {row["surface"]: row["detail"] for row in before_doctor["rows"]}
-    result["steps"]["doctor_before"] = _doctor_snapshot(before_doctor, callbacks)
+    result["steps"]["doctor_before"] = _doctor_snapshot(before_doctor, update)
     return result, before_doctor, before_table
 
 
@@ -353,7 +338,7 @@ def _apply_plugin_actions(
     run: Runner,
     *,
     dry_run: bool,
-    callbacks: UpdateFlowCallbacks,
+    update: ModuleType,
 ) -> bool:
     """Apply plugin actions and record a post-failure doctor report."""
     plugin_actions, half_applied, failed_updates = _run_plugin_reinstall(
@@ -362,7 +347,7 @@ def _apply_plugin_actions(
         marketplace_name,
         run,
         dry_run=dry_run,
-        callbacks=callbacks,
+        update=update,
     )
     result["steps"]["plugin_reinstall"] = plugin_actions
     if half_applied:
@@ -371,14 +356,14 @@ def _apply_plugin_actions(
             "half-applied (uninstall ok, install failed). Recovery: "
             + "; ".join(item["recovery_command"] for item in half_applied)
         )
-        _record_doctor_after(result, callbacks, brainiac_home, claude_home)
+        _record_doctor_after(result, update, brainiac_home, claude_home)
         return False
     if failed_updates:
         result["notes"] = (
             "update INCOMPLETE — plugin update no-op'd: "
             + "; ".join(item["detail"] for item in failed_updates)
         )
-        _record_doctor_after(result, callbacks, brainiac_home, claude_home)
+        _record_doctor_after(result, update, brainiac_home, claude_home)
         return False
     return True
 
@@ -402,10 +387,16 @@ def _run_session_hook(
                 "detail": "dry run"}
     try:
         from ..hooks import session_hook
-        from .venv import _packaged_script
+        from .venv import _packaged_script, _venv_bin
 
+        # A release runs this from its own test venv: pinning that interpreter broke the
+        # guard once its folder was cleaned (2026-12-23), so pin the stock venv when it
+        # works. Never $BRAINIAC_HOME: a project can set it, and it may not choose the guard's engine.
+        brain, python = (_venv_bin(Path.home() / ".brainiac" / "venv", n) for n in ("brain", "python"))
+        stock = all(os.access(p, os.X_OK) for p in (brain, python))
+        programs = (str(brain), str(python)) if stock else ("", "")
         results = session_hook.install_all(
-            claude_home, lambda name: _packaged_script(name, engine_src))
+            claude_home, lambda name: _packaged_script(name, engine_src), programs=programs)
         # Aggregated into ONE step dict: every hook must succeed for the step
         # to be ok, and the per-hook detail rides along so a failure names
         # WHICH hook rather than just the step.
@@ -425,39 +416,40 @@ def _refresh_existing_hooks(claude_home, dry_run):
             and all(_is_registered(claude_home, hook) for hook in HOOKS))
 
 
-def _post_install(engine_src, brainiac_home, claude_home, run, dry_run, callbacks, engine_only,
-                  dist_fn=None, stage_fn=None):
-    """Rebuild, stage and check once, in the engine that owns these definitions."""
+def _post_install(engine_src, brainiac_home, claude_home, run, dry_run, update, engine_only):
+    """Rebuild, stage and check once, in the engine that owns these definitions.
+
+    An installed older version calls this with these 7 positional values
+    (``scheduled._FINISH``). Keep their number and order."""
     if not dry_run:
         from . import transaction
         from .._support import workspace_release
         manifest = workspace_release.installed()
         if manifest:
             hook = _run_session_hook if _refresh_existing_hooks(claude_home, False) else None
-            return transaction.deliver(brainiac_home, claude_home, manifest, run, callbacks, hook)
+            return transaction.deliver(brainiac_home, claude_home, manifest, run, update, hook)
     if os.environ.get("BRAIN_AUTO_UPDATE") == "1":
         from .._version import __version__
         from .components import matching_source
         if not matching_source(engine_src, __version__):
             engine_src = None
-    dist, has_source, no_source = (dist_fn or _run_dist_rebuild)(
-        engine_src, run, dry_run=dry_run, callbacks=callbacks)
+    dist, has_source, no_source = _run_dist_rebuild(
+        engine_src, run, dry_run=dry_run, update=update)
     steps = {"dist_rebuild": dist}
     if not dist["ok"] and not dry_run:
         return steps, None
-    steps["workspace_restage"] = (stage_fn or _run_workspace_restage)(
+    steps["workspace_restage"] = _run_workspace_restage(
         engine_src, brainiac_home, run, dry_run=dry_run, engine_src_available=has_source,
-        no_checkout_detail=no_source, callbacks=callbacks)
+        no_checkout_detail=no_source, update=update)
     if not dry_run and os.environ.get("BRAIN_AUTO_UPDATE") == "1":
         from .components import refresh_plugins
         steps["pending_plugins"] = refresh_plugins(claude_home, run)
     if not engine_only or _refresh_existing_hooks(claude_home, dry_run):
         steps["session_hook"] = _run_session_hook(engine_src, claude_home, dry_run=dry_run)
-    return steps, callbacks.run_doctor(brainiac_home=brainiac_home, claude_home=claude_home)
+    return steps, update.run_doctor(brainiac_home=brainiac_home, claude_home=claude_home)
 
 
-def _finish(result, table, before, engine_src, brainiac_home, claude_home, run, dry_run, callbacks,
-            dist_fn=None, stage_fn=None, finalize=None):
+def _finish(result, table, before, engine_src, brainiac_home, claude_home, run, dry_run, update):
     refresh = result["steps"]["engine_refresh"]
     engine_only = result.get("mode") == "engine-only"
     if refresh.get("installed_python") and engine_version_moved(refresh):
@@ -465,7 +457,7 @@ def _finish(result, table, before, engine_src, brainiac_home, claude_home, run, 
             refresh, engine_src, brainiac_home, claude_home, engine_only)
     else:
         steps, after = _post_install(engine_src, brainiac_home, claude_home, run, dry_run,
-                                     callbacks, engine_only, dist_fn, stage_fn)
+                                     update, engine_only)
     result["steps"].update(steps)
     if refresh.get("installed_python"):
         from .components import check
@@ -473,7 +465,7 @@ def _finish(result, table, before, engine_src, brainiac_home, claude_home, run, 
     if after is None:
         result["notes"] = f"dist rebuild failed: {steps['dist_rebuild']['detail']}"
         return result
-    (finalize or _finalize_update)(result, table, after, callbacks)
+    _finalize_update(result, table, after, update)
     from .components import only_existing_vault_warnings
     if not after["ok"] and only_existing_vault_warnings(before, after):
         result.update(ok=True, notes="Update checks passed. Existing vault warnings remain in brain doctor.")
@@ -488,28 +480,25 @@ def _finish(result, table, before, engine_src, brainiac_home, claude_home, run, 
 
 
 def run_engine_only_flow(
-    *, engine_src, brainiac_home, claude_home, run, dry_run, callbacks,
-    _engine_refresh=None, _dist_rebuild=None, _workspace_restage=None, _finalize=None,
+    *, engine_src, brainiac_home, claude_home, run, dry_run, update, refresh_options,
 ) -> dict:
     """Engine-only update path (explicit opt-in or automatic when ``claude`` CLI
     is missing): keeps engine/channel guards and doctor gate without Claude writes."""
-    fn_refresh = _engine_refresh or _run_engine_refresh
     result = {'ok': False, 'steps': {}, 'before_after': [], 'residual_human_steps': [],
               'mode': 'engine-only'}
     for name in ('capability_probe', 'marketplace_refresh', 'plugin_reinstall', 'session_hook'):
         result['steps'][name] = {'ok': True, 'skipped': True,
                                   'detail': 'engine-only mode; no Claude mutation'}
-    before = callbacks.run_doctor(brainiac_home=brainiac_home, claude_home=claude_home)
+    before = update.run_doctor(brainiac_home=brainiac_home, claude_home=claude_home)
     table = {row['surface']: row['detail'] for row in before['rows']}
-    result['steps']['doctor_before'] = _doctor_snapshot(before, callbacks)
-    refreshed = fn_refresh(engine_src, brainiac_home, table, run,
-                           dry_run=dry_run, callbacks=callbacks)
+    result['steps']['doctor_before'] = _doctor_snapshot(before, update)
+    refreshed = _run_engine_refresh(engine_src, brainiac_home, table, run, dry_run=dry_run,
+                                    update=update, refresh_options=refresh_options)
     result['steps']['engine_refresh'] = refreshed
     if not refreshed['ok'] and not dry_run:
         result['notes'] = f"engine refresh failed: {refreshed['detail']}"
         return result
-    return _finish(result, table, before, engine_src, brainiac_home, claude_home, run, dry_run, callbacks,
-                   _dist_rebuild, _workspace_restage, _finalize)
+    return _finish(result, table, before, engine_src, brainiac_home, claude_home, run, dry_run, update)
 
 
 def run_update_flow(
@@ -521,9 +510,10 @@ def run_update_flow(
     run: Runner,
     skip_capability_probe: bool,
     dry_run: bool,
-    callbacks: UpdateFlowCallbacks,
+    update: ModuleType,
+    refresh_options: dict[str, Any],
 ) -> dict[str, Any]:
-    """Execute the ordered update steps with injected source callbacks."""
+    """Execute the ordered update steps."""
     result, before_doctor, before_table = _prepare_update(
         marketplace_name,
         brainiac_home,
@@ -531,7 +521,7 @@ def run_update_flow(
         run,
         skip_capability_probe=skip_capability_probe,
         dry_run=dry_run,
-        callbacks=callbacks,
+        update=update,
     )
     if before_doctor is None or before_table is None:
         probe = result["steps"].get("capability_probe") or {}
@@ -543,7 +533,7 @@ def run_update_flow(
             # must still be updated, with the same guards and switch back.
             return run_engine_only_flow(
                 engine_src=engine_src, brainiac_home=brainiac_home, claude_home=claude_home,
-                run=run, dry_run=dry_run, callbacks=callbacks)
+                run=run, dry_run=dry_run, update=update, refresh_options=refresh_options)
         return result
     if not _apply_plugin_actions(
         result,
@@ -553,7 +543,7 @@ def run_update_flow(
         brainiac_home,
         run,
         dry_run=dry_run,
-        callbacks=callbacks,
+        update=update,
     ):
         return result
 
@@ -563,7 +553,8 @@ def run_update_flow(
         before_table,
         run,
         dry_run=dry_run,
-        callbacks=callbacks,
+        update=update,
+        refresh_options=refresh_options,
     )
     result["steps"]["engine_refresh"] = engine_result
     if not engine_result["ok"] and not dry_run:
@@ -573,4 +564,4 @@ def run_update_flow(
         )
         return result
 
-    return _finish(result, before_table, before_doctor, engine_src, brainiac_home, claude_home, run, dry_run, callbacks)
+    return _finish(result, before_table, before_doctor, engine_src, brainiac_home, claude_home, run, dry_run, update)

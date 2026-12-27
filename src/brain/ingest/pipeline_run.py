@@ -5,6 +5,7 @@ import datetime as _dt
 from pathlib import Path
 from typing import Any
 
+from . import deliverable_claims as claims
 from . import handlers as H
 from . import pipeline_common as common
 from . import pipeline_files as files
@@ -50,6 +51,7 @@ def run_ingest(
     # the dry run, which would otherwise under-report what a drain would do.
     deliverables = lane.scan(inbox) if lane is not None else {}
     if dry_run:
+        deliverables |= claims.waiting(inbox) if lane is not None else {}
         candidates, symlinks = _scan_candidates(inbox)
         return _dry_run_preview(
             vault, report, candidates + sorted(deliverables), symlinks,
@@ -88,7 +90,8 @@ def run_ingest(
         vault, manifest=manifest, index=getattr(core, "index", None),
     )
     if lane is not None:
-        lane.recover(core, report)
+        # SEC-07: a deliverable whose last import failed waits in its claim folder.
+        deliverables = lane.recover_or_hold(core, report, deliverables | claims.waiting(inbox))
     candidates, symlinks = _scan_candidates(inbox)
     candidates = candidates + sorted(deliverables)
     if not _load_release_guard(drain, candidates):
@@ -133,7 +136,8 @@ def _drain_one_candidate(
             destination=dest,
             classification=tier,
         )
-        entry = {"file": path.name, "reason": "batch_quota_exceeded", "failed": True}
+        entry = {"file": path.name, "reason": "batch_quota_exceeded", "failed": True,
+                 **claims.claim_fields(path)}
         vis = receipt_hooks.visible_receipt_id(drain, rid, min_classification=tier)
         if vis:
             entry["receipt_id"] = vis
@@ -150,12 +154,7 @@ def _drain_one_candidate(
     if not record.terminal and record.original_bytes is not None:
         if batch_state["bytes"] + len(record.original_bytes) > eff_limits.max_batch_bytes:
             assert record.claimed is not None
-            return_dir = record.path.parent
-            return_dir.mkdir(parents=True, exist_ok=True)
-            files.move_path(
-                record.claimed,
-                files.unique_destination(return_dir, record.claimed.name),
-            )
+            files.give_back(record.claimed, record.path.parent)
             receipt_hooks.record_claim_outcome(
                 record,
                 "failed",
@@ -279,7 +278,7 @@ def _load_release_guard(drain: stages.DrainRecord, candidates: list[Path]) -> bo
                 )
                 drain.report["skipped"].extend(
                     {
-                        "file": path.name,
+                        "file": path.name, **claims.claim_fields(path),
                         "reason": f"systemic_error:{type(exc).__name__}: {exc}",
                     }
                     for path in candidates
@@ -333,10 +332,7 @@ def _handle_processing_exception(record: stages.ClaimRecord, exc: Exception) -> 
     assert record.claimed is not None
     if common._is_systemic_error(exc):
         if record.claimed.exists():
-            files.move_path(
-                record.claimed,
-                files.unique_destination(record.drain.inbox, record.claimed.name),
-            )
+            files.give_back(record.claimed, record.drain.inbox)
         reason = f"systemic_error:{type(exc).__name__}: {exc}"
         receipt_hooks.record_claim_outcome(record, "skipped", reason=reason)
         record.append("skipped", {
@@ -355,7 +351,8 @@ def _handle_processing_exception(record: stages.ClaimRecord, exc: Exception) -> 
             f"{type(exc).__name__}: {exc}",
             f"failed {count} time(s), giving up",
         ]
-        files.quarantine_claim(record.claimed, record.drain.quarantine_dir, reason, warnings)
+        record.held = files.quarantine_claim(
+            record.claimed, record.drain.quarantine_dir, reason, warnings)
         receipt_hooks.record_claim_outcome(
             record, "failed", reason=reason, warnings=warnings,
         )
@@ -364,10 +361,7 @@ def _handle_processing_exception(record: stages.ClaimRecord, exc: Exception) -> 
         record.drain.failures.pop(record.original_sha, None)
         files.save_failures(record.drain.vault, record.drain.failures)
     else:
-        files.move_path(
-            record.claimed,
-            files.unique_destination(record.drain.inbox, record.claimed.name),
-        )
+        files.give_back(record.claimed, record.drain.inbox)
         reason = (
             f"processing_error:{type(exc).__name__} "
             f"(attempt {count}/{common.MAX_INGEST_FAILURES})"

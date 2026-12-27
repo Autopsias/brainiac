@@ -9,8 +9,9 @@ section, a new decision note anchored to its source, a Sources line, or a
 commitment event. A skip changes nothing and silences the evidence for
 ``interview.SUPPRESS_DAYS``.
 
-What was answered is also captured as a ``raw/`` source through the normal
-drop-zone ingest, so the interview itself is searchable and citable.
+What was answered is also written as a signed ``raw/`` source at the strictest
+tier of the notes it summarizes (SEC-04), so the interview itself is searchable
+and citable without lowering anything it quotes.
 """
 from __future__ import annotations
 
@@ -21,10 +22,14 @@ from pathlib import Path
 from typing import Any
 
 from .. import interview as _iv
+from ..frontmatter import parse_text as _parse_text
 from ..frontmatter import yaml_scalar as _yaml_scalar
 from ..provenance import sanitize_value as _sanitize_value
 from .interview_detect import read_note_content_state as _read_note_content_state
 from .interview_detect import rel_path as _rel_path
+from .interview_names import named_note_ids as _named_note_ids
+from .interview_names import normalize_wikilink_id as _normalize_wikilink_id
+from .interview_names import plainly_named_ids as _plainly_named_ids
 
 _DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 _UPDATED_RE = re.compile(r"^updated:.*$", re.M)
@@ -137,13 +142,6 @@ def _slug(text: str, n: int = 60) -> str:
 
 
 _WIKILINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
-
-
-def _normalize_wikilink_id(raw: str) -> str:
-    target = raw.split("|", 1)[0].strip()
-    if target.startswith("raw/"):
-        target = target[4:]
-    return target
 
 
 def _authoritative_rel_path(core: Any, raw_path: Any) -> str:
@@ -495,7 +493,7 @@ def write_decision_note(core: Any, row: dict[str, Any], note: str,
     """A decision note from a source that carried decision language, in the
     kernel template's shape, anchored to the source (TMP-05)."""
     with _interview_writer_lock(core, verb="interview-decision"):
-        src, cls = _verify_decision_row(core, row)
+        src, _ = _verify_decision_row(core, row)
         # Evidence comes from a VM-writable state.json: never let it add YAML keys.
         src_yaml = _yaml_scalar(f"[[{src}]]")
         doc_date = str(row["evidence"][0].get("date") or "")
@@ -512,6 +510,9 @@ def write_decision_note(core: Any, row: dict[str, Any], note: str,
         # The title sits inside a double-quoted YAML scalar; a quote in the
         # passage (a quoted procedure name) would end it early.
         title = re.sub(r'["\\]', "'", " ".join(title.split()))
+        # The owner's words may name a stricter note than the source (SEC-04), and
+        # a source file must state its own id before its label counts.
+        cls = _record_tier(core, [{"row": row, "note": note}], f"{note}\n{passage}\n{phrase}")
         base_stem = f"decision-{today.isoformat()}-{_slug(title)}"
         stem, rel = _unique_decision_stem(core, base_stem)
         body = "\n".join([
@@ -536,16 +537,40 @@ def _ev_links(row: dict[str, Any]) -> str:
     return ", ".join(f"[[{e['id']}]] ({e.get('date')})" for e in row["evidence"])
 
 
+def _fits_label(core: Any, entries: list[dict[str, Any]], lines: list[str],
+                target_text: str | None, verified: dict[str, str]) -> bool:
+    """False when ``lines`` need a stricter label than the note they would be
+    written into: its readers must not get what the record hides (SEC-04)."""
+    from ..classification import rank  # noqa: PLC0415
+
+    label = _parse_text(target_text or "")[0].get("classification")
+    return rank(_record_tier(core, entries, "\n".join(lines), verified)) <= rank(label)
+
+
+def _own_label(row: dict[str, Any], target_text: str | None) -> dict[str, str]:
+    """The edit target's label, from the buffer its digest check already verified."""
+    return {row["target"]["id"].strip():
+            _parse_text(target_text or "")[0].get("classification") or ""}
+
+
+def _kept_in_record(today: _dt.date) -> str:
+    return f"The details are in the owner interview record of {today}, under a stricter label."
+
+
 def _apply_tension(core, row, action, note, today, reason):
     if action not in ("stands", "changed"):
         return None
     with _interview_writer_lock(core, verb="interview-tension"):
         path, verified_text, raw_sha = _verify_brain_edit_target(core, row)
+        own = _own_label(row, verified_text)
         if action == "stands":
             lines = [f"- {today}: stands as decided, checked against {_ev_links(row)} "
                      "(owner interview)."]
             if note.strip():
                 lines.append(f"  - owner's note: {note.strip()}")
+            if not _fits_label(core, [{"row": row, "note": note}], lines, verified_text, own):
+                lines = [f"- {today}: stands as decided (owner interview). "
+                         f"{_kept_in_record(today)}"]
             append_section(
                 core, path, "## Owner review", lines, today, reason,
                 base_text=verified_text, expected_raw_sha=raw_sha,
@@ -554,6 +579,8 @@ def _apply_tension(core, row, action, note, today, reason):
         body = [f"The owner says this changed after {_ev_links(row)}."]
         if note.strip():
             body.append(note.strip())
+        if not _fits_label(core, [{"row": row, "note": note}], body, verified_text, own):
+            body = [f"The owner says this changed. {_kept_in_record(today)}"]
         append_section(
             core, path, f"## Owner update ({today})", body, today, reason,
             base_text=verified_text, expected_raw_sha=raw_sha,
@@ -663,10 +690,11 @@ def _apply_orphan(core, row, action, note, today, reason):
                 raise ValueError("the source is no longer in the index; left open")
             src_title, src_path, src_tier = known
             _verify_note_provenance(core, row, src["id"], src_path, src_tier)
+            lines = [f"- [[{src['id']}]] — {src_title} (linked by the owner, {today})"]
+            if not _fits_label(core, [], lines, verified_text, {src["id"]: src_tier}):
+                return f"recorded only: [[{target_id}]] has a lower label than the source"
             append_section(
-                core, path, "## Sources",
-                [f"- [[{src['id']}]] — {src_title} (linked by the owner, {today})"],
-                today, reason,
+                core, path, "## Sources", lines, today, reason,
                 base_text=verified_text, expected_raw_sha=raw_sha,
             )
             return f"cited from [[{target_id}]]"
@@ -694,6 +722,9 @@ def _apply_stale(core, row, action, note, today, reason):
             )
             return "owner-review line added: current"
         body = [note.strip() or "The owner marked this note outdated."]
+        if not _fits_label(core, [{"row": row, "note": note}], body, verified_text,
+                           _own_label(row, verified_text)):
+            body = [f"The owner marked this note outdated. {_kept_in_record(today)}"]
         append_section(
             core, path, f"## Owner update ({today})", body, today, reason,
             base_text=verified_text, expected_raw_sha=raw_sha,
@@ -720,8 +751,7 @@ def apply_one(core: Any, row: dict[str, Any], action: str, note: str,
 # the record — the interview itself becomes a raw/ source
 # --------------------------------------------------------------------------
 def record_text(entries: list[dict[str, Any]], today: _dt.date) -> str:
-    """No frontmatter: the drop-zone ingest prepends its own (type, tier,
-    origin) and a second block would corrupt the note."""
+    """The body only: ``_drop_record`` adds the one frontmatter block."""
     parts = [f"# Owner interview — {today.isoformat()}", "",
              f"Interview: brain-interview · Questions answered: {len(entries)}",
              ""]
@@ -737,24 +767,111 @@ def record_text(entries: list[dict[str, Any]], today: _dt.date) -> str:
     return "\n".join(parts)
 
 
-def _drop_record(core: Any, text: str, today: _dt.date) -> dict[str, Any]:
-    inbox = Path(core.vault) / "inbox"
-    inbox.mkdir(parents=True, exist_ok=True)
-    # One file per APPLY, not per day: two answers given in one session used
-    # to collide on the archived original and the second landed in quarantine
-    # (`archive_collision`, 2026-09-13).
-    stamp = _dt.datetime.now().strftime("%H%M%S")
-    (inbox / f"owner-interview-{today.isoformat()}-{stamp}.md").write_text(
-        text, encoding="utf-8")
-    res = core.ingest_dropzone()
-    return {k: len(res.get(k) or []) for k in ("ingested", "quarantined")
-            if isinstance(res, dict)}
+def _entry_note_ids(entry: dict[str, Any]) -> set[str]:
+    """The notes behind an answered entry that its record text may not name:
+    target, evidence, link options, bound sources and the quoted context."""
+    row = entry["row"]
+    ids = {str(row["target"].get("id") or "")}
+    ids.update(str(e.get("id") or "") for e in row["evidence"])
+    ids.update(o["action"][5:].strip() for o in row["options"]
+               if o["action"].startswith("link:"))
+    ids.update(row.get("source_provenance") or {})
+    ids.update(_named_note_ids(f"{row.get('context') or ''}\n{row.get('question') or ''}"))
+    return ids
+
+
+def _note_tier(core: Any, nid: str) -> str:
+    """The stricter of a note's indexed and on-disk label; MNPI when either is
+    missing, unknown or unreadable, or the file does not itself state this id."""
+    from ..classification import DEFAULT_DENY_TIER, normalize, rank  # noqa: PLC0415
+
+    if not nid:
+        return DEFAULT_DENY_TIER
+    try:
+        known = _indexed_source_with_tier(core, nid)
+        if known is None:
+            return DEFAULT_DENY_TIER
+        meta = _parse_text(_read_verified_disk_note(core, nid, known[1])[0] or "")[0]
+    except Exception:  # noqa: BLE001 — a note that cannot be inspected has no known tier
+        return DEFAULT_DENY_TIER
+    # The parser falls back to the file name, which proves nothing about the content.
+    if str(meta.get("id") or "") != nid:
+        return DEFAULT_DENY_TIER
+    return max(normalize(known[2]), normalize(meta.get("classification")), key=rank)
+
+
+def _record_tier(core: Any, entries: list[dict[str, Any]], text: str,
+                 verified: dict[str, str] | None = None) -> str:
+    """The strictest tier among every note that ``text`` links, that the owner's words
+    (``note``) name without a link or that the answers rest on, the tiers bound when the
+    questions were drawn, and the owner's top-tier keyword ring (SEC-04). ``verified`` holds labels the caller already checked."""
+    from ..classification import DEFAULT_DENY_TIER, normalize, rank  # noqa: PLC0415
+    from ..ingest.tierguard_ring_pin import pinned_top_tier_term  # noqa: PLC0415
+
+    ring = pinned_top_tier_term(text, core.vault)
+    if ring.term or ring.errors:
+        return DEFAULT_DENY_TIER
+    said = "\n".join(e.get("note") or "" for e in entries)
+    named = _named_note_ids(text) | _plainly_named_ids(core, said)
+    verified = verified or {}
+    tiers = [normalize(verified[nid]) if nid in verified else _note_tier(core, nid)
+             for nid in sorted(named.union(*map(_entry_note_ids, entries)))]
+    tiers += [normalize(p.get("classification") if isinstance(p, dict) else None)
+              for e in entries for p in (e["row"].get("source_provenance") or {}).values()]
+    return max(tiers + [normalize(e["floor"]) for e in entries if "floor" in e], key=rank, default=DEFAULT_DENY_TIER)
+
+
+def _scan_hidden(text: str) -> dict[str, Any]:
+    """The drop zone's hidden-instruction check (SEC-05), which a direct write
+    does not pass through. Raises on a concealed instruction."""
+    from ..security import injection_scan  # noqa: PLC0415
+
+    verdict = injection_scan.scan(text)
+    if injection_scan.should_quarantine(verdict):
+        markers = ", ".join(sorted({str(m.get("marker")) for m in verdict["concealment"]}))
+        raise ValueError(f"{injection_scan.QUARANTINE_REASON}: {markers}")
+    return injection_scan.assessment_meta(verdict)
+
+
+def _drop_record(core: Any, entries: list[dict[str, Any]], today: _dt.date) -> dict[str, Any]:
+    """Sign the interview record into ``raw/`` at its own tier. It never passes
+    through ``inbox/``, where an unlabelled file is ingested as Internal."""
+    from ..ingest.pipeline_common import _build_frontmatter  # noqa: PLC0415
+
+    text = record_text(entries, today)
+    assessment = _scan_hidden(text)
+    with _interview_writer_lock(core, verb="interview-record"):
+        # raw/ is immutable: a second record in the same second takes the next free one.
+        when = _dt.datetime.now()
+        while True:
+            nid = f"{today}-owner-interview-{today}-{when:%H%M%S}"
+            dest = Path(core.vault) / "raw" / f"{nid}.md"
+            if not (dest.exists() or dest.is_symlink()):
+                break
+            when += _dt.timedelta(seconds=1)
+        tier = _record_tier(core, entries, text)
+        for e in entries:  # a failed write keeps this label for the retry
+            e["floor"] = tier
+        meta = {
+            "id": nid, "type": "source",
+            "classification": tier,
+            "captured": today.isoformat(), "origin": "owner-interview",
+            "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "immutable": True, **assessment,
+        }
+        core.write_note(f"raw/{nid}.md", _build_frontmatter(meta, text),
+                        reason=f"owner interview {today.isoformat()}", subtree="raw")
+    return {"ingested": 1, "quarantined": 0}
 
 
 def _settle(core: Any, state: dict[str, Any], row: dict[str, Any], action: str,
             note: str, today: _dt.date) -> dict[str, Any] | None:
     """Apply one answer to one open row and close it in ``state``. Raises when
     the action fails, leaving the row open."""
+    label = next((o["label"] for o in row["options"] if o["action"] == action),
+                 action)
+    if action != _iv.SKIP:  # before the answer reaches any note or commitment
+        _scan_hidden(record_text([{"row": row, "label": label, "note": note, "line": ""}], today))
     line = apply_one(core, row, action, note, today)
     row["answer"], row["note"] = action, note
     row["closed_on"] = today.isoformat()
@@ -763,28 +880,47 @@ def _settle(core: Any, state: dict[str, Any], row: dict[str, Any], action: str,
         return None
     row["status"] = _iv.ANSWERED
     state["last_answer_on"] = today.isoformat()
-    label = next((o["label"] for o in row["options"] if o["action"] == action),
-                 action)
     state["applied"].append({
         "date": today.isoformat(), "key": row["key"],
-        "line": f"{row['target'].get('title') or row['target']['id']}: {line}"})
-    state["applied"] = state["applied"][-20:]
+        "line": f"{row['target'].get('title') or row['target']['id']}: {line}",
+        "unrecorded": {"label": label, "line": line}})  # until _finish writes it
+    state["applied"] = [a for a in state["applied"][:-20] if not isinstance(a, dict) or "unrecorded" in a] + state["applied"][-20:]
     return {"row": row, "label": label, "note": note, "line": line}
+
+
+def _write_records(core: Any, state: dict, applied: list, failed: list, today: _dt.date) -> dict:  # new, then marked
+    keyed = [[x for x in state[n] if isinstance(x, dict) and isinstance(x.get("key"), str)] for n in ("rows", "applied")]
+    rows = {r["key"]: r for r in keyed[0]}
+    marked = {a["key"]: a for a in keyed[1] if "unrecorded" in a}
+    groups = ([applied] if applied else []) + [[a] for k, a in marked.items() if k not in {e["row"]["key"] for e in applied}]
+    written = 0
+    for group in groups:  # grows when a refused record is split
+        entries: list[dict[str, Any]] = []
+        try:
+            entries = [{"floor": None, **e["unrecorded"], "row": (r := rows[e["key"]]), "note": r["note"]} if "unrecorded" in e else e for e in group]
+            _drop_record(core, entries, _dt.date.fromisoformat(group[0]["date"]) if "unrecorded" in group[0] else today)  # the date the note names
+        except Exception as exc:  # noqa: BLE001 — the answers are applied; report the lost record
+            if len(group) > 1 and isinstance(exc, ValueError):
+                groups.extend([e] for e in group)  # each passed the check alone
+                continue
+            failed.append(f"record: {type(exc).__name__}: {exc}")
+            for e in [e for e in entries if e["row"]["key"] in marked]:  # no floor rates MNPI
+                marked[e["row"]["key"]]["unrecorded"]["floor"] = e.get("floor")
+            continue
+        written += 1
+        for a in [a for a in keyed[1] if a["key"] in {e["row"]["key"] for e in entries}]:
+            a.pop("unrecorded", None)
+    return {"ingested": written, "quarantined": 0} if written else {}
 
 
 def _finish(core: Any, state: dict[str, Any], applied: list[dict[str, Any]],
             skipped: int, failed: list[str], today: _dt.date) -> dict[str, Any]:
-    record: dict[str, Any] = {}
-    if applied:
-        try:
-            record = _drop_record(core, record_text(applied, today), today)
-        except Exception as exc:  # noqa: BLE001
-            failed.append(f"record: {type(exc).__name__}: {exc}")
-    _iv.write_state(core.vault, state)
-    return {"date": today.isoformat(), "applied": len(applied),
-            "skipped": skipped, "failed": failed, "record": record,
-            "lines": [e["line"] for e in applied],
-            "line_keys": [e["row"]["key"] for e in applied]}
+    try:
+        record = _write_records(core, state, applied, failed, today)
+    finally:  # the answers are applied: save that whatever the record step raised
+        _iv.write_state(core.vault, state)
+    return {"date": today.isoformat(), "applied": len(applied), "skipped": skipped, "failed": failed, "record": record,
+            "lines": [e["line"] for e in applied], "line_keys": [e["row"]["key"] for e in applied]}
 
 
 def apply_answers(core: Any, today: _dt.date | None = None, *,
@@ -804,7 +940,7 @@ def apply_answers(core: Any, today: _dt.date | None = None, *,
             if verify_row is not None and a["action"] != _iv.SKIP and not verify_row(row):
                 raise ValueError("interview target failed verification against authoritative sources")
             entry = _settle(core, state, row, a["action"], a["note"], today)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 — one bad answer must not stop the others
             failed.append(f"{a['key']}: {type(exc).__name__}: {exc}")
             continue
         if entry is None:

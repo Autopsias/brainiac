@@ -12,17 +12,21 @@
 ## Brain usage
 
 Shell-capable host harnesses (Claude Code CLI, Claude Desktop **Code tab**,
-Codex, Gemini CLI) call the **`brain` CLI** directly from their native shell —
-**never via MCP**. **Headless weekly synthesis** (`scripts/brain-synthesis.sh`)
-runs on the host **`brain` CLI** directly (diagnostics, `write`,
-`sync --publish`), not via the 18-tool desk broker; its sandboxed model pass
-has no Bash/network and gets only a 5-tool read-only, `Internal`-capped MCP
-subset (`BRAIN_MAX_EGRESS_TIER=Internal`). Interactive sandboxed or shell-less
+Codex, Gemini CLI) call the **`brain` CLI** directly from their native shell for
+all vault operations (**no vault MCP**; eligible Claude Code clients may
+explicitly opt in via `brain connect --client claude-code --native-skills` to
+one local `$BRAIN_MCP_PROFILE=guide_only` stdio connection serving verified
+packaged skill guides only with zero vault access). **Headless weekly synthesis**
+(`scripts/brain-synthesis.sh`, Claude and Codex) uses host-prepared
+`Internal`-capped packets with **zero tools and no MCP servers**, and commits
+through the host **`brain` CLI** directly. Interactive sandboxed or shell-less
 surfaces (**relocated Cowork** and **Claude Desktop Chat tab**) reach the vault
-through the **18-tool `brain-mcp` desk broker** (`src/brain/mcp_adapter.py`);
-co-located Cowork workspaces use `brain --role vm` (`export BRAIN_ROLE=vm`,
-reading only the published snapshot and staging drafts via `brain draft-capture`,
-see `docs/install/cowork.md` and `docs/cowork-windows-install.md`).
+through the host-selected **`brain-mcp` desk broker** (`src/brain/mcp_adapter.py`,
+`$BRAIN_MCP_PROFILE=interactive` 20 tools, `read_only` 17 read tools, or
+`guide_only` packaged guides only); co-located Cowork workspaces use
+`brain --role vm` (`export BRAIN_ROLE=vm`, reading only the published snapshot
+and staging drafts via `brain draft-capture`, see `docs/install/cowork.md` and
+`docs/cowork-windows-install.md`).
 
 Kernel and extras plugins fetch their instructions before acting. On the host use
 `brain skill-guide <name>`. In Cowork use the desk's `skill_guide`. Only that

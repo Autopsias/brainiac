@@ -6,8 +6,7 @@
 #   source tools/cowork_session_bootstrap.sh        # run from the workspace root
 #
 # Sets the VM (read+draft-only) role, points fastembed at the bundled model,
-# verifies the shipped binaries' integrity, symlinks the arch-matched binary,
-# and puts brain on PATH.
+# and puts the staged `brain` launcher on PATH.
 export BRAIN_VAULT="${BRAIN_VAULT:-$PWD/vault}"
 export BRAIN_ROLE=vm
 export BRAIN_RUNTIME_DIR="${BRAIN_RUNTIME_DIR:-$BRAIN_VAULT/.brain}"
@@ -31,64 +30,16 @@ export BRAIN_MODEL_CACHE="${BRAIN_MODEL_CACHE:-$BRAIN_RUNTIME_DIR/model}"
 # raise its own clamp. The ceiling records a host preference; the boundary
 # is that the vault and snapshot are off the mount (A-05), not this file.
 
-# --------------------------------------------------------------------------
-# Supply-chain check (hardening pass): verify the shipped binaries against a
-# SHA256SUMS manifest BEFORE they are trusted — i.e. before the arch-matched
-# ELF is symlinked to `brain` and before $BRAIN_RUNTIME_DIR is PATH-prepended.
-# The manifest (one `sha256sum`-format line per binary) is produced on the
-# HOST leg by tools/cowork_workspace_install.sh at assembly time.
-#
-#   - Manifest ABSENT  -> REFUSE. An unverifiable set of binaries is not a
-#     hardened supply chain (owner ruling 2026-09-02, L3): a workspace staged
-#     before this manifest existed, or staged by hand, will not bootstrap
-#     until it is re-staged with `brain provision-local` (or
-#     tools/cowork_workspace_install.sh), which generates SHA256SUMS.
-#   - Manifest PRESENT -> MUST verify clean, or we refuse to trust the
-#     binaries at all: no symlink, no PATH export, session bootstrap aborts.
-#     A present-but-failing manifest is exactly the case worth catching
-#     (a tampered / substituted binary on the shared VM mount).
-brain_bin_dir="$BRAIN_RUNTIME_DIR/bin"
-brain_sha256sums="$brain_bin_dir/SHA256SUMS"
-if [ -f "$brain_sha256sums" ]; then
-  brain_sha256sums_cmd=()
-  if command -v sha256sum >/dev/null 2>&1; then
-    brain_sha256sums_cmd=(sha256sum -c SHA256SUMS)
-  elif command -v shasum >/dev/null 2>&1; then
-    brain_sha256sums_cmd=(shasum -a 256 -c SHA256SUMS)
-  fi
-  if [ "${#brain_sha256sums_cmd[@]}" -gt 0 ]; then
-    if brain_sha256sums_out=$(cd "$brain_bin_dir" && "${brain_sha256sums_cmd[@]}" 2>&1); then
-      echo "[cowork] SHA256SUMS verified OK ($brain_bin_dir)"
-    else
-      echo "[cowork] REFUSING to trust workspace binaries: SHA256SUMS check FAILED for $brain_bin_dir" >&2
-      echo "$brain_sha256sums_out" >&2
-      unset brain_bin_dir brain_sha256sums brain_sha256sums_cmd brain_sha256sums_out
-      return 1 2>/dev/null || exit 1
-    fi
-  else
-    echo "[cowork] WARN: SHA256SUMS present at $brain_sha256sums but neither sha256sum" \
-         "nor shasum is on PATH — cannot verify, proceeding WITHOUT integrity verification" >&2
-  fi
-  unset brain_sha256sums_cmd brain_sha256sums_out
-else
-  echo "[cowork] REFUSING: no SHA256SUMS manifest at $brain_bin_dir — cannot verify" \
-       "binary integrity. Re-stage this workspace with 'brain provision-local'" \
-       "(or tools/cowork_workspace_install.sh) to generate one." >&2
-  unset brain_bin_dir brain_sha256sums
+# The launcher must be the file that tools/cowork_workspace_install.sh writes. Up to
+# 0.28.3 this script replaced it with a link to a compiled program that cannot start on
+# the Cowork VM (it needs glibc 2.38, the VM has 2.35), so a link means an old workspace.
+if [ -L "$BRAIN_RUNTIME_DIR/brain" ] || [ ! -f "$BRAIN_RUNTIME_DIR/brain" ] \
+   || [ ! -x "$BRAIN_RUNTIME_DIR/brain" ]; then
+  echo "[cowork] REFUSING: $BRAIN_RUNTIME_DIR/brain is not the Brainiac launcher." \
+       "Re-stage this workspace on the host with 'brain update'" \
+       "(or tools/cowork_workspace_install.sh)." >&2
   return 1 2>/dev/null || exit 1
 fi
-unset brain_bin_dir brain_sha256sums
-
-# `ln -sf` does NOT replace a directory at the target -- it descends and makes the
-# link INSIDE it, silently, so PATH then finds no `brain` at all. `-n` handles the
-# symlinked-directory case; a real directory there is a broken install and has to
-# be said out loud rather than worked around.
-if [ -d "$BRAIN_RUNTIME_DIR/brain" ] && [ ! -L "$BRAIN_RUNTIME_DIR/brain" ]; then
-  echo "[cowork] ERROR: $BRAIN_RUNTIME_DIR/brain is a directory, not the engine" \
-       "symlink -- re-run tools/cowork_workspace_install.sh" >&2
-  return 1 2>/dev/null || exit 1
-fi
-ln -sfn "bin/brain-linux-$(uname -m)" "$BRAIN_RUNTIME_DIR/brain"
 export PATH="$BRAIN_RUNTIME_DIR:$PATH"
 echo "[cowork] role=$BRAIN_ROLE vault=$BRAIN_VAULT arch=$(uname -m)"
 brain status 2>/dev/null || echo "[cowork] no snapshot yet — host must publish one"

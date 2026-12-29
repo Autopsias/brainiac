@@ -35,7 +35,7 @@ from typing import Any, Callable, Optional
 from ..runtime.reexec import reexec_after_engine_move  # noqa: F401
 from .host_lock import run_exclusive
 from ..doctor.staging import _is_valid_version_string
-from ..doctor.vmstaging import stage_vm_binaries, vm_binaries_verdict
+from .._support import retired_vm_program
 from ..setup.claude_cli import resolve_claude_bin as resolve_claude_bin
 from ..doctor import (
     CHANNEL_EDITABLE,
@@ -283,21 +283,8 @@ def stage_engine_and_skills(
         ssot_version=_ssot_version,
         read_version_stamp=_read_version_stamp,
     )
-    # The frozen VM binaries go to the SAME staging root as the engine they
-    # run --- `Path(workspace_path) / ".brain"` split them apart the moment
-    # the two paths differ, staging an engine the ELFs could not find.
-    bin_status = stage_vm_binaries(
-        staging_root_for_write(vault_path, workspace_path), engine_src / "dist"
-    )
-    binaries_ok, binaries_detail = vm_binaries_verdict(
-        bin_status, staged.get("ssot_version")
-    )
-    return {
-        **staged,
-        "binaries": bin_status,
-        "binaries_ok": binaries_ok,
-        "binaries_detail": binaries_detail,
-    }
+    retired_vm_program.remove(staging_root_for_write(vault_path, workspace_path))
+    return staged
 
 
 def restage_workspaces(

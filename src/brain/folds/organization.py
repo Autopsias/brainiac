@@ -75,6 +75,9 @@ class OrganizationFoldsService(CoreBound):
                 result.get("ingest", {}), Path(self._host.vault)
             )
         )
+        # DATA-01: originals that the rebuilt import record cannot link, told once.
+        run.action_required.extend(
+            maintenance.import_record_findings(Path(self._host.vault)))
         # A deliverable admitted BELOW the lane's MNPI default was
         # declassified by a control file in the drop tree — which anything
         # able to write the vault can plant. Honoured, and reported the run

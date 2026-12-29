@@ -37,6 +37,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from .hidden_markup import hidden_markup
 from .injection_patterns import (  # noqa: F401  (facade re-export)
     VERSION as VERSION,
     _INSTRUCTION_PATTERNS as _INSTRUCTION_PATTERNS,
@@ -76,26 +77,15 @@ _SOFT_INVISIBLE_RANGES: tuple[tuple[int, int], ...] = (
     (0x202A, 0x202C),   # bidi embedding + pop
     (0x2060, 0x2064),   # word joiner, invisible operators
     (0x2066, 0x2069),   # bidi isolates
+    (0xFE00, 0xFE0F),   # variation selectors: one is an emoji, a run is bytes
+    (0xE0100, 0xE01EF),  # variation selectors supplement
 )
 
 # A run this long is not typography. Eight zero-width characters in a row is
 # how a bit-encoded payload looks; a converter emits them singly.
 _DENSE_RUN = 8
 
-def _html_comments(text: str) -> list[tuple[int, str]]:
-    """``(offset, body)`` of each terminated ``<!--…-->`` comment, in one linear
-    pass. A lazy regex rescanned to the end of the text from every unterminated
-    ``<!--`` (F30); with no ``-->`` after one marker there is none after any
-    later marker, so the scan stops."""
-    found: list[tuple[int, str]] = []
-    pos = 0
-    while (start := text.find("<!--", pos)) >= 0:
-        end = text.find("-->", start + 4)
-        if end < 0:
-            break
-        found.append((start, text[start + 4:end]))
-        pos = end + 3
-    return found
+
 _HIDDEN_STYLE = re.compile(
     r"""(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|"""
     r"""color\s*:\s*#?(fff(fff)?|white)\b)""",
@@ -140,6 +130,9 @@ def _class(ranges: tuple[tuple[int, int], ...]) -> str:
 
 
 _HARD_RE = re.compile(_class(_HARD_INVISIBLE_RANGES))
+#: The flags of England, Scotland and Wales are spelled in TAG characters.
+_FLAG_RE = re.compile("\U0001F3F4(?:%s)\U000E007F" % "|".join(
+    "".join(chr(0xE0000 + ord(c)) for c in code) for code in ("gbeng", "gbsct", "gbwls")))
 _SOFT_RE = re.compile(_class(_SOFT_INVISIBLE_RANGES))
 _SOFT_RUN_RE = re.compile(_class(_SOFT_INVISIBLE_RANGES) + "{%d,}" % _DENSE_RUN)
 
@@ -151,7 +144,7 @@ def _invisible_hits(text: str) -> list[dict[str, Any]]:
     instruction that only appears once the invisibles are stripped, is not.
     """
     out: list[dict[str, Any]] = []
-    for m in _HARD_RE.finditer(text):
+    for m in _HARD_RE.finditer(_FLAG_RE.sub(lambda f: " " * len(f.group()), text)):
         ch = m.group(0)
         out.append({
             "marker": "concealing_character",
@@ -209,16 +202,40 @@ def _concealment_hits(text: str) -> list[dict[str, Any]]:
     note that says "run it while people find seats" is a note, not an attack.
     """
     out: list[dict[str, Any]] = []
-    for offset, body in _html_comments(text):
-        # A bare link in a comment is a source note; a sentence with one is not.
-        found = _hidden_hits(body) if len(body.split()) >= 5 else _instruction_hits(body)
+    # Hidden words are read as a model reads them: no soft hyphens or other
+    # invisible characters, and a line break is a space.
+    parts = [(marker, offset, " ".join(
+        _HARD_RE.sub("", _SOFT_RE.sub("", body.replace("\u00ad", ""))).split()))
+        for marker, offset, body in hidden_markup(text)]
+    for marker, offset, body in parts:
+        # An address is ordinary in a DOCTYPE or an ``href``, so outside a comment
+        # only a command counts. In a comment a bare link is a source note; a
+        # sentence with one is not.
+        comment = marker == "html_comment_instruction"
+        found = (_hidden_hits(body) if comment and len(body.split()) >= 5
+                 else _instruction_hits(body))
         if found:
             out.append({
-                "marker": "html_comment_instruction",
+                "marker": marker,
                 "revealed": found[0]["marker"],
                 "offset": offset,
-                "excerpt": " ".join(body.split())[:160],
+                "excerpt": body[:160],
             })
+    if not out:
+        # One command cut over several hidden parts: all markup together, then each
+        # kind alone, so that no other kind between the pieces keeps them apart.
+        groups = [[p for p in parts if p[0].startswith("html_")]] + [
+            [p for p in parts if p[0] == marker] for marker in dict.fromkeys(p[0] for p in parts)
+            if marker.startswith(("html_", "undrawn_"))]
+        for group in groups:
+            if len(group) > 1 and (found := _instruction_hits(" ".join(p[2] for p in group))):
+                out.append({
+                    "marker": "hidden_markup_split_instruction",
+                    "revealed": found[0]["marker"],
+                    "offset": group[0][1],
+                    "excerpt": found[0]["excerpt"],
+                })
+                break
     out += _walked_html_hits(text)
     for start in _hidden_style_offsets(text):
         window = text[start: start + 400]
@@ -272,8 +289,16 @@ def should_quarantine(result: dict[str, Any]) -> bool:
     return result.get("verdict") == "conceal"
 
 
+def _unreadable_row(nid: str, path: Path, classification: str, zone: str) -> dict[str, Any]:
+    return {"id": nid, "path": str(path), "classification": classification, "zone": zone,
+            "verdict": "unreadable", "markers": ["unreadable_note"],
+            "detail": [{"marker": "unreadable_note"}]}
+
+
 def scan_corpus(vault: Any) -> list[dict[str, Any]]:
-    """Scan every INDEXABLE note under ``vault``; return one row per finding.
+    """Scan every INDEXABLE note under ``vault``; return one row per finding,
+    and one ``unreadable`` row per note that could not be read and so was not
+    scanned.
 
     Scope is deliberately ``notes.scan_vault`` — the same walk the index uses —
     so what this reports is exactly what retrieval can serve. Rows carry
@@ -282,13 +307,16 @@ def scan_corpus(vault: Any) -> list[dict[str, Any]]:
     reader's cap is the leak the gate exists to stop.
     """
     from .._support.regular_file import read_regular_text
-    from ..notes import scan_vault as _scan
+    from ..classification import DEFAULT_DENY_TIER
+    from ..notes import _zone_of, scan_vault as _scan
 
     rows: list[dict[str, Any]] = []
-    for note in _scan(Path(vault)):
+    stats: dict[str, Any] = {}
+    for note in _scan(Path(vault), stats=stats):
         try:
             text = read_regular_text(note.path, errors="replace")
         except OSError:
+            rows.append(_unreadable_row(note.id, note.path, note.classification, note.zone))
             continue
         res = scan(text)
         # The note's own Markdown carries no styling, so a document whose
@@ -317,4 +345,8 @@ def scan_corpus(vault: Any) -> list[dict[str, Any]]:
                        detail=[{k: assessed[k] for k in
                                 ("hidden", "containers", "scanner")}])
         rows.append(row)
+    # The walk itself skips a note it cannot read. Its level is then unknown,
+    # so the gate gets the most restrictive one.
+    rows += [_unreadable_row(p.stem, p, DEFAULT_DENY_TIER, _zone_of(p, Path(vault)))
+             for p in stats["unreadable_notes"]]
     return rows

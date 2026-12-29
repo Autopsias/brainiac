@@ -21,7 +21,9 @@ from ._common import (
     STALE as STALE,
     UNMANAGED as UNMANAGED,
     UNKNOWN as UNKNOWN,
+    WARN as WARN,
     _read_json as _read_json,
+    _read_shared_text as _read_shared_text,
     _row as _row,
     _compare as _compare,
 )
@@ -77,14 +79,23 @@ def check_workspace_schema(registry_entries: list[dict], binary_schema_version: 
         vault_dir = _cowork_vault_dir(entry)
         snap_meta = Path(vault_dir) / ".brain" / "snapshot" / "snapshot.manifest.json"
         surface = f"Snapshot schema ({vault_dir})"
-        data = _read_json(snap_meta)
-        if data is None:
+        # Pinned: the vault folder, .brain and snapshot.
+        state, text = _read_shared_text(snap_meta, 3)
+        if state == "refused":
+            rows.append(_row(surface, WARN, f"{snap_meta} was not read: {text}",
+                             remediation="remove the planted entry, then run brain snapshot on the host"))
+            continue
+        try:
+            data = json.loads(text)
+        except (ValueError, RecursionError):  # missing (empty text) or damaged
+            data = None
+        if not isinstance(data, dict):
             rows.append(_row(surface, NOT_DETECTABLE, f"{snap_meta} not found"))
             continue
         stored: Any = data.get("schema_version")
         try:
             stored_int = int(stored)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):  # OverflowError: 1e999
             rows.append(_row(surface, UNKNOWN, f"schema_version unreadable: {stored!r}"))
             continue
         if stored_int == binary_schema_version:

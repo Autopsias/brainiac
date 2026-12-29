@@ -212,6 +212,23 @@ def _retry_claim(vault: Path, target: str) -> tuple[tuple[str, str | None] | Non
     return (level, project or None), None
 
 
+def _publish_retry_copy(part: Path, dest: Path) -> None:
+    """Give the complete copy its inbox name in one rename that never replaces a file."""
+    import os
+
+    from ..ingest import pipeline_files as files
+    from ..maintenance.sweep import _restore_renamed_at
+
+    if os.path.lexists(dest) and not dest.is_file():
+        raise FileExistsError(f"{dest} is not a regular file")
+    with (files.pinned_parent(part, 4, create=False) as (_, src_fd),
+          files.pinned_parent(dest, 1) as (_, dst_fd)):
+        if src_fd is None or dst_fd is None:  # Windows: a rename refuses a taken name
+            os.rename(part, files.unique_destination(dest.parent, dest.name))
+        else:   # a taken name gets a number
+            _restore_renamed_at(src_fd, part.name, dst_fd, dest.name)
+
+
 def _copy_retry_source(
     vault: Path, source: Path, claim: tuple[str, str | None] | None = None,
     known_as: str | None = None,
@@ -290,11 +307,7 @@ def _copy_retry_source(
         if claim:
             claims.release(files.publish_claim(part, *claim, name))
         else:
-            dest = inbox / name
-            if dest.is_file():
-                dest = files.unique_destination(inbox, name)
-            files.write_new_nofollow(dest, b"", 1)  # takes the name, or refuses: never replaces a file
-            files.move_path(part, dest, 1)
+            _publish_retry_copy(part, inbox / name)
     return content_hash, (None if converted is None
                           else hashlib.sha256(converted).hexdigest())
 

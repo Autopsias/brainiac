@@ -51,7 +51,7 @@ from .runtime.dbretry import with_write_retry
 logger = logging.getLogger(__name__)
 
 SNAPSHOT_DB = config.SNAPSHOT_DB
-MANIFEST = "snapshot.manifest.json"
+MANIFEST = config.SNAPSHOT_MANIFEST
 
 
 @dataclass
@@ -79,12 +79,13 @@ class SnapshotManifest:
         return asdict(self)
 
 
-def _sha256_file(path: Path) -> str:
+def _sha256_file(path: Path, max_bytes: int | None = None) -> str:
     import hashlib
-
     h = hashlib.sha256()
     with open_regular(path) as fh:
         for blk in iter(lambda: fh.read(1 << 20), b""):
+            if max_bytes is not None and fh.tell() > max_bytes:  # the open file, not its name
+                raise OSError("larger than its signed size")
             h.update(blk)
     return h.hexdigest()
 
@@ -153,7 +154,7 @@ def read_manifest(dest_dir: Path) -> SnapshotManifest | None:
     if p.is_symlink() or not p.is_file():  # a planted link is never a manifest
         return None
     try:
-        d = json.loads(read_regular_text(p))
+        d = json.loads(read_regular_text(p, max_chars=config.SNAPSHOT_MANIFEST_MAX_CHARS))
         # Tolerate keys a newer engine added; check_signed_snapshot reads the raw dict.
         return SnapshotManifest(**{k: v for k, v in d.items() if k in SnapshotManifest.__dataclass_fields__})
     except Exception:  # fail-open: unreadable manifest reads as no snapshot  # noqa: BLE001 — any read or shape error logs a warning and returns None (no snapshot)
@@ -165,7 +166,7 @@ def _untrusted_reason(dest_dir: Path, db_path: Path) -> str | None:
     if (dest_dir / MANIFEST).is_symlink():
         return "snapshot manifest is a symlink"
     try:
-        raw = json.loads(read_regular_text((dest_dir / MANIFEST)))
+        raw = json.loads(read_regular_text(dest_dir / MANIFEST, max_chars=config.SNAPSHOT_MANIFEST_MAX_CHARS))
     except (OSError, ValueError):
         return "snapshot manifest is missing or unreadable"
     if not isinstance(raw, dict) or not raw.get("signature"):
@@ -181,7 +182,7 @@ def _untrusted_reason(dest_dir: Path, db_path: Path) -> str | None:
     if not _verify_signature(raw, pem):
         return "snapshot manifest signature is invalid"
     try:
-        digest = _sha256_file(db_path)
+        digest = _sha256_file(db_path, raw.get("bytes"))
     except OSError:
         return "snapshot DB is unreadable"
     if digest != raw.get("sha256"):

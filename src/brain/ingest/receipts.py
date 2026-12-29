@@ -18,11 +18,17 @@ from pathlib import Path
 from typing import Any
 
 from .. import classification as cls
-from .. import config
 from .._support.quarantine_remedy import _QUARANTINE_REMEDY
 from .._support.regular_file import read_regular_text
 from . import handlers as H
 from . import pipeline_files as files
+from .import_record import (
+    _match_signed_note_for_original_sha,
+    _may_link,
+    _SignedRaw,
+    _verified_signed_raw_notes,
+    ensure_import_record,
+)
 from .receipt_store import (
     RECEIPT_SCHEMA_VERSION,
     RECONCILABLE_STATUSES,
@@ -474,6 +480,9 @@ def stage_file_for_ingest(
         check_access=True,
         core=core,
     )
+    if existing is not None and cls.rank(eff_classification) > max(
+            cls.rank(existing.get(k) or cls.TIERS[0]) for k in ("classification", "asked_classification")):
+        existing = None  # the folder's level was raised since: the drain must see the file again, to hold the old copy
     if existing is not None and existing.get("status") in (
         "received", "processing", "indexed", "duplicate", "awaiting_review",
     ):
@@ -522,6 +531,7 @@ def stage_file_for_ingest(
         receipt_id=rid,
     )
     rec["temp_path"] = str(staging_path)
+    rec["asked_classification"] = eff_classification  # `classification` becomes the level of the note
     save_receipt(vault, rec)
 
     dest_dir = Path(vault) / dest_rel
@@ -575,74 +585,15 @@ def can_authorized_read_find(core: Any, note_id: str, principal: Any) -> bool:
     return bool(str(body or "").strip())
 
 
-def _verified_signed_raw_notes(vault: Path) -> dict[str, str]:
-    """Return ``{raw_relpath: signed_content_sha256}`` from the verified audit chain."""
-    from ..audit import AuditChain
-
-    log_path = config.default_audit_log(vault)
-    if not log_path.is_file():
-        return {}
-    chain = AuditChain(log_path, vault=vault)
-    try:
-        verdict = chain.verify()
-    except Exception:  # noqa: BLE001 — fail closed if chain cannot verify
-        return {}
-    if verdict.get("status") != "ok":
-        return {}
-    latest = chain.latest_signed_hashes()
-    return {
-        rel: csha
-        for rel, csha in latest.items()
-        if rel.startswith("raw/") and rel.endswith(".md") and csha
-    }
-
-
-def _match_signed_note_for_original_sha(
-    vault: Path, original_sha: str, signed_raw: dict[str, str],
-) -> tuple[str, str, str] | None:
-    """Find ``(slug, origin_rel, classification)`` for ``original_sha`` backed by a signed raw note."""
-    from .. import frontmatter as fm
-    from ..notes import sha256_file
-
-    if not original_sha or not signed_raw:
-        return None
-    raw_dir = vault / "raw"
-    if not raw_dir.is_dir():
-        return None
-    for rel, signed_csha in signed_raw.items():
-        note_path = vault / rel
-        if not note_path.is_file():
-            continue
-        try:
-            if sha256_file(note_path) != signed_csha:
-                continue
-            text = read_regular_text(note_path)
-        except (OSError, UnicodeDecodeError):
-            continue
-        meta, _ = fm.parse_text(text)
-        origin = str(meta.get("origin") or "")
-        if not origin or origin.startswith("/") or ".." in Path(origin).parts:
-            continue
-        orig_path = vault / origin
-        if not orig_path.is_file() or orig_path.is_symlink():
-            continue
-        try:
-            orig_sha = files.sha256_bytes(files.read_nofollow(orig_path))
-        except (files.ReadRefused, OSError):
-            continue
-        if orig_sha == original_sha:
-            tier = str(meta.get("classification") or cls.DEFAULT_DENY_TIER)
-            return Path(rel).stem, origin, tier
-    return None
-
-
 def reconcile_receipts(
     core: Any, *, now: _dt.datetime | None = None,
 ) -> dict[str, Any]:
     """Reconcile interrupted/pending receipts against signed records and authorized reads."""
     vault = Path(core.vault)
+    ensure_import_record(vault)
     all_receipts = load_all_receipts(vault)
-    signed_raw = _verified_signed_raw_notes(vault)
+    signed_raw = _verified_signed_raw_notes(vault) or _SignedRaw(
+        {}, frozenset(), frozenset(), frozenset(), frozenset(), {}, {}, [], {})
     manifest = files.load_manifest(vault)
     manifest_changed = False
     stats = {"checked": 0, "reconciled_signed": 0, "promoted_indexed": 0}
@@ -676,7 +627,9 @@ def reconcile_receipts(
                 })
                 stats["reconciled_signed"] += 1
 
-        if note_id and sha and manifest.get(sha) != str(note_id):
+        if note_id and sha and manifest.get(sha) != str(note_id) and _may_link(
+            vault, sha, str(note_id), manifest.get(sha), signed_raw,
+        ):
             manifest[sha] = str(note_id)
             manifest_changed = True
 

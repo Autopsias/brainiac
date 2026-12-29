@@ -81,7 +81,7 @@ _CONSENT_ALERT_KEYS = frozenset({
     "exceptions", "quarantine", "backup:consent-required", "update:available",
     "deliverable-held",
 })
-_INFO_ALERT_KEYS = frozenset({"info", "update:available-info"})
+_INFO_ALERT_KEYS = frozenset({"info", "update:available-info", "import-record-rebuilt"})
 
 
 def resolve_brainiac_home(

@@ -78,8 +78,34 @@ _PS_BACKTICK_MAP = {
 _PS_REDIR_OPS = (">&", "<&", ">>", ">", "<")
 
 
-def _split_ps_segments(command: str) -> list[str]:
-    segments: list[str] = []
+#: Plain words and the only options that may follow. Anything else can keep a list for a
+#: later command: ``-OutVariable``, a drive such as ``Variable:x``, a block, a file.
+_PS_WORDS = r"(?:[ \t]+(?:[\w~/\\.*][\w~/\\.*-]*|-(?:Recurse|Force|File|Directory)))*[ \t]*"
+_PS_LIST_RE = re.compile(rf"(?:Get-ChildItem|gci|dir|ls){_PS_WORDS}", re.ASCII | re.I)
+_PS_PIPED_RE = re.compile(
+    rf"(?:Select-Object|select|Sort-Object|sort|Remove-Item|ri|rm|del){_PS_WORDS}",
+    re.ASCII | re.I,
+)
+
+
+def _joined_pipelines(segments: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """``segments`` as one pipeline, unless each pipeline can only act on its own list.
+
+    A later command can get an earlier list in many ways, so the separators count only when
+    every pipeline is a plain listing that is sorted, selected from or removed.
+    """
+    starts = [True, *(sep not in ("|", "") for _, sep in segments)]
+    if all(
+        (_PS_LIST_RE if first else _PS_PIPED_RE).fullmatch(seg)
+        for (seg, _), first in zip(segments, starts)
+    ):
+        return segments
+    return [(seg, "|") for seg, _ in segments]
+
+
+def _split_ps_segments(command: str) -> list[tuple[str, str]]:
+    """The commands, each with the separator after it."""
+    segments: list[tuple[str, str]] = []
     buf: list[str] = []
     quote = ""
     i, n = 0, len(command)
@@ -105,16 +131,19 @@ def _split_ps_segments(command: str) -> list[str]:
             i += 1
             continue
         if ch in (";", "|", "\n") or command[i : i + 2] in ("&&", "||"):
+            sep = command[i : i + 2] if command[i : i + 2] in ("&&", "||") else ch
             if seg := "".join(buf).strip():
-                segments.append(seg)
+                segments.append((seg, sep))
+            elif segments and sep == "|":  # a pipe can begin the next line
+                segments[-1] = (segments[-1][0], sep)
             buf = []
-            i += 2 if command[i : i + 2] in ("&&", "||") else 1
+            i += len(sep)
             continue
         buf.append(ch)
         i += 1
     if tail := "".join(buf).strip():
-        segments.append(tail)
-    return segments
+        segments.append((tail, ""))
+    return _joined_pipelines(segments)
 
 
 def _read_ps_single_quote(seg: str, i: int, cur: list[str]) -> tuple[int, str | None]:
@@ -339,12 +368,12 @@ def analyze_powershell(
     any_outbound = bool(_URL_RE.search(command) or _INLINE_NET_RE.search(command))
     attachments: list[tuple[str, str | None]] = []
     decoded_lines: list[str] = []
-    walked: list[tuple[list[tuple[str, bool]], str | None]] = []
+    walked: list[tuple[list[tuple[str, bool]], str | None, str]] = []
     cur_cwd: str | None = cwd
-    for seg in _split_ps_segments(command):
+    for seg, sep in _split_ps_segments(command):
         if _exhausted(deadline, cur_cwd):
             return ShellAnalysis(False, _TOO_MANY_PATHS, "")
-        walked.append((_tokenize_ps_segment(seg)[0], cur_cwd))
+        walked.append((_tokenize_ps_segment(seg)[0], cur_cwd, sep))
         out, err, att, decoded, cur_cwd = _classify_ps_segment(
             seg,
             cwd=cur_cwd,

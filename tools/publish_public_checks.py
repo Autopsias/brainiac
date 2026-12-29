@@ -460,6 +460,23 @@ def phase_windows_ci(accept_reason: str | None) -> str:
     return line
 
 
+def public_alerts() -> str:
+    """Open critical and high GitHub alerts of the public repo, for the approval card.
+
+    Information, never a stop: `phase_known_vulnerabilities` reads what an install gets
+    (`requirements.lock`), GitHub reads `uv.lock` too. v0.28.3 was approved without a
+    word about a critical orjson alert that only GitHub showed."""
+    proc = _pp._run(["gh", "api", "--paginate",
+                     f"repos/{_pp.PUBLIC_REPO}/dependabot/alerts?state=open&severity=critical,high&per_page=100",
+                     "-q", '.[] | [.dependency.package.name, .security_advisory.severity, '
+                           '(.security_advisory.cve_id // .security_advisory.ghsa_id), '
+                           '(.security_vulnerability.first_patched_version.identifier // "no fix")] | @tsv'])
+    if proc.returncode != 0:
+        return "could not read them, say so in the card"
+    rows = sorted({line for line in proc.stdout.split("\n") if line.strip()})
+    return "name them in the card: " + "; ".join(r.replace("\t", " ") for r in rows) if rows else "none"
+
+
 def phase_known_vulnerabilities(lock: Path, accept_reason: str | None) -> str:
     """Stop when a pinned dependency has a known CVE that a newer version fixes.
 

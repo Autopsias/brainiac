@@ -27,7 +27,7 @@ from ..retrieval.review_relevance import (
     RELATION_RANK,
     _norm_text,
     _read_note_safe,
-    classify_tension,
+    classify_tension, NoteCache,
     review_relevance_enabled,
 )
 from ..frontmatter import normalize_identity, parse_text
@@ -357,7 +357,7 @@ def _annotate_tensions(
             decision_body=d_body,
             source_meta=s_meta,
             source_body=s_body,
-            query_targets_decision=True,
+            query_targets_decision=True, memo=getattr(note_cache, "memo", None),
         )
         annotated.append(dict(t, relation=verdict["relation"],
                               review_eligible=verdict["review_eligible"],
@@ -475,7 +475,7 @@ def _tension_candidates(core: Any, state: dict[str, Any], today: _dt.date,
     ordered_decisions = decisions[start:] + decisions[:start] if decisions else []
     yielded = swept = inspected = 0
     by_reason: dict[str, int] = {}
-    note_cache: dict[str, tuple[dict[str, Any], str]] = {}
+    note_cache = NoteCache()
     try:
         for d in ordered_decisions:
             if yielded >= limit or swept >= sweep_cap:

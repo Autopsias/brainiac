@@ -70,11 +70,18 @@ import hashlib
 import re
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from .. import classification as CLS
 from ..ingest import deliverable_claims as claims
 from ..ingest import pipeline_files as files
+from ..ingest.pipeline_common import MAX_INGEST_BYTES
+from ..ingest.pipeline_conflicts import (
+    apply_duplicate_tier_conflicts,
+    hold_existing,
+    read_archived_original_verified,
+)
 from . import apply as _batch
 from . import drop_lane as DLV
 
@@ -318,7 +325,7 @@ def _absorb_row(core: Any, row: dict[str, Any]) -> dict[str, Any]:
     if existing:
         conflict = _refuse_low_twin(core.vault, existing, row)
         if conflict is not None:
-            return conflict
+            return {**conflict, **_hold_low_twin(core, existing, row)}
         return {**_row_result(row, existing),
                 "already_present": True,
                 "anchor": _ensure_anchor(core, existing, row)}
@@ -329,6 +336,28 @@ def _absorb_row(core: Any, row: dict[str, Any]) -> dict[str, Any]:
         return {**_row_result(row, ""), "ingested": False, **_why_not(report, staged)}
     return {**_row_result(row, existing), "ingested": True,
             "anchor": _ensure_anchor(core, existing, row)}
+
+
+def _hold_low_twin(core: Any, existing: str, row: dict[str, Any]) -> dict[str, Any]:
+    """Hold the copy that is there, and the members of an archive, at the row's level, as the drain does."""
+    source, floors = Path(row["source"]), [(row["classification"], "deliverable_lane")]
+    try:
+        data = files.read_nofollow(source, max_bytes=MAX_INGEST_BYTES)
+    except (OSError, files.ReadRefused):
+        data = b""
+    vault, out = Path(core.vault), {}
+    if files.sha256_bytes(data) != row["sha"]:  # gone or changed since the preflight: the vault has its own copy
+        out["source_changed"] = True
+        archived = read_archived_original_verified(vault, existing, row["sha"])
+        if archived is None:
+            hold_existing(vault, existing, floors, original_sha=row["sha"], incoming_name=row["name"], index=core.index)
+            return out
+        data = archived[0]
+    drain = SimpleNamespace(vault=vault, manifest=files.load_manifest(vault))
+    held = apply_duplicate_tier_conflicts(
+        SimpleNamespace(drain=drain, claimed=source, orig_name=row["name"], original_sha=row["sha"], original_bytes=data),
+        existing, floors=floors, index=core.index, admit_unseen=False)
+    return {**out, "nested_propagation_error": held.propagation_error} if held.propagation_error else out
 
 
 def _fingerprint(planned: list[dict[str, Any]]) -> str:

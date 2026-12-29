@@ -24,8 +24,8 @@ from tools.publish_public import (
     phase_build,
     phase_export,
     phase_known_vulnerabilities,
+    public_alerts,
     phase_local_deploy,
-    start_vm_elf_build,
     npm_pack_smoke,
     phase_post_verify,
     phase_preflight,
@@ -306,6 +306,10 @@ def _run_initial_phases(
         ev.record("known-vulnerabilities", "OK", summary)
         verified.append(f"known vulnerabilities: {summary}")
         print(f"{_step('worktree')} known vulnerabilities: {summary}")
+        summary = public_alerts()
+        ev.record("github-alerts", "OK", summary)
+        verified.append(f"critical and high GitHub alerts: {summary}")
+        print(f"{_step('worktree')} critical and high GitHub alerts: {summary}")
     _check_acceptance_gate(args, ev, verified, phase_label="acceptance-worktree", worktree=worktree)
 
     if args.skip_tests:
@@ -494,7 +498,7 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="skip the full suite (recorded in evidence — only when the "
                              "same tag's suite already ran this session)")
     parser.add_argument("--skip-local-deploy", action="store_true",
-                        help="skip the local deploy phase (and background VM ELF build) "
+                        help="skip the local deploy phase "
                              "after post-verify succeeds; recorded in the evidence transcript")
     parser.add_argument("--accept-known-vulnerability", metavar="REASON", default=None,
                         help="proceed although a pinned dependency has a known CVE with a fix (owner's yes)")
@@ -543,7 +547,6 @@ def _build_parser() -> argparse.ArgumentParser:
 def _run_deploy_phase(
     args: argparse.Namespace,
     version: str,
-    elf_build: subprocess.Popen | None,
     ev: Evidence,
 ) -> None:
     if args.skip_local_deploy:
@@ -553,7 +556,7 @@ def _run_deploy_phase(
     # Publishing is not deploying: without this, the release is live on
     # every public channel while THIS host keeps staging the previous
     # engine into Cowork (measured: 0.20.19 survived two releases).
-    summary = phase_local_deploy(version, elf_build)
+    summary = phase_local_deploy(version)
     ev.record("deploy", "OK", summary)
     print(f"{_step('deploy')} deploy:\n{summary}")
 
@@ -577,18 +580,9 @@ def main() -> int:
     gate_fn = _make_gate_fn(args, version, ev)
     def should_run(phase: str) -> bool:
         return PHASES.index(phase) >= start_idx
-    elf_build = None
     try:
         _check_skip_tests_allowed(args, should_run)
         print(f"publish_public: {tag} — scratch at {scratch}")
-        # ~12 min under qemu, sharing nothing with anything below. Started here
-        # it overlaps the whole pipeline; the deploy phase waits for it and
-        # still hard-fails on stale stamps.
-        if not args.dry_run and not args.skip_local_deploy:
-            elf_build = start_vm_elf_build(version)
-            if elf_build is not None:
-                print("  (VM ELF build started in the background — the deploy "
-                      "phase waits for it)")
         worktree, export_dir, artifacts = _run_initial_phases(
             args, tag, denylist, ev, should_run, verified, scratch
         )
@@ -615,7 +609,7 @@ def main() -> int:
         ev.record("post-verify", "OK", summary)
         print(f"{_step('post-verify')} post-verify:\n{summary}")
 
-        _run_deploy_phase(args, version, elf_build, ev)
+        _run_deploy_phase(args, version, ev)
 
         ev.record("DONE", "OK", f"v{version} fully published and verified")
         print(f"\nDONE — transcript: {ev.path}")
@@ -631,8 +625,6 @@ def main() -> int:
         print(f"\nFAILED: {exc}\nTranscript: {ev.path}", file=sys.stderr)
         return 1
     finally:
-        if elf_build is not None and callable(getattr(elf_build, "poll", None)) and elf_build.poll() is None:
-            elf_build.terminate()
         if worktree is not None:
             _run(["git", "worktree", "remove", "--force", str(worktree)], cwd=REPO_ROOT)
         shutil.rmtree(scratch, ignore_errors=True)

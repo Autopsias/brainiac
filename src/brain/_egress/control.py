@@ -145,6 +145,15 @@ class _Env:
         self.blanked: dict[str, list[str]] = {}
         self.depth = 0
         self.resolved: dict[tuple[str, tuple[str | None, ...]], list[str]] = {}
+        self.removed: dict[str, str] = {}
+        self.fragments: dict[str, dict[str, None]] = {}
+        self.scanned: set[tuple[object, ...]] = set()
+
+    def is_new(self, *scan: object) -> bool:
+        """False when this text was read the same way before: its paths are known."""
+        new = scan not in self.scanned
+        self.scanned.add(scan)
+        return new
 
     def spend(self, paths: list[str]) -> list[str]:
         """Count ``paths``; a padded command must be refused, never outlast the hook."""
@@ -344,10 +353,18 @@ def _place(word: str, cwds: Cwds) -> list[str]:
 
 def _removed(text: str, env: _Env) -> str:
     """The part of program text that removes a directory."""
-    found = program.removing(text, env.deadline)
-    if found is None:
-        raise TooManyPaths
-    return found
+    if text not in env.removed:
+        found = program.removing(text, env.deadline)
+        if found is None:
+            raise TooManyPaths
+        env.removed[text] = found
+    return env.removed[text]
+
+
+def _fragments(text: str, env: _Env) -> dict[str, None]:
+    if text not in env.fragments:
+        env.fragments[text] = dict.fromkeys(_CODE_SPLIT_RE.split(text))
+    return env.fragments[text]
 
 
 def _code_paths(text: str, cwds: Cwds, env: _Env, removed: str) -> list[Reach]:
@@ -356,8 +373,8 @@ def _code_paths(text: str, cwds: Cwds, env: _Env, removed: str) -> list[Reach]:
     ``removed`` is the part of the text whose paths are removed.
     """
     out: list[Reach] = []
-    gone = set(_CODE_SPLIT_RE.split(removed))
-    for frag in dict.fromkeys(_CODE_SPLIT_RE.split(text)):
+    gone = _fragments(removed, env)
+    for frag in _fragments(text, env):
         if re.search(r"[/~$]", frag):
             # A bare `/` or `~` in a program is a division or a prefix, not a target.
             change = "tree" if frag in gone and re.search(r"\w", frag) else ""
@@ -815,8 +832,9 @@ def _pipeline_paths(
             for text in (*texts, heredoc_text):
                 env.check_time()
                 runs = other and (inline or text is heredoc_text)
-                removed = _removed(text, env) if runs else ""
-                out.extend(_code_paths(text, cwds, env, removed))
+                if env.is_new(text, runs, *cwds):
+                    removed = _removed(text, env) if runs else ""
+                    out.extend(_code_paths(text, cwds, env, removed))
     if env.nested and any(n in _SHELLS or n == "trap" for ns in names for n in ns):
         out.extend(_nested_paths(pipeline, calls, heredoc_text, env, env.nested))
     return out
@@ -838,6 +856,8 @@ def _nested_paths(
         texts = [text, *(piped if reads_input else ())]
         for t in dict.fromkeys(t for t in texts if t):
             env.check_time()
+            if not env.is_new("nested", t, tuple(args), *cwds):
+                continue
             found = nested(t, cwds, _merged(env.assigned, _positional(args, 0)))
             if found is None:  # not readable as shell, so any removal counts for all
                 found = _code_paths(t, cwds, env, t if _removed(t, env) else "")
@@ -950,12 +970,11 @@ def _ps_word(word: str) -> str:
 
 
 def powershell_paths(
-    segments: Sequence[tuple[Tokens, str | None]], deadline: float
+    segments: Sequence[tuple[Tokens, str | None, str]], deadline: float
 ) -> list[Reach]:
-    """Paths reached by ``(tokens, cwd)`` PowerShell segments."""
-    plain = [([(_ps_word(t), op) for t, op in toks], [c], "|") for toks, c in segments]
+    """Paths reached by ``(tokens, cwd, separator)`` PowerShell segments."""
+    plain = [([(_ps_word(t), op) for t, op in toks], [c], sep) for toks, c, sep in segments]
     env = _Env([[t for t, _ in toks] for toks, _, _ in plain], deadline)
     env.objects = True
-    # The splitter drops separators, so the command is one pipeline; code text is
-    # always read, because `[IO.File]::Delete("...")` is an ordinary expression.
+    # Code text is always read: `[IO.File]::Delete("...")` is an ordinary expression.
     return list(dict.fromkeys(_walked(plain, env, "", True)))

@@ -1,6 +1,6 @@
 {
   "name": "brainiac-install",
-  "version": "0.28.3",
+  "version": "0.29.1",
   "description": "One-command bootstrap for the Brainiac 'brain' CLI engine — installs brainiac-cli from PyPI (uv/pipx/pip), verifies it, and initializes a vault.",
   "bin": {
     "brainiac-install": "bin/cli.js"

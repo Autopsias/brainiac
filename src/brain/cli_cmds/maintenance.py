@@ -155,6 +155,21 @@ def _run_integrity(args, ctx) -> int:
         _filter_dicts(res["injection_rows"], args.max_tier)[0]
         if scan_injection else None
     )
+    # Counted BEFORE the gate, without names: an unread note whose level is
+    # unknown is withheld at every lower cap and would otherwise look clean.
+    unread = (
+        sum(r["verdict"] == "unreadable" for r in res["injection_rows"])
+        if scan_injection else None
+    )
+    withheld_unread = (unread or 0) - sum(
+        r["verdict"] == "unreadable" for r in injection or [])
+    if withheld_unread:
+        action_required.append(maint.action_required_item(
+            f"{withheld_unread} unreadable note(s) above the cap, not scanned",
+            "a note nobody scanned is not a clean note",
+            "re-run with a higher --max-tier to see which notes, then repair them",
+            "concealed-instruction scan (SEC-05)",
+        ))
     if injection:
         action_required.extend(
             maint.action_required_item(
@@ -166,6 +181,16 @@ def _run_integrity(args, ctx) -> int:
             )
             for row in injection
             if row["verdict"] == "conceal"
+        )
+        action_required.extend(
+            maint.action_required_item(
+                f"{row['id']}: unreadable note, not scanned",
+                "a note nobody scanned is not a clean note",
+                "repair the file (permission or UTF-8 encoding), then re-run integrity",
+                row["path"],
+            )
+            for row in injection
+            if row["verdict"] == "unreadable"
         )
     reads = res["read_log"]
     if reads.get("bulk_reads"):
@@ -193,6 +218,7 @@ def _run_integrity(args, ctx) -> int:
                 "near_dup_pairs": gated_pairs,
                 "egress": pair_report,
                 "injection": injection,
+                "injection_unreadable": unread,
                 "injection_coverage": res.get("injection_coverage"),
                 "read_log": reads,
                 "outcomes": outcomes,
@@ -204,7 +230,9 @@ def _run_integrity(args, ctx) -> int:
         if injection is not None:
             conceal = sum(1 for r in injection if r["verdict"] == "conceal")
             head += (f"; injection scan: {conceal} concealed, "
-                     f"{len(injection) - conceal} flagged")
+                     f"{len(injection) - conceal - (unread - withheld_unread)} flagged")
+            if unread:
+                head += f", {unread} unreadable (not scanned)"
         head += _coverage_lines(res.get("injection_coverage"))
         _emit(None, False, head + "\n" + maint.render_outcomes_markdown(outcomes))
     return 0

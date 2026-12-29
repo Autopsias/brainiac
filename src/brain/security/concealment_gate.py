@@ -242,7 +242,7 @@ COVERED_SOURCES: dict[str, tuple[str, tuple[str, ...], str]] = {
 }
 
 #: A presentational channel inside text that claimed to have none: an HTML
-#: comment, a well-formed HTML tag, an inline style attribute, a Markdown link
+#: comment, declaration, ``<?…?>`` or CDATA section, a well-formed HTML tag, an inline style attribute, a Markdown link
 #: title/target, or a Markdown reference definition. Deliberately narrow about
 #: what counts as a tag — ``Alice <alice@example.com>`` is an ordinary ``From:``
 #: header and must not read as markup, so a name must be followed by whitespace
@@ -266,9 +266,10 @@ COVERED_SOURCES: dict[str, tuple[str, tuple[str, ...], str]] = {
 #: Markdown link ``](…)`` and the reference definition ``[label]: …``. As
 #: regexes they rescanned to the end of the chunk from every ``](`` or ``[``
 #: (F55); the helper finds each in one linear pass with the same matches.
-_MARKUP = re.compile(r"<!--|-->"
-                     r"|<\s*/?[a-z][a-z0-9]*(?:\s[^<>]*)?>|style\s*=\s*[\"']",
-                     re.I)
+_MARKUP = re.compile(r"<[!?]|-->|style\s*=\s*[\"']", re.I)
+#: The start of a tag. :func:`_has_markup` looks for the ``>`` itself: a quoted
+#: value may hold a ``<``, and a regex that allows one rescans from every tag.
+_TAG_OPEN = re.compile(r"</?[a-z][a-z0-9-]*(?=[\s/>])", re.I)
 _REF_OPEN = re.compile(r"^[^\S\n]*\[", re.M)
 _REF_CLOSE = re.compile(r"\]:\s")
 
@@ -276,6 +277,9 @@ _REF_CLOSE = re.compile(r"\]:\s")
 def _has_markup(text: str) -> bool:
     """True if ``text`` carries any construct :data:`_MARKUP` documents."""
     if _MARKUP.search(text):
+        return True
+    tag = _TAG_OPEN.search(text)
+    if tag and text.rfind(">") >= tag.end():
         return True
     link = text.find("](")
     if link >= 0 and text.find(")", link + 2) >= 0:  # ``](`` then a later ``)``

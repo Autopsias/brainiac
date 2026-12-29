@@ -74,6 +74,11 @@ EXCLUDE_PREFIXES = (
     # Private CI runs pytest over tests/ (which is excluded above); never
     # export tests.yml to the public Autopsias/brainiac repo.
     ".github/workflows/tests.yml",
+    # The AWS run of the private tests goes only through the private test copy.
+    ".github/workflows/cirun.yml",
+    ".claude/cirun-targets.json",
+    "docs/aws-tests.md",
+    "tools/sync_aws_tests.py",
     # Private merge gate and release-outcome / Windows-check tooling (require private tests or release only).
     "tools/merge_gate.py",
     "tools/check_product_outcomes.py",

@@ -397,6 +397,63 @@ def held_deliverable_findings(
     return [item]
 
 
+def import_record_findings(vault: Path) -> list[dict[str, Any]]:
+    """Findings for the import record (DATA-01): waiting for evidence, blocked
+    archive entries that stop the compare, or one-time notice after a rebuild."""
+    from ..config_hostpaths import HostPathUnsafe
+    from ..ingest.import_record import blocked_archive_entries
+    from ..ingest.pipeline_files import (
+        private_record_path, read_private_record, take_unlinked_notice)
+    from .outcomes import action_required_item
+    try:
+        reason = (read_private_record(vault) or {}).get("rebuild")
+        if reason:
+            item = action_required_item(
+                f"the import record is not complete: {reason}",
+                "imports continue; a new file that can be a known one gets the highest level, "
+                "because its old level is not proved",
+                "restore the audit log or the folder raw/ from the backup, or make the named "
+                "files readable; the next import then completes the record. If that is not "
+                "possible, delete the file below: the next import accepts the record as it is",
+                str(private_record_path(vault)),
+            )
+            item["notify_key"] = "import-record-waiting"
+            return [item]
+        blocked = blocked_archive_entries(vault)
+        count = take_unlinked_notice(vault)
+    except (OSError, HostPathUnsafe):
+        return []  # the ingest report of this run already carries the error
+    findings: list[dict[str, Any]] = []
+    if blocked:
+        blocked_item = action_required_item(
+            f"{blocked} entry(ies) under raw/originals/ cannot be compared with new files "
+            "(names withheld — a folder name is a document title; open raw/originals/ to see them)",
+            "while such an entry is there, a link, special file or unlistable folder gives every "
+            "new file MNPI, and an unreadable regular file gives same-size new files MNPI, "
+            "because Brainiac cannot rule out a known original",
+            "open raw/originals/ and its subfolders, move any link or special file out without "
+            "deleting it, or make the unreadable folder or file readable; new files then get "
+            "their usual level, and files already imported keep MNPI",
+            str(vault / "raw" / "originals"),
+        )
+        blocked_item["notify_key"] = "import-record-blocked"
+        findings.append(blocked_item)
+    if count:
+        rebuilt_item = action_required_item(
+            f"the import record was rebuilt, and {count} archived original(s) have no link to a note",
+            "the record was missing or unreadable, and no signed note proves these links; "
+            "if you drop an identical file again, Brainiac compares it with raw/originals/ and "
+            "imports it at MNPI (a re-saved copy with other bytes, or a file whose kept original "
+            "was removed or changed, gets the usual level)",
+            "nothing is lost and nothing is needed now; if you drop such a file again and it "
+            "comes in at MNPI, check whether you want to lower its level",
+            str(vault / "raw" / "originals"),
+        )
+        rebuilt_item["notify_key"] = "import-record-rebuilt"
+        findings.append(rebuilt_item)
+    return findings
+
+
 def deliverable_declassification_findings(
     ingest_report: dict[str, Any], vault: Path
 ) -> list[dict[str, Any]]:

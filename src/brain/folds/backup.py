@@ -20,7 +20,6 @@ import os
 import secrets
 import shutil
 import stat
-import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -28,6 +27,7 @@ from typing import Any
 
 from .. import config, maintenance
 from .._support.vault_paths import paths_overlap
+from ..atomic_temp import write_private_json
 from ..runtime import backup as _backup
 from ..runtime import backup_enrollment as _enroll_state
 
@@ -81,23 +81,8 @@ def _load_checkpoint(vault: Path, vid: str | None) -> dict[str, Any] | None:
     return None
 
 
-def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(data, indent=2) + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
 def _save_checkpoint(vault: Path, vid: str, history: dict[str, Any]) -> None:
-    _write_json_atomic(checkpoint_path(vault), {"vault_id": vid, "history": history})
+    write_private_json(checkpoint_path(vault), {"vault_id": vid, "history": history})
 
 
 class ScheduleUnreadable(ValueError):
@@ -150,7 +135,7 @@ def _lock(vault: Path):
 
 
 def _save(vault: Path, data: dict[str, Any]) -> None:
-    _write_json_atomic(schedule_path(vault), data)
+    write_private_json(schedule_path(vault), data)
 
 
 def _save_if_current(vault: Path, data: dict[str, Any]) -> bool:

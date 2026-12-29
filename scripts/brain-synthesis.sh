@@ -28,9 +28,15 @@
 # Skip rules:   no claude CLI -> skip loudly; a workspace without a
 #               kb-curator skill -> skipped and logged, never an error.
 set -u
+# The summary files hold vault text: owner-only. Vault writes keep the caller's umask.
+VAULT_UMASK="$(umask)"
+umask 077
 
 LOG_DIR="${BRAIN_LOG_DIR:-$HOME/.brain/logs}"
 mkdir -p "$LOG_DIR"
+STATE="${BRAIN_SYNTHESIS_STATE:-$HOME/.brain/synthesis-state.json}"
+find "$LOG_DIR" -maxdepth 1 -type f -name 'synthesis-*' -exec chmod 600 {} +
+[ ! -f "$STATE" ] || [ -L "$STATE" ] || chmod 600 "$STATE"
 LOG="$LOG_DIR/synthesis-$(date +%F).log"
 REGISTRY="${BRAIN_WORKSPACES_JSON:-$HOME/.brainiac/workspaces.json}"
 CLAUDE_BIN="${BRAIN_CLAUDE_BIN:-$(command -v claude || echo "$HOME/.local/bin/claude")}"
@@ -712,11 +718,11 @@ PY
       # UPD-01 authorization under the single writer lock before signing).
       while IFS=$'\t' read -r REL STAGED_FILE <&3; do
         [ -n "$REL" ] || continue
-        if BRAIN_VAULT="$VAULT" BRAIN_ROLE=host "$BRAIN_BIN" write "$REL" \
+        if (umask "$VAULT_UMASK"; BRAIN_VAULT="$VAULT" BRAIN_ROLE=host "$BRAIN_BIN" write "$REL" \
              --untrusted-author \
              --context-manifest "$CONTEXT_MANIFEST" \
              --reason "weekly synthesis bounded proposal: validated and signed on host" \
-             >>"$LOG" 2>&1 < "$STAGED_FILE"; then
+             >>"$LOG" 2>&1 < "$STAGED_FILE"); then
           SIGNED=$((SIGNED + 1))
         else
           SIGN_FAIL=$((SIGN_FAIL + 1))
@@ -827,7 +833,7 @@ PY
   # Publish when the run succeeded OR when the host just signed something:
   # a signed note that is not indexed is not retrievable.
   if [ "$RC" -eq 0 ] || [ "${SIGNED:-0}" -ne 0 ]; then
-    SYNC_OUT="$(BRAIN_VAULT="$VAULT" BRAIN_ROLE=host "$BRAIN_BIN" sync --publish 2>&1)"
+    SYNC_OUT="$(umask "$VAULT_UMASK"; BRAIN_VAULT="$VAULT" BRAIN_ROLE=host "$BRAIN_BIN" sync --publish 2>&1)"
     SYNC_RC=$?
     printf '%s\n' "$SYNC_OUT" >>"$LOG"
     if [ "$SYNC_RC" -ne 0 ]; then
@@ -919,7 +925,6 @@ except Exception:
 PY
 
   # Heartbeat (WATCHDOG-01) + OBS-04 metering + validated action_required.
-  STATE="${BRAIN_SYNTHESIS_STATE:-$HOME/.brain/synthesis-state.json}"
   mkdir -p "$(dirname "$STATE")" 2>>"$LOG" || true
   python3 - "$STATE" "$VAULT" "$RC" "$OUT_JSON" "$OUTCOME" "$ACTIONS_JSON" <<'PY'
 import json, sys, datetime

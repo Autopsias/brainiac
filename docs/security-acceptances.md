@@ -41,7 +41,8 @@ here reflects the state at s11 — s12 is the session that reconciles it.
   reference corpus, with a per-document `full`/`unknown`/`incomplete` coverage
   attestation derived from what the walker actually read.
 - **M-4** (s07) — the Cowork sandbox bootstrap refuses to run without a
-  matching `SHA256SUMS` file; the plugin marketplace ref is pinned to a tag
+  matching `SHA256SUMS` file (gone since 2026-12-27 with the compiled program that the
+  file covered; it never covered the engine source); the plugin marketplace ref is pinned to a tag
   (`v0.20.35`) instead of a moving branch.
 - **M-5** (s11, this session) — the vendor posture register said all three AI
   vendors were unverified and should run only against a projected workspace;
@@ -580,7 +581,10 @@ owner-gated.**
    hooks that way. That is a floor and nothing more. These still get through:
    - a path an interpreter computes (Perl, Node, `awk`, a Python heredoc), an archive
      unpacked over the directory, or a helper script or shell alias that writes it;
-   - an output path inside a `curl -K` or `wget --config` options file or its standard input;
+   - an output path inside a `curl -K` or `wget --config` options file or its standard input,
+     and one that `curl` puts together from the URL (`#1#2`) or from its own variables
+     (`{{name}}`): the guard judges the common forms, not the values. `curl` and `wget` have
+     more spellings than a list can hold, so no further ones are added (2026-12-27);
    - `cd $X && rm -rf .claude`, because Bash goes to the home directory when `X` is unset;
    - a whole directory behind a variable nobody can read before the command runs
      (`rm -rf $X/.claude`). It is allowed on purpose, because every project has a
@@ -593,6 +597,24 @@ owner-gated.**
      a repository that tracks the guard;
    - a write to the engine that the `.engine` pin names, which has the same effect as
      a write to the pin.
+
+   Since 2026-12-27 (GUARD-01) four kinds of harmless command pass. Each rule reads one narrow
+   shape of the whole command, and what is outside it is still refused although it is often
+   harmless:
+   - `D="$HOME/.claude backup"; rm -rf "$D/"`: only plain assignments and then only `rm`
+     commands, with plain text in the values and in the words. The guard puts the values in
+     place and judges the result. A name in capitals (`DIR`) does not count;
+   - `find ~/.claude -name '*.log' -mtime +$days -delete`: only one `find` that runs no program,
+     after assignments of digits or none. A value from outside the command that is not digits
+     is seen only when the hook has the same environment;
+   - `find . -ipath '*/cache/*.tmp' -delete`: only the plain end of the pattern counts, so
+     `-ipath '*/cache/*'` still counts as every file. A root that is a link whose own name has
+     that end is not followed, as with `-name`. A `-name`, `-path` or `-ipath` pattern such as
+     `.`, `*.` or `*..` counts as every file, because the start folder can be typed so. A
+     pattern with a last `/` or with `\.` is not covered, as before;
+   - `Get-ChildItem ~/.claude; Get-ChildItem build | Remove-Item`: the pipelines are judged one
+     by one only when each is a plain listing that is sorted, selected from or removed, with no
+     option but `-Recurse`, `-Force`, `-File` and `-Directory`, and no drive or quote.
 
    An edit of `~/.claude/settings.json`, which
    registers the hook, is not covered either. The real boundary is structural — a `PreToolUse` hook runs as the
@@ -1314,32 +1336,38 @@ the running binary differs.
 
 ## A-16 · Python 3.10 keeps Pillow 12.3.0 and filelock 4.1.0
 
-**Raised as:** 47 open Dependabot alerts on the public repo, shown by the
-v0.20.48 push on 2026-10-28 (5 critical, 24 high, 16 moderate, 2 low). Every
-one is against `uv.lock`: 40 for Pillow (fixed in 13.0.0) and 7 for filelock
-(fixed in 4.2.1).
+**Raised as:** open Dependabot alerts on the public repo, against `uv.lock`.
+Counted on 2026-12-28: 46 open (1 critical, 4 high, 16 moderate, 25 low). This
+entry covers 42 of them: 38 for filelock (fixes in 4.2.1, 4.2.12 or 4.3.0) and
+4 for Pillow (3 fixed in 13.0.0, and alert 138 with no fixed version). The
+other 4 are orjson; A-22 covers 3 of them. The first count,
+on 2026-10-28, was 47.
 
-**Ruling:** the owner's, 2026-10-28 — accept and dismiss the alerts with this
-reason, rather than drop Python 3.10.
+**Ruling:** the owner's, 2026-10-28: accept, rather than drop Python 3.10.
+Renewed on 2026-12-28, until 2027-03-31:
+- the filelock and Pillow faults on Python 3.10;
+- Pillow alert 138, for every Python version.
 
 **Why 3.10 cannot go.** `uv.lock` resolves Pillow 12.3.0 and filelock 4.1.0
 ONLY under `python_full_version < '3.11'`; every 3.11+ install gets Pillow
-13.0.0 and filelock 4.2.4. Neither fixed release supports 3.10, and the one
-consumer of 3.10 is the Cowork VM: its Python is Cowork's, not ours, the VM
-binary is built on `python:3.10-slim` (`tools/build_brain_binary_linux.sh`),
-and its vendored wheels must be cp310/abi3. Dropping 3.10 would stop the next
-release from building the Cowork leg at all.
+13.0.0 and filelock 4.6.1. No fixed release supports 3.10. The Cowork VM runs
+3.10: its Python is Cowork's, not ours, and its vendored wheels must be
+cp310/abi3. Dropping 3.10 would leave the Cowork leg without an engine that
+can run.
 
-**Why the residual is small on that leg.**
-- Pillow parses images only during ingest, and `ingest` is not in
-  `cli.VM_ALLOWED`, so the VM never reaches that code.
-- filelock arrives through `huggingface-hub`. All six of its advisories need a
-  SECOND local user to plant a file, symlink or rename beside the lock; the
-  Cowork VM is a single-user sandbox.
+**What bounds it.**
+- `ingest` is not in `cli.VM_ALLOWED`. But the host's Python imports the files
+  that Cowork puts in the shared folder, so a host on Python 3.10 parses them
+  with Pillow 12.3.0. That host case is inside this acceptance.
+- A library that Brainiac uses, `huggingface-hub`, calls filelock. Most of the
+  filelock faults need another user, or write access to the lock folder. Some
+  do not (alert 121).
+- Pillow alert 138: a crafted image can crash the program through `ImageMath`.
+  No use of `ImageMath` was found in our code (libraries not checked).
 
-**What would reopen it:** Cowork moving its VM to Python 3.11+, a fixed
-Pillow or filelock release for 3.10, or `ingest` (or any image parsing)
-joining `VM_ALLOWED`.
+**What would reopen it:** 2027-03-31; Cowork moving its VM to Python 3.11+; a
+fixed Pillow or filelock release for 3.10; a fixed release for alert 138; or
+`ingest` (or any image parsing) joining `VM_ALLOWED`.
 
 ---
 
@@ -1479,6 +1507,173 @@ once. It adds a signed store and a new verb for no new capability.
 
 **What would reopen it:** a record, off the mount, of who delivered a file into
 `inbox/`; or a second route that retires a note without the owner's answer.
+
+---
+
+## A-21 · A rebuilt import record does not know every file
+
+**Decision (DATA-01, 2026-12-27; tightened 2026-12-28).** The import record connects the hash of each
+imported original to its note, so a file that is dropped again keeps its level.
+`.brain/ingest-manifest.json` is on the mount, where a Cowork session can change
+it. The host keeps a private copy in the host index folder
+(`import-record-*.json`), and for the same hash the private entry wins. When there is
+no private copy and the shared record is missing or unreadable (a restore on a
+new Mac: the backup leaves `.brain/` out), the host makes the record again once
+from `raw/originals/` and the signed raw notes. It then tells the owner once how
+many originals have no link.
+
+Because an unlinked original can still sit in `raw/originals/` after a rebuild or
+when an entry is lost from a complete or absent record, `waiting_floor` compares
+each unknown file (on both the drop zone and the transcript route) against
+`raw/originals/`. An identical file with no entry is imported at `MNPI`, with a
+fixed reason sentence (no file name) in its drop-zone warning and signed audit
+entry (transcripts record it in the signed audit entry only); unrelated files
+keep their usual level.
+
+**Residual risk and limits left.** An identical file whose entry was lost now
+gets `MNPI` instead of its old lower-or-default level (including transcripts,
+originals that shared a note, originals whose note changed after signing, and
+re-imports after a rebuild). The limits that remain are:
+
+- **Removed or changed original:** if the kept original in `raw/originals/` was
+  removed or its bytes were changed, the compare cannot match it and the file
+  gets the usual level;
+- **Re-saved copy with other bytes:** a file re-saved with different bytes does
+  not match the archived original's hash and gets the usual level;
+- **Uncomparable archive entry or unreadable same-size original:** a linked
+  folder, an unlistable folder, or a non-regular entry under `raw/originals/`
+  raises every new file to `MNPI`, and an unreadable regular original raises
+  same-size new files to `MNPI`. When the record is not waiting,
+  `import_record_findings` emits one `import-record-blocked` banner naming only
+  the count and `raw/originals/` (never entry names); while the record is
+  waiting, `import-record-waiting` is shown instead and `import-record-blocked`
+  is suppressed;
+- **Per-file archive walk cost:** each new file walks `raw/originals/` under the
+  hourly job's writer lock. Measured on a throwaway vault with 3,255 archived
+  originals (2026-12-28, 3 runs each, 1-min load 13.0–20.4): a single import
+  added 0.55 s median (1.27 s to 1.83 s), and a 100-file batch added 94.2 s
+  median (114.1 s to 208.3 s), or 0.94 s per file.
+
+**Safe-side `MNPI` cases.** On a same-day retry after a failed first write, the
+compare passes over this claim's own archive path (`raw/originals/<today>-<stem>/<name>`)
+only when neither `raw/<slug>.md` nor `raw/<slug>-<ext>.md` exists and a verified
+audit log exists on disk with no completed write or delete for either candidate
+id. For a second read of an empty scan (`EXTRACT_RETRY`), it passes over the one
+original that the verified signed log connects to the manifest's note, so an
+unsignedly modified scan note raises the retry to `MNPI`. These cases stay `MNPI`
+on the safe side:
+
+- a failed first write when the audit log is absent or cannot be verified;
+- a retry on a later day;
+- a second format (`memo.txt` beside a kept `memo.md`) whose first try failed;
+- a failed `memo.txt` when a file of the same day named `memo-txt` already has
+  the note that would be its second-format id;
+- a second try after the note was written (it can raise that note);
+- a refused file (`note_id_collision`) dropped again under another name;
+- a returned file that got a numbered name (`memo.1.txt`) because another file
+  took its name in the inbox;
+- a lost entry of a ZIP or email file, which also raises its members.
+
+Nothing about a transcript starts a wait: not a lost note, not a lost text and not a lost
+recording. Its link cannot be made in any case. A note under `raw/` that began as a draft
+does not start one either, and never gets a link: its `origin` is only what the draft says.
+
+**An older import, and a file that replaced its original.** An older release signed the
+name of the original, but no hash and no size. Two signed facts can still show the change,
+and each of them starts a wait:
+
+- a second import signed the same name. An import never replaces a file, so the first
+  original was lost before;
+- the original is a text file (`.txt`, `.md`, `.csv`) and its words are not those of its
+  signed note. The note is a copy of these words, plus the links that Brainiac adds.
+
+For another format (PDF, Word, web page), or when the note is lost or was changed, there is
+no such evidence, and the file at the place is accepted. A later release can read these
+formats differently, so other words in the note prove nothing. The time of the file proves
+nothing: a restore can give each file a new time, and a vault that was restored in this way
+would wait for ever. A known file is then imported as a new one only when all of this is true:
+
+1. a release before this one imported it, and it is not a text file with an unchanged note;
+2. there is no private copy, and the shared record is missing or not usable;
+3. something other than Brainiac put another readable file at the place of the original;
+4. the owner drops the file again.
+
+Also then, the cross-tier guard compares its text with all the indexed notes and raises it to
+the level of its old note. It does not compare a text below 1,024 bytes. Each import from this
+release on signs the hash of its original, so the list of such files does not grow. Measured
+on the reference vault on 2026-12-27: 2,879 older imports, no name signed twice, and all of
+the 863 text files that have an unchanged note have the words of that note.
+
+A shared record that was shortened, but still readable, before the first run is
+copied as it is: nothing shows that links are missing. A link that a Cowork
+session adds for an unknown hash is still accepted, and the next save copies it
+to the private record. It can make a new file read as a duplicate; it cannot
+change the entry of a known file.
+
+**The rebuild completes only when it can account for each imported note.** "Cannot be
+read" and "partly missing" never count as "absent". The signed log names the archived
+original of each import and its sha256, so an original that is lost or replaced is seen
+also when its note is lost too. A name alone is no proof when the log has a hash.
+The rebuild waits, and tries again at each import, while one of these is true: the audit
+log is missing, is not verified or does not know an imported note; an imported note that the
+log names is missing; an original that a note or the log names is missing, cannot be read,
+is shown not to be the imported one, or is a link; a note or a folder under `raw/`
+cannot be read; or the shared record is there but cannot be read. Imports continue during the wait:
+
+- when each original is proved to be in the archive, a new file is compared with all of
+  them. The same bytes come back at `MNPI`, as a second note, or stay known when the
+  link is proved. All other files get their usual level;
+- when an original is not proved, a file cannot be compared, or the audit log cannot show
+  that all originals are there, each new file can be a known one. All files get `MNPI`.
+
+No run writes over a record. A save moves the old shared file first, and deletes it only
+when the moved bytes are readable and each of their entries is in the new record. Else it
+keeps that file beside the new one (`ingest-manifest.unusable-*`; for the private copy
+`import-record-*.damaged`). While the rebuild waits, a shared record that only cannot be
+read stays in its place.
+
+**How the owner ends a wait.** Restore the audit log or `raw/` from the backup, or make the
+files readable; the next import completes the record. The notes that were imported during the
+wait do not prevent this, although a restored log does not know them.
+
+When the evidence is lost for good, delete the private file that the alert names. This is also
+the only end for an imported note that somebody moved out of `raw/` without a signed delete.
+The next import then accepts the shared record as it is (when that file is the one that cannot
+be read, move it away first, and the rebuild runs without it); an identical file without a link
+in it still gets `MNPI` via the `raw/originals/` compare, while a file whose kept original was
+removed or changed is imported as a new file. A private copy that is there but cannot be read
+stops the import with an error that names the file: make it readable, or delete it.
+
+**What would reopen it:** a signed field that names the archived text of a
+transcript, or a backup that includes the import record.
+
+---
+
+## A-22 · orjson 3.13.0 stays in the lock file, for a test tool only
+
+**Raised as:** three open Dependabot alerts on the public repo, against
+`uv.lock`: 137 (critical, GHSA-x24x-6cph-g679), 136 (high, GHSA-8w9h-qcf8-jg86)
+and 134 (high, GHSA-gxwc-9pfr-x84p).
+
+**Ruling:** the owner's, 2026-12-29: accept these three alerts until 2027-03-31.
+An older text of A-16 named a ruling of 2026-12-25; no record of it was found in
+this repo, so this entry is the ruling.
+
+**Why it cannot be repaired now.** 3.13.0 is the newest release, and no advisory
+names a fixed version (both checked on 2026-12-29).
+
+**What bounds it.** In `uv.lock` only `ranx` needs orjson, and only the optional
+`eval` extra needs `ranx`. `requirements.lock` has neither, so an installed copy
+does not get orjson. One file imports `ranx` (`eval/harness.py`, the search
+quality test), and no file imports orjson.
+`packaging/dependency-manifest.json` and `packaging/sbom.cdx.json` also name
+orjson (3.11.9): they record the build environment, not an installation.
+
+**Not covered:** alert 135 (medium, GHSA-xx49-6mph-j9xm), also orjson with no
+fixed version. The owner was not asked about it.
+
+**What would reopen it:** 2027-03-31; a fixed orjson release; orjson in
+`requirements.lock`; or an import of orjson or `ranx` in `src/`.
 
 ---
 

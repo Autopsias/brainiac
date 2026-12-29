@@ -61,9 +61,11 @@ document.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any
 
 from ..classification import TIERS, normalize as tier_of, rank as tier_rank
+from ..notes import note_from_text, read_note_text_safe
 from .._support.family_floor import _floor_bytes as _floor_bytes
 from .crosstier import (
     CROSS_TIER_CANDIDATE,
@@ -79,6 +81,7 @@ from .crosstier import (
 from .source_types import (
     link_coverage_exclusion,
 )
+from .tier_conflicts import effective_tier_for
 
 DISABLED_ENV = "BRAIN_INGEST_TIER_GUARD_DISABLED"
 #: Raise only on the DECIDED leg (5-word-shingle), leaving the undecided band
@@ -183,12 +186,35 @@ class CrossTierGuard:
         except Exception as exc:  # noqa: BLE001 — a missing/!built index is not a crash
             self._error = f"{type(exc).__name__}: {exc}"
             return None
-        docs = self._build_docs(rows, floor)
+        docs = self._build_docs([*rows, *self._not_indexed({str(r[3]) for r in rows})], floor)
         if not docs:
             self._error = _NO_CORPUS_ERROR
             return None
         self._docs = docs
         return docs
+
+    def _not_indexed(self, known: set[str]) -> list[tuple]:
+        """The raw notes that an earlier run wrote and no sync has indexed yet, as corpus rows. Without
+        them a second run within the hour admitted a near copy of an MNPI note at ``Internal``.
+        The signature is not checked, so a row is named by its PATH, never by the id that the file
+        claims: a file with the id of an MNPI note would otherwise replace the words of that note."""
+        if self._vault is None:
+            return []
+        vault, rows = Path(self._vault), []
+        real = (vault / "raw").resolve()  # the index holds absolute paths, in the spelling of its sync
+        for path in sorted((vault / "raw").glob("*.md")):
+            rel = f"raw/{path.name}"
+            if known & {rel, path.as_posix(), (real / path.name).as_posix()}:
+                continue
+            if (text := read_note_text_safe(path, vault)) is None:
+                continue
+            if (note := note_from_text(text, path, vault)) is None:
+                continue
+            tier = effective_tier_for(vault, note_id=note.id, rel_path=rel, zone=note.zone,
+                                      base_tier=note.meta.get("classification"))
+            rows.append((rel, tier, note.zone, rel, note.meta.get("is_latest_version"), note.body))
+            self._tokens[rel] = _ct_tokens(note.body or "")
+        return rows
 
     def _build_docs(self, rows: list, floor: int) -> list[tuple[str, int, frozenset[int]]]:
         """Comparable corpus rows as ``(id, tier_rank, sketch)``, plus the

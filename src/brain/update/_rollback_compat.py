@@ -182,9 +182,23 @@ def check_rollback_compatibility(brainiac_home: Path, journal: dict[str, Any]) -
     return {"compatible": True, "reason_code": "ok_compatible", "reason": ""}
 
 
+def env_is_restored(journal: dict[str, Any]) -> bool:
+    """True when the kept environment is back in its place, also when a crash came before the journal said so:
+    then the journal names the move that had started, and the environment has the digest of the kept copy."""
+    if journal.get("phase") == "env_restored" or journal.get("env_restored") is True:
+        return True
+    if not isinstance(journal.get("moving_back"), str):
+        return False
+    env_dir, digest = journal.get("env_dir"), journal.get("snapshot_digest")
+    if not all(isinstance(v, str) and v for v in (env_dir, digest)):
+        return False
+    actual = _hash_snapshot_tree(Path(str(env_dir)))
+    return actual is not None and hmac.compare_digest(actual, str(digest))
+
+
 def pre_full_rollback_hold(brainiac_home: Path, journal: dict[str, Any]) -> dict[str, Any] | None:
     """Block workspace+engine rollback before any workspace mutation when snapshot is incompatible."""
-    if journal.get("phase") == "env_restored" or journal.get("env_restored") is True:
+    if env_is_restored(journal):
         return None
     compat = check_rollback_compatibility(brainiac_home, journal)
     if compat.get("compatible") is True:
@@ -209,7 +223,7 @@ def pre_pending_rollback_hold(
     if journal is None:
         reason = "the switch journal cannot be read; holding rollback before modifying workspace"
         code = "corrupt_journal_held"
-    elif journal.get("phase") == "env_restored" or journal.get("env_restored") is True:
+    elif env_is_restored(journal):
         return None
     else:
         compat = check_rollback_compatibility(brainiac_home, journal)

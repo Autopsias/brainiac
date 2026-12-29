@@ -97,6 +97,7 @@ automatic; there is no operator ritual.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -389,6 +390,84 @@ def _vault_relative(vault: Path, rel_path: str) -> str:
         "target")
 
 
+def _last_signed(core: Any, key: str) -> str | None:
+    """The content hash of the newest signed write at ``key``, also when that write
+    reported a failure. ``None`` when the chain never signed content there, or signed
+    its delete; ``"unknown"`` when an entry without a hash follows one with a hash.
+
+    ``latest_signed_hashes`` forgets a path after a failed write, so a note with an
+    earlier signature would look like one that never had any."""
+    from ..index_stages.sync import _chain_key
+
+    newest, vault = None, Path(core.vault)
+    for line in core.audit._lines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        path = row.get("path") if isinstance(row, dict) else None
+        if not isinstance(path, str):
+            continue
+        # Some old entries hold the full path of the same note.
+        if path != key and not (os.path.isabs(path) and _chain_key(path, vault) == key):
+            continue
+        if row.get("verb") in ("write", "ingest", "bind"):
+            newest = row.get("content_sha256") or (newest and "unknown")
+        elif row.get("verb") == "delete":
+            newest = None
+    return newest
+
+
+def signature_gap(core: Any, rel: str, text: str, becomes: str = "") -> str:
+    """``""`` when a new signature is safe, ``"first"`` when the chain has no signed
+    content to compare, ``"changed"`` in every other case.
+
+    ONE rule for every history: only the newest signed content N counts, whether its
+    write succeeded, failed or never reported. It is safe when ``text`` is N, when the
+    write only signs N again (``becomes``: the retry of a failed write), or when the
+    owner ruled on the change from N to ``text``. A failed write does not say if its
+    bytes landed, so an older signed version can be a rollback and never passes."""
+    from ..auditing.drift import load_drift_dispositions, match_disposition
+    from ..index_stages.sync import _chain_key
+    from ..notes import sha256_text
+
+    vault = Path(core.vault)
+    key = _chain_key(str(vault / rel), vault)
+    newest = _last_signed(core, key)
+    if newest is None:
+        return "first"
+    actual = sha256_text(text)
+    if newest in (actual, sha256_text(becomes)):
+        return ""
+    ruling = match_disposition({"path": key, "issue": "content_drift", "actual_sha256": actual},
+                               load_drift_dispositions(vault))
+    return "" if ruling and ruling.get("expected_sha256") == newest else "changed"
+
+
+def sign_reason(core: Any, rel: str, old: str, new: str, reason: str) -> str:
+    """The audit reason for signing ``new`` over the EXISTING note ``rel``, or a refusal.
+
+    Both writers of an existing note call this right before ``write_note``:
+    ``audited_write`` (every repair and accepted raise) and
+    ``interview_apply.append_section`` (every interview edit). ``old`` is the text on
+    disk with its own line endings, because the chain hashes bytes. A changed note
+    raises: signing any edit of it would also sign the change that nobody checked.
+
+    shortcut: a note without a signed version is signed, and its audit entry says so.
+    Refusing would leave an exposed copy at its LOWER level; refuse once such notes have
+    another way to get signed."""
+    gap = signature_gap(core, rel, old, new)
+    if gap == "changed":
+        raise ValueError(
+            f"{rel} changed after its last signature, or its last write failed, so this "
+            "would sign text that nobody checked — check the text, save it with "
+            "`brain write`, then try again")
+    if gap == "first" and new != old:   # a repair that signs `old` as it is names its origin
+        return (f"{reason}; the audit log holds no signed content of this note, so this is "
+                "the first signature and no earlier version could be compared")
+    return reason
+
+
 def audited_write(
     core: Any, rel_path: str, new_text: str, reason: str, *, write_class: str,
 ) -> dict[str, Any]:
@@ -398,7 +477,8 @@ def audited_write(
     reversibility invariant forbids: creating a path (so nothing is moved or
     renamed into place), changing the body, lowering a classification, or
     touching a supersession key. It never deletes, moves or renames — those
-    verbs do not appear in this module at all.
+    verbs do not appear in this module at all. Nor does it sign over a note that
+    changed after its last signature (:func:`sign_reason`).
 
     And it refuses to be REDIRECTED. See the module docstring: a one-time
     symlink check races ``write_note``'s second resolve, so the pre-image is
@@ -427,7 +507,8 @@ def audited_write(
         raise ReversibilityError(
             f"{rel_path}: the file changed since it was matched to the audit "
             "chain — refusing to sign bytes that were not checked")
-    result = core.write_note(rel_path, new_text, reason=reason)
+    result = core.write_note(
+        rel_path, new_text, reason=sign_reason(core, rel_path, old_text, new_text, reason))
     _confirm_written(vault, rel_path, new_text, before)
     return result
 

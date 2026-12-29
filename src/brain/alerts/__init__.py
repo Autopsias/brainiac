@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import config as _config
+from .._support.needs_you import needs_you
 from . import care as care
 from ._common import (
     CURRENT_FINDINGS_FILE as CURRENT_FINDINGS_FILE,
@@ -453,7 +454,8 @@ def exceptions_alerts(
     # it cannot in a sandbox, where `--text` prints the page instead.
     return [_alert(
         "exceptions",
-        f"{count} thing(s) need you — run `brain exceptions --open` "
+        f"{needs_you(f'{count} thing(s) need you', count, summary.get('decisions'))}"
+        " — run `brain exceptions --open` "
         f"(or --text), or read {page}", name)]
 
 

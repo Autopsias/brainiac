@@ -1,8 +1,10 @@
 """Health-report collection sections."""
 from __future__ import annotations
 
+import json
 import logging
 import datetime
+import time
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +12,10 @@ from . import brief as brief_mod
 from .. import doctor as brain_doctor
 from .. import invariants as inv
 from .. import maintenance as maint
+from .._support.regular_file import read_regular_text
 from ..alerts import care as care_mod
+from ..atomic_temp import write_bytes_durable
+from ..doctor.kept import kept_path, last_drop
 from ..maintenance import care_log as clog
 from ..maintenance.healthlog import _read_log
 from .healthreport_common import (
@@ -40,13 +45,57 @@ def _read_trend_rows(vault: Path, *, limit: int = TREND_ROWS) -> list[dict[str, 
     return list(reversed(rows))[:limit]
 
 
-def _health_report_doctor() -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
-    doctor_report: dict[str, Any]
+#: A full check with no fault serves the hourly reports of at most this long.
+DOCTOR_KEEP_SECONDS = 6 * 3600
+
+
+def _kept_doctor_report(path: Path, key: dict[str, str]) -> dict[str, Any] | None:
     try:
-        doctor_report = brain_doctor.run_doctor()
+        kept = json.loads(read_regular_text(path))
+        if kept["key"] == key and 0 <= time.time() - kept["checked_epoch"] <= DOCTOR_KEEP_SECONDS:
+            return {**kept["report"], "checked_epoch": kept["checked_epoch"]}
+    except Exception:  # noqa: BLE001 — no usable kept result: the caller runs the full check
+        return None
+    return None
+
+
+def _doctor_report(core: Any) -> dict[str, Any]:
+    """The last full check with no fault, or a new one."""
+    from .. import __version__ as engine_version
+
+    vault = Path(core.vault)
+    key = {"engine_version": engine_version, "vault": str(vault)}
+    path: Path | None = None
+    try:
+        path = kept_path(vault)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        key["last_drop"] = last_drop()  # before the check: a drop during it makes its result unusable
+        kept = _kept_doctor_report(path, key)
+        if kept is not None:
+            return kept
+        path.unlink(missing_ok=True)  # a fault found now must not leave an older good result
+    except Exception as exc:  # noqa: BLE001 — logs a warning and runs the full check
+        logging.getLogger(__name__).warning("health report: no kept doctor result: %s", exc)
+        path = None
+    checked = time.time()
+    try:
+        report = brain_doctor.run_doctor()
     except Exception as exc:  # noqa: BLE001 — doctor failing must not sink the report
-        doctor_report = {"ok": False, "rows": [], "stale_count": None,
-                         "error": f"{type(exc).__name__}: {exc}"}
+        return {"ok": False, "rows": [], "stale_count": None, "checked_epoch": checked,
+                "error": f"{type(exc).__name__}: {exc}"}
+    if path is not None and report.get("ok") is True and report.get("rows") and not report.get("error"):
+        try:
+            write_bytes_durable(path, json.dumps(
+                {"key": key, "checked_epoch": checked, "report": report}).encode("utf-8"))
+        except Exception as exc:  # noqa: BLE001 — logs a warning; the next report runs the full check
+            logging.getLogger(__name__).warning("health report: doctor result not kept: %s", exc)
+    return {**report, "checked_epoch": checked}
+
+
+def _health_report_doctor(
+    core: Any,
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    doctor_report = _doctor_report(core)
     doctor_rows = doctor_report.get("rows") or []
     doctor_gating = [
         row for row in doctor_rows
@@ -177,7 +226,7 @@ def collect_health_report_data(
         logging.getLogger(__name__).warning("health report: maintain state unreadable; using empty state: %s", exc)
         state = {}
     escalation = maint.maintain_escalation(state, report_date)
-    doctor_report, doctor_gating, doctor_informational = _health_report_doctor()
+    doctor_report, doctor_gating, doctor_informational = _health_report_doctor(core)
     bhome = clog.resolve_brainiac_home()
     update_check = care_mod.update_check_summary(bhome)
     try:
@@ -205,7 +254,9 @@ def collect_health_report_data(
         "update_check": update_check,
         "escalation": escalation,
         "doctor": {"ok": doctor_report.get("ok"), "stale_count": doctor_report.get("stale_count"),
-                    "error": doctor_report.get("error")},
+                    "error": doctor_report.get("error"),
+                    "checked_at": datetime.datetime.fromtimestamp(
+                        doctor_report["checked_epoch"]).isoformat(timespec="seconds")},
         "state": state,
         "status": status,
         "trend": trend_rows,

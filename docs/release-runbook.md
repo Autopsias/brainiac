@@ -47,16 +47,6 @@ target version already has a section), and runs `tools/package_clients.py` to
 propagate the version into all three `plugin.json` + `SKILL_VERSION` stamps +
 `dist/COMPAT`.
 
-It does **not** build the Cowork VM Linux binaries. That build takes ~12
-minutes (the x86_64 arch runs under qemu emulation) and used to block the bump
-before the release pipeline had even started, after which the pipeline checked
-the same stamps again at the end. `tools/publish_public.py` now starts it in
-the background at its first phase and hard-fails in the deploy phase if the
-stamps still lag. **If you bump WITHOUT publishing**, run
-`tools/build_brain_binary_linux.sh` yourself — otherwise `brain doctor`'s
-staged-VM-binary row and the session-start `staging:stale` alert will report
-the workspaces as stale, which is the intended visible outcome, not a bug.
-
 If the SSOT is **already** at the target version (e.g. a prior session already
 ran `release.py set`), `release.py` refuses with "pyproject.toml is already at
 X.Y.Z" — that's expected; in that case just verify the CHANGELOG already has

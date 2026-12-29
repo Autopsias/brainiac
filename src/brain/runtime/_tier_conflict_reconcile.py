@@ -17,7 +17,7 @@ from typing import Any
 
 from .. import classification as cls
 from .. import config
-from ..atomic_temp import atomic_temp_path
+from ..atomic_temp import write_private_json
 
 CONFLICT_LEDGER_NAME = "tier-conflicts.json"
 CONFLICT_JOURNAL_NAME = "tier-conflicts.journal.json"
@@ -85,17 +85,7 @@ def _read_json_safe(path: Path) -> dict[str, Any] | None:
 def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
     if path.is_symlink():
         raise TierConflictStoreError(f"refusing symlinked conflict store: {path}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(payload, sort_keys=True, indent=2) + "\n"
-    tmp = atomic_temp_path(path)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        with os.fdopen(os.open(tmp, flags, config.SECURE_FILE_MODE), "w", encoding="utf-8") as fh:
-            fh.write(text)
-        config.secure_file_permissions(tmp)
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    write_private_json(path, payload, sort_keys=True)
 
 
 def _validate_complete_containers(raw_complete: Any, path: Path) -> dict[str, dict[str, Any]]:

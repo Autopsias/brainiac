@@ -51,6 +51,9 @@ resistance.
 
 ### 1 · Preflight
 
+**Before anything else, read the open follow-ups** (`python3 ~/.claude/scripts/followup.py list`).
+An open item that says "no release before the owner decides" stops the release.
+
 **Run these four assertions FIRST — each one cost a failed run on 2026-08-16.**
 
 ```
@@ -181,7 +184,10 @@ builds the exact files and runs `clean_install`, `previous_version_upgrade` and
 writes the approval that step 5 needs. NEVER write these scripts by hand.
 
 **Name in the card every CVE that the `known vulnerabilities` line of the dry run
-lists.** One with a fix stops the run; `--accept-known-vulnerability` needs the owner's yes.
+lists, and each alert of its `critical and high GitHub alerts` line.** Say for each whether
+an installed copy contains the package. A CVE with a fix stops the run;
+`--accept-known-vulnerability` needs the owner's yes. *Why:* the 0.28.3 card left out a
+critical orjson alert, and the owner read about it after the release was public.
 
 **Say what `public-git` now also does.** Pushing the tag fires both
 `pypi-publish.yml` (`brainiac-cli` on PyPI) and `npm-publish.yml`
@@ -294,13 +300,17 @@ behind for a day because only the public half had been done).
 
 | Surface | Refresh | Verify it actually moved |
 |---|---|---|
-| Host engine + CLI plugins | `brain update --engine-src <verified checkout>` | `brain --version`; doctor "Host engine venv" row |
-| Staged Cowork workspace (engine, model, skills, **ELF binaries**, vendor, AGENTS.md, prompt) | same `brain update` run | doctor rows: "Staged workspace", "Staged skill bundles", "Staged VM binary" |
+| Host engine + CLI plugins | the pipeline's own deploy phase (below) | `brain --version`; doctor "Host engine venv" row |
+| Staged Cowork workspace (engine, model, skills, vendor, AGENTS.md, prompt) | same deploy phase | doctor rows: "Staged workspace", "Staged skill bundles" |
 | Cowork plugin store | **no manual step for engine/skill-body updates** (guides load from the engine since v0.25.1); manual refresh inside Cowork only if a cached trigger `name`/`description` changes | full `brain doctor --json` (never truncate with `head`) — check `Desktop/Cowork plugin store` rows |
 | Cowork VM leg | picks up the staged workspace | `brain doctor` + `brain status` FROM the VM |
 
-- `--engine-src` must be the checkout Step 1 verified. Point it at a stale
-  clone and the re-stage ships an old engine while reporting every step `ok`.
+- **ALWAYS install with the pipeline's deploy phase, from the release worktree.** Leave out
+  `--skip-local-deploy`. For a later install, run the step 5 command again with
+  `--from deploy` and without `--confirm` and `--skip-local-deploy`: it uploads nothing.
+- **NEVER run `brain update --engine-src <main checkout>` by hand after a release.** It reads
+  the live `master` and an old `dist/`. On 2026-12-27 it put a 0.28.0 program and an
+  unreleased commit into both Cowork workspaces of 0.28.3.
 - **A VM reporting the new version does not prove the plugin store moved** —
   the VM reads the staged workspace, so it reads new even if the store never
   budged. Check the store's own files.

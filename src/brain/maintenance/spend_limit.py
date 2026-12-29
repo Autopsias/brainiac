@@ -40,7 +40,6 @@ _MICRO_DEC = Decimal(MICRO_USD_PER_USD)
 RESET_POLICY = "utc_month_first_00:00Z"
 STATE_FILENAME = "state.json"
 LOCK_FILENAME = "ledger.lock"
-PRICING_FILE_ENV = "BRAIN_SPEND_PRICING_FILE"
 MAX_RUN_BUDGET_ENV = "BRAIN_SYNTHESIS_MAX_BUDGET_USD"
 UNLIMITED_TOKENS = frozenset({"unlimited", "none", "off", "unset"})
 
@@ -712,19 +711,6 @@ def check_retry_allowance(required_usd: Any = None, *, store_dir: Path | None = 
             "period": st["period"], "reset_at": st["reset_at"]}
 
 
-def load_pricing_table(pricing_path: Path | None = None) -> dict[str, dict[str, Any]]:
-    """Load verified per-model pricing JSON (never guesses missing prices)."""
-    raw_path = pricing_path or (
-        Path(os.environ[PRICING_FILE_ENV]).expanduser() if os.environ.get(PRICING_FILE_ENV, "").strip() else None
-    )
-    if raw_path is None or not raw_path.exists():
-        return {}
-    data = _loads_strict_json(_read_regular_text(raw_path, what="pricing file"), what="pricing file")
-    if not isinstance(data, dict):
-        raise SpendLimitError("pricing file must be a JSON object mapping model -> rates")
-    return data
-
-
 def _validate_rate_pair(model: str, entry: dict[str, Any]) -> tuple[Decimal, Decimal]:
     raw_in, raw_out = entry.get("input_usd_per_1m"), entry.get("output_usd_per_1m")
     if isinstance(raw_in, bool) or isinstance(raw_out, bool) or raw_in is None or raw_out is None:
@@ -736,117 +722,6 @@ def _validate_rate_pair(model: str, entry: dict[str, Any]) -> tuple[Decimal, Dec
     if not (in_rate.is_finite() and out_rate.is_finite()) or in_rate < 0 or out_rate < 0:
         raise SpendLimitError(f"invalid pricing rates for model {model!r}")
     return in_rate, out_rate
-
-
-def _load_validated_model_rates(model: str | None, pricing_path: Path | None = None) -> tuple[Decimal, Decimal] | None:
-    if not model or not isinstance(model, str) or not model.strip():
-        return None
-    entry = load_pricing_table(pricing_path).get(model)
-    if not isinstance(entry, dict) or "input_usd_per_1m" not in entry or "output_usd_per_1m" not in entry:
-        return None
-    return _validate_rate_pair(model, entry)
-
-
-def _compute_token_charge_from_rates(in_rate: Decimal, out_rate: Decimal, *, input_tokens: int, output_tokens: int) -> Decimal:
-    if not (_is_non_bool_int(input_tokens) and _is_non_bool_int(output_tokens)) or input_tokens < 0 or output_tokens < 0:
-        raise SpendLimitError("token counts must be non-negative integers")
-    total = (Decimal(input_tokens) * in_rate + Decimal(output_tokens) * out_rate) / _MICRO_DEC
-    return Decimal(int((total * _MICRO_DEC).to_integral_value(rounding=ROUND_CEILING))) / _MICRO_DEC
-
-
-def estimate_token_max_charge_usd(
-    model: str | None, *, max_input_tokens: int, max_output_tokens: int, pricing_path: Path | None = None,
-) -> Decimal | None:
-    """Compute a verified worst-case USD upper bound from enforced input and output token caps."""
-    if not (_is_non_bool_int(max_input_tokens) and max_input_tokens > 0 and _is_non_bool_int(max_output_tokens) and max_output_tokens > 0):
-        return None
-    rates = _load_validated_model_rates(model, pricing_path)
-    return None if rates is None else _compute_token_charge_from_rates(
-        rates[0], rates[1], input_tokens=max_input_tokens, output_tokens=max_output_tokens)
-
-
-def compute_token_actual_charge_usd(
-    model: str | None, *, input_tokens: int | None, output_tokens: int | None,
-    invoice_usd: Any = None, pricing_path: Path | None = None, rates_override: dict[str, Any] | None = None,
-) -> Decimal | None:
-    """Compute actual charge from a provider invoice or validated rates."""
-    if invoice_usd is not None:
-        return Decimal(usd_to_micro(invoice_usd, rounding=ROUND_CEILING)) / _MICRO_DEC
-    if input_tokens is None or output_tokens is None:
-        return None
-    if rates_override is not None:
-        in_rate, out_rate = _validate_rate_pair(str(rates_override.get("model") or model or ""), rates_override)
-    else:
-        rates = _load_validated_model_rates(model, pricing_path)
-        if rates is None:
-            return None
-        in_rate, out_rate = rates
-    return _compute_token_charge_from_rates(in_rate, out_rate, input_tokens=input_tokens, output_tokens=output_tokens)
-
-
-def reserve_for_token_run(
-    *, model: str | None, max_input_tokens: int | None, max_output_tokens: int | None,
-    vault: str | Path, provider: str = "codex", action: str = "weekly-synthesis",
-    op_id: str | None = None, pricing_path: Path | None = None,
-    store_dir: Path | None = None, now: datetime.datetime | None = None,
-) -> dict[str, Any]:
-    """Reserve a worst-case token-priced charge from ONE pricing read and snapshot those exact rates."""
-    sdir, early = _resolve_existing_store(store_dir, op_id)
-    if early is not None:
-        return early
-    assert sdir is not None
-    try:
-        cfg = load_config(sdir)
-    except SpendLimitError as exc:
-        return {"allowed": False, "enforced": True, "reason": "corrupt-ledger", "detail": str(exc), "op_id": op_id}
-    if cfg["mode"] == "unlimited":
-        return {"allowed": True, "enforced": False, "reason": "no-limit-configured", "op_id": op_id}
-    if not (_is_non_bool_int(max_input_tokens) and max_input_tokens > 0 and _is_non_bool_int(max_output_tokens) and max_output_tokens > 0):
-        return {"allowed": False, "enforced": True, "reason": "missing-price-bound",
-                "detail": "Both input and output token caps must be enforced; pausing automatic paid action while free maintenance continues.",
-                "op_id": op_id}
-    try:
-        rates = _load_validated_model_rates(model, pricing_path)
-    except SpendLimitError as exc:
-        return {"allowed": False, "enforced": True, "reason": "invalid-price-bound", "detail": str(exc), "op_id": op_id}
-    if rates is None or not model:
-        return {"allowed": False, "enforced": True, "reason": "missing-price-bound",
-                "detail": f"No verified pricing found for model {model!r}; pausing automatic paid action while free maintenance continues.",
-                "op_id": op_id}
-    in_rate, out_rate = rates
-    max_charge = _compute_token_charge_from_rates(in_rate, out_rate, input_tokens=max_input_tokens, output_tokens=max_output_tokens)
-    snapshot = {"model": model, "input_usd_per_1m": str(in_rate), "output_usd_per_1m": str(out_rate),
-                "enforced_max_input_tokens": int(max_input_tokens), "enforced_max_output_tokens": int(max_output_tokens)}
-    resolved_op = op_id or os.environ.get("BRAIN_SYNTHESIS_OP_ID", "").strip() or new_operation_id(provider, action, vault)
-    return reserve(resolved_op, max_charge, vault=str(vault), provider=provider, action=action,
-                   pricing_snapshot=snapshot, store_dir=sdir, now=now)
-
-
-def settle_token_run(
-    op_id: str, *, model: str | None, input_tokens: int | None = None, output_tokens: int | None = None,
-    invoice_usd: Any = None, store_dir: Path | None = None, now: datetime.datetime | None = None,
-) -> tuple[dict[str, Any], float | None]:
-    """Reconcile a token-priced run from provider invoice or snapshotted reservation rates only."""
-    sdir, now_dt = _resolve_dir(store_dir), utc_now(now)
-    with _locked_store(sdir):
-        state = _load_state_unlocked(sdir)
-        op = state["operations"].get(op_id)
-        if not isinstance(op, dict):
-            raise SpendLimitError(f"unknown operation id: {op_id!r}")
-        snap = op.get("pricing_snapshot")
-        if snap is not None and model and snap.get("model") != model:
-            raise SpendLimitError(f"operation {op_id!r} reserved for model {snap.get('model')!r}; refusing settlement for {model!r}")
-        if invoice_usd is not None:
-            actual: Decimal | None = Decimal(usd_to_micro(invoice_usd, rounding=ROUND_CEILING)) / _MICRO_DEC
-        elif input_tokens is None or output_tokens is None:
-            actual = None
-        else:
-            if not isinstance(snap, dict):
-                raise SpendLimitError(f"operation {op_id!r} has no pricing_snapshot; refusing to reload mutable pricing at settlement")
-            in_rate, out_rate = _validate_rate_pair(snap["model"], snap)
-            actual = _compute_token_charge_from_rates(in_rate, out_rate, input_tokens=input_tokens, output_tokens=output_tokens)
-        res = _settle_locked(sdir, state, op_id, actual, now_dt)
-    return res, (round(float(actual), 6) if actual is not None else None)
 
 
 def render_status_text(st: dict[str, Any]) -> str:

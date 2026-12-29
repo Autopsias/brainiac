@@ -167,14 +167,20 @@ class PublishFoldsService(CoreBound):
                 "deleted": 0,
                 "skipped_redundant_sync": True,
             }
-            snapshot = self._host.publish_snapshot()
+            snapshot = self._host.publish_snapshot(skip_unchanged=True)
         else:
-            synced = self._host.sync(drain=False, publish=True)
+            synced = self._host.sync(drain=False, publish=True, skip_unchanged=True)
             run.results["sync_publish"] = {
                 key: synced.get(key) for key in ("added", "updated", "deleted")
             }
             snapshot = synced.get("snapshot")
         if snapshot:
+            run.results["snapshot"] = {
+                "generation": snapshot.get("generation"),
+                "created_iso": snapshot.get("created_iso"),
+                "skipped_unchanged": bool(snapshot.get("skipped_unchanged")),
+            }
+        if snapshot and not snapshot.get("skipped_unchanged"):
             run.auto_fixed.append(
                 maintenance.auto_fixed_item(
                     "snapshot",

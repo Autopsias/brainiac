@@ -53,3 +53,10 @@ Step 1 passing does not mean this passes.
 - The live vault soak: the validator reads files, it does not run the engine against a live vault over time.
 - In the change-scoped run: a test that depends on a changed file through data the selector cannot see.
   Only the full run finds that.
+
+## Plan closeout reporting
+
+This repo has no `journeys.json` beside this skill. When reporting `verify_skill` in a
+plan closeout, leave the scenario-ID list empty (`[]`) and set `"coverage": "smoke_only"` (naming
+what ran in `reason` and what went unchecked in `blind_spot`); `"coverage": "change_exercised"`
+requires at least one entry in that list.

@@ -150,6 +150,24 @@ class AuditChain:
                 out["diagnosis"] = diagnosis
         return out
 
+    def verified_entries(self, public_key_pem_bytes: bytes | None = None) -> tuple[str, list[dict]]:
+        """Verify one snapshot of the log and return ``(status, parsed_entries)``."""
+        _require_crypto()
+        from cryptography.hazmat.primitives.serialization import load_pem_public_key
+
+        if public_key_pem_bytes is None:
+            with _keys.caller_context(log_path=self.log_path):
+                public_key_pem_bytes = _public_pem_of(_keys.resolve_signing_key()[0])
+        pub = load_pem_public_key(public_key_pem_bytes)
+
+        lines = self._lines()
+        errors, checked = self._verify_lines(lines, pub)
+        status = ("ok" if not errors and checked
+                  else ("empty" if not checked else "tampered"))
+        if status != "ok":
+            return status, []
+        return status, [json.loads(s) for s in lines if self._is_entry(s)]
+
     def _text_mode_crlf_diagnosis(self, lines: list[str], pub) -> str | None:
         """Name a `tampered` verdict caused by a TEXT-MODE writer, not tampering.
 

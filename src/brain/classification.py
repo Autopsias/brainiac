@@ -16,7 +16,9 @@ boundary — fail-closed, never fail-open.
 """
 from __future__ import annotations
 
+import contextlib
 import os
+import sys
 from dataclasses import dataclass
 from typing import Iterable, Sequence
 
@@ -31,18 +33,39 @@ DEFAULT_DENY_TIER = "MNPI"
 # vault keeps its load-bearing notes at Confidential/Restricted, so the host
 # surface answered from stale low-tier scraps while competitors read
 # everything). $BRAIN_DEFAULT_MAX_TIER narrows it back (e.g. "Internal") for
-# deployments that want the conservative gate; an unrecognised value falls
-# back to the full-vault default. The untrusted VM leg does NOT inherit this:
+# deployments that want the conservative gate. The untrusted VM leg does NOT inherit this:
 # role=vm resolves to VM_DEFAULT_MAX_TIER below (the trifecta break lives at
 # the role boundary, not on the owner's own host).
-DEFAULT_MAX_TIER = os.environ.get("BRAIN_DEFAULT_MAX_TIER", "MNPI")
-if DEFAULT_MAX_TIER not in RANK:
-    DEFAULT_MAX_TIER = "MNPI"
+# Set but unrecognised is not unset: the only reason to set it is to NARROW the
+# gate, so a misspelled value gives the low level and says so, never the full
+# vault (the rule of ``mcp_tools._verbs._egress_ceiling_tier``).
+HOST_DEFAULT_ENV = "BRAIN_DEFAULT_MAX_TIER"
 
 # Conservative default for the untrusted read+draft leg (role=vm): surface
 # Public + Internal only. A caller may narrow this with --max-tier but cannot
 # raise it past the operator-owned VM_EGRESS_CEILING_ENV below.
 VM_DEFAULT_MAX_TIER = "Internal"
+
+
+def tier_in_any_case(raw: str) -> str | None:
+    """The level that the owner wrote in a setting: "public" means Public."""
+    return next((tier for tier in TIERS if tier.lower() == raw.strip().lower()), None)
+
+
+def _host_default_tier() -> str:
+    raw = os.environ.get(HOST_DEFAULT_ENV, "").strip()
+    if not raw:
+        return TIERS[-1]
+    if tier := tier_in_any_case(raw):
+        return tier
+    if sys.stderr is not None:  # print(file=None) would write into the JSON on stdout
+        with contextlib.suppress(OSError):
+            print(f"brain: {HOST_DEFAULT_ENV} holds no known level ({', '.join(TIERS)}). "
+                  f"Until it is corrected, the default level is {VM_DEFAULT_MAX_TIER}.", file=sys.stderr)
+    return VM_DEFAULT_MAX_TIER
+
+
+DEFAULT_MAX_TIER = _host_default_tier()
 
 # Default egress cap for the HOST MCP transport (owner ruling 2026-08-17).
 # It is the SAME full vault the host CLI resolves, and for the same reason —

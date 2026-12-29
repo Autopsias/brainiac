@@ -5,6 +5,7 @@ validator never disagree on note shape. Runs on a bare system python3.
 """
 from __future__ import annotations
 
+import datetime
 import functools
 
 import re
@@ -249,6 +250,24 @@ def _scalar(v: Any) -> str:
 _YAML11_BOOLS = frozenset({"y", "n", "yes", "no", "true", "false", "on", "off"})
 
 
+#: A plain word that starts alphanumeric and that YAML reads as null, a number or a
+#: date (booleans are above; a time has ``:``; a sign or ``.`` is quoted anyway).
+_YAML11_TYPED = re.compile(
+    r"null|Null|NULL|0b[01_]+|0x[0-9a-fA-F_]+|0[0-7_]+|0|[1-9][0-9_]*"
+    r"|[0-9][0-9_]*\.[0-9_]*(?:[eE][-+][0-9]+)?|[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def yaml_date(value: Any) -> str:
+    """:func:`yaml_scalar` for a date key: an ISO date stays plain, so it stays a date."""
+    text = str(value)
+    try:
+        if datetime.date.fromisoformat(text).isoformat() == text:
+            return text
+    except ValueError:
+        pass
+    return yaml_scalar(value)
+
+
 def yaml_scalar(value: Any) -> str:
     """Serialise ``value`` as a SAFE one-line YAML scalar.
 
@@ -264,7 +283,8 @@ def yaml_scalar(value: Any) -> str:
     text = "".join(" " if ch < " " or ch == "\x7f" else ch for ch in text)
     if (any(c in text for c in (":", "#", "[", "]", "{", "}", ",", '"', "\\", "'"))
             or text != text.strip() or not text or not text[:1].isalnum()
-            or text.lower() in _YAML11_BOOLS):
+            or text.lower() in _YAML11_BOOLS
+            or (isinstance(value, str) and _YAML11_TYPED.fullmatch(text))):
         escaped = text.replace("\\", "\\\\").replace('"', '\\"')
         return f'"{escaped}"'
     return text

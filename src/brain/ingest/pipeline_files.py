@@ -8,11 +8,12 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import tempfile
 from collections.abc import Generator
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from . import deliverable_claims as claims
 from . import pipeline_common as common
 from .pipeline_move_rescue import _DIR_FLAGS as _DIR_FLAGS
@@ -36,29 +37,230 @@ def manifest_path(vault: Path) -> Path:
     return config.brain_runtime_dir(vault) / common.MANIFEST_RELPATH[0]
 
 
-def load_manifest(vault: Path) -> dict[str, str]:
-    """sha256 -> raw note id. The file sits on the VM-visible mount, so every id
-    is untrusted: each reader turns it into ``raw/<id>.md``. Only a bare slug
-    (the charset ``safe_slug`` allows: no separator, no leading dot) of at most
-    ``MANIFEST_ID_MAX`` characters survives; any other entry reads as absent, so
-    its bytes are ingested normally and the next ``save_manifest`` drops it."""
-    path = manifest_path(vault)
-    if not path.exists():
-        return {}
+class ImportRecordDamaged(OSError):
+    """The private import record exists, and its content is not usable."""
+
+
+def private_record_path(vault: Path) -> Path | None:
+    """The private copy of the import record, OFF THE MOUNT; ``None`` for the Cowork role.
+
+    Keyed by the vault path, as ``tierguard_ring_pin.pin_path`` is: ``index_dir`` depends
+    on ``.brain/vault-id``, a file that the Cowork machine can write."""
+    from .. import config
+    from .. import config_hostpaths as hp
+
+    if config.role() == config.ROLE_VM:
+        return None
     try:
-        data = json.loads(read_nofollow(path).decode("utf-8"))
-    except (OSError, ValueError, ReadRefused):
-        return {}
+        folder = hp.proven_off_mount(hp.host_private_base(), vault, what="private import record")
+    except hp.HostPathUnsafe:
+        folder = hp.proven_off_mount(hp.app_data_base(), vault,
+                                     what="private import record (app-data fallback)")
+    return folder / f"import-record-{hp.vault_slug8(vault)}.json"
+
+
+def gone(path: Path) -> bool:
+    """Nothing has this name. A name that cannot be checked is not gone."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def _safe_links(data: Any) -> dict[str, str]:
     if not isinstance(data, dict):
-        return {}
+        raise ValueError("not an import record")
     return {sha: nid for sha, nid in data.items() if isinstance(nid, str)
             and len(nid) <= MANIFEST_ID_MAX and _SLUG_RE.fullmatch(nid)}
 
 
+class SharedRecord(NamedTuple):
+    """One read of the record on the mount. Each decision about the file uses this read."""
+
+    links: dict[str, str] | None   # None when it is missing or not usable
+    unread: bool = False           # it is there, and the system does not let us read it now
+    dropped: bool = False          # it has entries that ``links`` leaves out
+
+
+def read_shared_record(vault: Path, path: Path | None = None) -> SharedRecord:
+    """Read the record on the mount, or a copy of it at ``path``."""
+    path = path or manifest_path(vault)
+    try:
+        data = json.loads(read_nofollow(path, max_bytes=common.MAX_INGEST_BYTES).decode("utf-8"))
+        links = _safe_links(data)
+    except (ReadFailed, OSError):
+        return SharedRecord(None, unread=not gone(path))
+    except (ValueError, ReadRefused, RecursionError):  # deep nesting: RecursionError
+        return SharedRecord(None)   # damaged, a link, a folder or too big
+    return SharedRecord(links, dropped=len(links) != len(data))
+
+
+def _free_name(path: Path, suffix: str) -> Path:
+    """A sibling name that nothing has, for a file that we keep but could not use."""
+    dest, i = path.with_suffix(suffix), 0
+    while os.path.lexists(dest):
+        i += 1
+        dest = path.with_suffix(f"{suffix}.{i}")
+    return dest
+
+
+def read_private_record(vault: Path) -> dict[str, Any] | None:
+    """``links``, ``rebuild`` (why it is not complete, or "") and ``unlinked`` (to tell the owner).
+
+    ``None`` when there is no copy. A copy that cannot be read raises ``OSError``: to
+    read it as empty would make every known file look new."""
+    path = private_record_path(vault)
+    try:
+        raw = path.read_bytes() if path is not None else None
+    except FileNotFoundError:
+        return None
+    if raw is None:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        return {"links": _safe_links(data["links"]), "rebuild": str(data["rebuild"]),
+                "unlinked": int(data["unlinked"])}
+    except (ValueError, KeyError, TypeError, RecursionError):
+        raise ImportRecordDamaged(errno.EIO, "the private import record is damaged") from None
+
+
+def _write_private_record(path: Path, record: dict[str, Any]) -> None:
+    from .. import config
+
+    write_text_atomic(path, json.dumps(record, indent=2, sort_keys=True))
+    config.secure_file_permissions(path, 0o600)
+
+
+def merge_private_record(
+    vault: Path, links: dict[str, str], *, found: dict[str, str] | None = None,
+    rebuild: str | None = None, unlinked: int = 0,
+) -> dict[str, Any]:
+    """Add ``links`` to the private copy and return that copy; nothing is removed.
+    ``found`` are links from the mount: an entry of the private copy wins over them.
+
+    A copy that starts here is not complete. Only ``import_record.ensure_import_record``
+    gives ``rebuild``: "" when the copy is complete, else the reason why it waits. That
+    call also replaces a damaged copy, after keeping it as ``.damaged``."""
+    from ..auditing.primitives import _exclusive_lock
+
+    path = private_record_path(vault)
+    if path is None:
+        return {"links": {**(found or {}), **links}, "rebuild": "", "unlinked": 0}
+    with _exclusive_lock(path):
+        try:
+            record = read_private_record(vault)
+        except ImportRecordDamaged:
+            if rebuild is None:
+                raise
+            shutil.copy2(path, _free_name(path, ".damaged"))
+            record = None
+        record = record or {"links": {}, "rebuild": "it is not made yet", "unlinked": 0}
+        record["links"] = {**(found or {}), **record["links"], **links}
+        if rebuild is not None:
+            record.update(rebuild=rebuild, unlinked=unlinked)
+        _write_private_record(path, record)
+    return record
+
+
+def take_unlinked_notice(vault: Path) -> int:
+    """How many originals have no link, once: the next call returns 0."""
+    from ..auditing.primitives import _exclusive_lock
+
+    path = private_record_path(vault)
+    if path is None or not (read_private_record(vault) or {}).get("unlinked"):
+        return 0
+    with _exclusive_lock(path):
+        record = read_private_record(vault)
+        if record is None:
+            return 0
+        count, record["unlinked"] = record["unlinked"], 0
+        _write_private_record(path, record)
+    return count
+
+
+def load_manifest(vault: Path) -> dict[str, str]:
+    """sha256 -> raw note id, from the shared record joined with the private copy.
+
+    The shared file sits on the VM-visible mount, so every id is untrusted: each
+    reader turns it into ``raw/<id>.md``. Only a bare slug (the charset ``safe_slug``
+    allows: no separator, no leading dot) of at most ``MANIFEST_ID_MAX`` characters
+    survives; any other entry reads as absent. For the same hash the private entry
+    wins, so no state of the shared file makes a known file look new."""
+    private = read_private_record(vault)
+    return {**(read_shared_record(vault).links or {}), **(private["links"] if private else {})}
+
+
 def save_manifest(vault: Path, manifest: dict[str, str]) -> None:
+    """Write the private copy, then the shared record from it (which repairs that one).
+
+    While the private copy waits, a shared record that only cannot be read now stays in
+    its place: a later run can read it, and it can hold the only copy of older links."""
+    shared = read_shared_record(vault)
+    record = merge_private_record(vault, manifest, found=shared.links)
+    waits = bool(record["rebuild"])
+    if shared.unread and waits:
+        return
+    links: dict[str, str] = record["links"]
+    try:
+        for _ in range(5):
+            again = _replace_shared_record(vault, links, waits)
+            if again is None:
+                return
+            links = again
+        raise OSError(errno.EBUSY, "the shared import record changes all the time")
+    except OSError:  # the private copy has every link
+        if private_record_path(vault) is None:
+            raise
+
+
+def _replace_shared_record(
+    vault: Path, links: dict[str, str], waits: bool,
+) -> dict[str, str] | None:
+    """Put ``links`` in the shared record. Another file took its place: the links to try again.
+
+    Nothing is written over. The old file is moved first, and what happens to it depends
+    on the bytes that were moved, not on an earlier read. It is deleted only when each of
+    its entries is in the new record; else it stays beside it as ``.unusable-*``."""
     path = manifest_path(vault)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomic(path, json.dumps(manifest, indent=2, sort_keys=True))
+    old = path.with_suffix(f".unusable-{secrets.token_hex(8)}")
+    with pinned_parent(path, 1) as (name, dir_fd):
+        try:
+            os.rename(name, name.with_name(old.name), src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            moved = read_shared_record(vault, old)
+        except FileNotFoundError:
+            moved = SharedRecord({})
+    if moved.unread and waits:   # it became unreadable after the first read
+        _put_back(old, path)
+        return None
+    try:
+        links = merge_private_record(vault, {}, found={**(moved.links or {}), **links})["links"]
+        write_new_nofollow(path, json.dumps(links, indent=2, sort_keys=True).encode("utf-8"), 1)
+    except FileExistsError:
+        return links
+    except OSError:
+        _put_back(old, path)
+        raise
+    if moved.links is not None and not moved.dropped and moved.links.items() <= links.items():
+        old.unlink(missing_ok=True)
+    return None
+
+
+def _put_back(old: Path, path: Path) -> None:
+    """Give a moved file its name again, unless another file has it: then it stays moved.
+
+    The mount can change both the folder and ``old`` at any time: act through the pinned
+    folder, and never follow a link, or a file of the host gets a second name there."""
+    with contextlib.suppress(OSError, UnsafeVaultDir):
+        if os.name == "nt":  # a rename refuses a taken name there
+            os.rename(old, path)
+            return
+        with pinned_parent(path, 1) as (name, dir_fd):
+            moved = name.with_name(old.name)
+            os.link(moved, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd, follow_symlinks=False)
+            os.unlink(moved, dir_fd=dir_fd)
 
 
 def failures_path(vault: Path) -> Path:

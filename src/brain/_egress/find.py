@@ -76,7 +76,7 @@ def _find_tests(
     tests = _exec_bodies(argv[end:])[0]
     if len(tests) > _MAX_TESTS or any("$" in t for t in tests):
         return None
-    if not any(t.lower() in _NAME_TESTS or t == "-path" for t in tests):
+    if not any(t.lower() in _NAME_TESTS or t in ("-path", "-ipath") for t in tests):
         return None
     for a, b in zip(tests, tests[1:]):  # is `b` an operator, or the value of `a`?
         operator = b in _FIND_OR | _NAME_TESTS | {"!", "-not", "(", ")"}
@@ -136,11 +136,22 @@ def _find_term(todo: list[str], name: str, path: str) -> tuple[bool | None, bool
             "," in globs or (todo and todo[-1].startswith(","))
         ):
             return (None, False)
+        if any(_glob_matches(globs, dots) for dots in (".", "..")):
+            return (None, False)  # the folder where `find` starts can have that name
         if tok == "-iname":
             return (_glob_matches(globs.casefold(), name.casefold()), False)
         # Both sides are case-folded here and `find` does not fold, so a match is only
         # possible: `! -name 'BRAINIAC*'` keeps the guard's files in the list.
         return (None if _glob_matches(_fold(globs), name) else False, False)
     if tok == "-path" and todo and todo[-1].startswith("*"):
-        return (None if _glob_matches(_fold(todo.pop()), path) else False, False)
+        glob = _fold(todo.pop())  # the start folder can end in dots: `find ~/.claude/.`
+        ends = any(_glob_matches(glob, path + dots) for dots in ("", "/.", "/.."))
+        return (None if ends else False, False)
+    if tok == "-ipath" and todo and todo[-1].startswith("*"):
+        # Only the plain end of the pattern counts: `find` spells the part before it as
+        # its root was typed (`./`, `a/../`, a link), and `path` does not.
+        end = re.split(r"[]*?\\]", todo.pop())[-1].casefold()
+        # Only dots: the folder where `find` starts can be typed so.
+        ends = not end.strip(".") or "/" in end or name.casefold().endswith(end)
+        return (None if ends else False, False)
     return (None, tok.startswith(_FIND_ACTS))

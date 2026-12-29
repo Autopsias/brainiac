@@ -330,6 +330,8 @@ def _collect_safety_warnings(
     if coverage_limit and coverage_limit.get("warning"):
         _append_unique(warnings, seen, str(coverage_limit["warning"]))
     outcome = payload.get("outcome") or {}
+    if outcome.get("warning"):
+        _append_unique(warnings, seen, str(outcome["warning"]))
     if outcome.get("status") and outcome["status"] != "supported" and outcome.get("hint"):
         _append_unique(warnings, seen, str(outcome["hint"]))
     eg = payload.get("egress") or {}

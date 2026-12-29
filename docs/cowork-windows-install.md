@@ -23,10 +23,8 @@ The Cowork sandbox sees the workspace root. We place the runtime under
 └── vault/
     ├── brain/  raw/                     ← Markdown truth (the second brain)
     └── .brain/                          ← runtime, shipped into the workspace
-        ├── bin/
-        │   ├── brain-linux-x86_64       ← arch-matched Linux ELF (Intel/AMD VM)
-        │   └── brain-linux-aarch64      ← arch-matched Linux ELF (ARM VM)
-        ├── brain                        ← symlink → the arch that matches `uname -m`
+        ├── brain                        ← launcher: runs the engine with the VM's `python3`
+        ├── engine/                      ← the engine source
         ├── model/                       ← bundled bge-m3-int8 cache (model_int8.onnx + tokenizer)
         ├── snapshot/
         │   ├── index.snapshot.sqlite    ← READ-ONLY published index (single file)
@@ -42,10 +40,9 @@ The Cowork sandbox sees the workspace root. We place the runtime under
 
 ## Five build/runtime rules (all load-bearing)
 
-1. **Arch-matched Linux ELF, both arches.** Cowork VMs are Linux on either
-   `x86_64` or `aarch64`. Ship **both**; the per-session bootstrap symlinks
-   `brain` → the one matching `uname -m`. Build matrix + recipe:
-   `tools/build_brain_binary.sh`.
+1. **The engine runs from source with the VM's `python3` (3.10).** No compiled
+   program ships. The one that older releases shipped needed glibc 2.38; the Cowork VM
+   is Ubuntu 22.04 with glibc 2.35, so it could not start there.
 2. **Bundle the ONNX model.** HuggingFace is **not** on the VM egress allowlist,
    so the embedding model (bge-m3-int8; cache layout: `model_int8.onnx` +
    tokenizer/config) is shipped in `.brain/model/`. Point fastembed at it with
@@ -71,17 +68,13 @@ export BRAIN_VAULT="$PWD/vault"
 export BRAIN_ROLE=vm                                   # read + draft only
 export BRAIN_RUNTIME_DIR="$BRAIN_VAULT/.brain"
 export BRAIN_MODEL_CACHE="$BRAIN_RUNTIME_DIR/model"    # bundled fastembed cache (no HF fetch)
-ln -sfn "bin/brain-linux-$(uname -m)" "$BRAIN_RUNTIME_DIR/brain"   # -n: see note
 export PATH="$BRAIN_RUNTIME_DIR:$PATH"
 brain status                                           # snapshot gen/age + pending drafts
 ```
 
-**Why `-sfn` and not `-sf`.** `-f` replaces an existing symlink or file without
-asking, which is what you want here. It does NOT replace a *directory*: given a
-directory at `$BRAIN_RUNTIME_DIR/brain`, plain `ln -sf` descends and makes the
-link inside it, silently, and `PATH` then finds no `brain`. `-n` fixes the
-symlinked-directory case. If a REAL directory is there the install is broken —
-re-run `tools/cowork_workspace_install.sh` rather than deleting it by hand.
+`$BRAIN_RUNTIME_DIR/brain` is the launcher that `tools/cowork_workspace_install.sh`
+writes. It needs `python3`, which the Cowork VM has. If it is missing, or if it is a
+link, the workspace is from an old release: run `brain update` on the host.
 `tools/cowork_session_bootstrap.sh` checks for exactly that and stops.
 
 ## The VM is read + DRAFT only (hard guarantee)
@@ -132,10 +125,7 @@ This is the full PRIMARY-surface loop (proven end-to-end by
 ## Install / refresh (run on the HOST)
 
 ```bash
-# 1. build both Linux ELFs (cross-build or per-arch CI) — see the script
-tools/build_brain_binary.sh            # → dist/brain-linux-x86_64, brain-linux-aarch64
-
-# 2. assemble the workspace .brain/ (binaries + model + first snapshot)
+# assemble the workspace .brain/ (engine + model + first snapshot)
 tools/cowork_workspace_install.sh "<vault>" /path/to/model.onnx "$PWD/dist" "<workspace>"
 ```
 

@@ -20,6 +20,7 @@ from typing import Any, Callable
 from ..atomic_temp import write_text_atomic
 from ..lock import WriterLockBusy, writer_lock
 from . import _tuf_core as _tuf
+from ._recovery_files import clear_rotated_cache, finish_pending_root
 from ._tuf_core import (
     TufVerificationError, canonical_json_bytes, check_target_withdrawal as _check_withdrawal,
     fetch_feed_bytes as _fetch_feed_bytes, format_utc, is_exact_int, is_hex64,
@@ -271,20 +272,15 @@ def _load_verified_cached_root_chain(
         max_rotations=cached_cap,
         check_expiry=False,
     )
-    # Reject stray/rogue root.json if someone planted an unchained implicit root in cache_dir.
+    # Reject stray/rogue root.json if someone planted an unchained implicit root in cache_dir. An
+    # earlier root of this verified chain is what a crash between the two writes leaves behind.
     rogue = cache_dir / "root.json"
     if rogue.exists() or rogue.is_symlink():
         rogue_meta = _read_cached_json(rogue)
-        if rogue_meta is None or canonical_json_bytes(rogue_meta) != canonical_json_bytes(cur_meta):
+        known = {canonical_json_bytes(m) for m in (bootstrap_root, *chain, cur_meta)}
+        if rogue_meta is None or canonical_json_bytes(rogue_meta) not in known:
             raise TufVerificationError("cached root.json does not match explicit bootstrap chain", reason_code="feed_untrusted")
     return cur_meta, chain
-
-
-def _clear_rotated_cache(cache_dir: Path) -> None:
-    for name in ("timestamp.json", "snapshot.json", "targets.json"):
-        p = cache_dir / name
-        if p.is_symlink() or p.exists():
-            p.unlink(missing_ok=True)
 
 
 def _save_tuf_state(
@@ -334,6 +330,19 @@ def _persist_verified_root(
     now_utc: datetime.datetime,
 ) -> dict[str, Any]:
     """Persist verified root chain immediately (TUF 1.0 §5.3.10) so revocations survive later errors."""
+    new_ver = max(parse_state_floor(prior_state, "root_version"), int(root_chain[-1]["signed"]["version"]))
+    updates: dict[str, Any] = {"root_version": new_ver}
+    if keys_rotated:
+        clear_rotated_cache(cache_dir)
+        updates.update(
+            timestamp_version=0, snapshot_version=0, targets_version=0,
+            min_snapshot_version=0, min_targets_version=0,
+        )
+    # One atomic write holds the new version and the root itself: after a crash the next run puts the
+    # files back from it. A root file newer than the state counts as tampering and would block the feed.
+    # Do not advance high_water_utc before downstream expiry succeeds so an expired
+    # root rotation under a forward-skewed clock cannot permanently poison the watermark.
+    state = _save_tuf_state(cache_dir, prior_state, now_utc, advance_high_water=False, pending_root=root_chain[-1], **updates)
     chain_dir = cache_dir / "root-chain"
     chain_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     for rmeta in root_chain:
@@ -344,17 +353,7 @@ def _persist_verified_root(
         if not dest.is_file():
             _write_cached_json(dest, rmeta)
     _write_cached_json(cache_dir / "root.json", root_chain[-1])
-    new_ver = max(parse_state_floor(prior_state, "root_version"), int(root_chain[-1]["signed"]["version"]))
-    updates: dict[str, Any] = {"root_version": new_ver}
-    if keys_rotated:
-        _clear_rotated_cache(cache_dir)
-        updates.update(
-            timestamp_version=0, snapshot_version=0, targets_version=0,
-            min_snapshot_version=0, min_targets_version=0,
-        )
-    # Do not advance high_water_utc before downstream expiry succeeds so an expired
-    # root rotation under a forward-skewed clock cannot permanently poison the watermark.
-    return _save_tuf_state(cache_dir, prior_state, now_utc, advance_high_water=False, **updates)
+    return _save_tuf_state(cache_dir, state, now_utc, advance_high_water=False)  # the files are there: without the copy of the root
 
 
 def _refresh_verified_root(
@@ -363,6 +362,7 @@ def _refresh_verified_root(
     state: dict[str, Any], fetch_fn: Callable[..., bytes | None],
 ) -> tuple[dict[str, Any], dict[str, Any], bool, bool]:
     """Advance root N->N+1 and persist each verified step before fetching N+2 or checking expiry."""
+    finish_pending_root(cache_dir, state.get("pending_root"), parse_state_floor(state, "root_version"), _write_cached_json)
     prior_root, cached_chain = _load_verified_cached_root_chain(
         cache_dir, bootstrap_root, now=now_utc, high_water=high_water,
     )

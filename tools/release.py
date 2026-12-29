@@ -213,42 +213,6 @@ def run_packager(*, dry_run: bool) -> None:
     subprocess.run([sys.executable, str(REPO_ROOT / "tools" / "package_clients.py")], check=True, cwd=REPO_ROOT)
 
 
-def run_vm_binary_build(*, dry_run: bool) -> None:
-    """Rebuild the Cowork VM ELFs as part of the cut (2026-08-16).
-
-    The release used to propagate the new version into every client EXCEPT
-    this one: nothing called tools/build_brain_binary.sh, so dist/brain-linux-*
-    stayed at the hand-built 2026-07-13 v0.17.0 while the engine moved to
-    0.20.12. The workspace stagers faithfully copied that stale ELF, and the VM
-    bootstrap PATH-prefers it — so Cowork retrieval silently ran a three-release
-    -old engine on hash vectors.
-
-    ADVISORY, not fatal: the build needs Docker, and a cut from a host without
-    it must still succeed. The staged-VM-binary doctor row and the re-stage
-    assert are what make a skipped build VISIBLE, so a warning here cannot
-    quietly become a stale binary later.
-
-    SINCE 2026-08-20 THE BUMP NO LONGER BLOCKS ON IT. The emulated x86_64 arch
-    takes ~12 minutes, and the bump ran it in the foreground before the release
-    pipeline had even started — then the pipeline's deploy phase checked the
-    stamps again at the end. The pipeline now starts this same build in the
-    BACKGROUND alongside its test phase and hard-fails on stale stamps in
-    `phase_local_deploy`, so the work happens once, off the critical path, with
-    a stricter owner than this advisory warning ever was. A bare bump that is
-    never published leaves the ELFs behind, which `brain doctor`'s staged-VM-
-    binary row and the session-start `staging:stale` alert both report.
-    """
-    if dry_run:
-        print("  (dry-run: skipping the VM ELF note)")
-        return
-    print("  VM ELFs: the release pipeline builds them in the background and "
-          "verifies the stamps in its deploy phase (tools/publish_public.py). "
-          "Building here would block the cut for ~12 minutes to redo that.")
-    print("  If you are bumping WITHOUT publishing, run "
-          "tools/build_brain_binary_linux.sh yourself, or `brain doctor` will "
-          "report the staged VM binary as stale.")
-
-
 def apply_release(new_version: str, *, dry_run: bool) -> None:
     pyproject_text = PYPROJECT_PATH.read_text(encoding="utf-8")
     current = read_version(pyproject_text)
@@ -273,9 +237,6 @@ def apply_release(new_version: str, *, dry_run: bool) -> None:
         print(f"  wrote {CHANGELOG_PATH.relative_to(REPO_ROOT)} ([{new_version}] — {today})")
 
     run_packager(dry_run=dry_run)
-    # AFTER the packager: build_brain_binary.sh stamps the ELF with the version
-    # package_clients.py just wrote, so the order is load-bearing.
-    run_vm_binary_build(dry_run=dry_run)
 
 
 def main() -> int:

@@ -6,11 +6,11 @@ image ships NONE of the compiled deps) needs ``onnxruntime`` + ``numpy``
 (inference), ``tokenizers`` (query tokenisation) and ``sqlite-vec`` (vec0 ANN).
 So the HOST (which does have network) downloads the per-arch cp310/abi3 wheels
 and unpacks them into ``<brain_dir>/vendor/<arch>/``; the shim puts the
-engine FIRST on ``PYTHONPATH`` with ``vendor/<arch>`` after it, and the VM
+engine FIRST on the import path with ``vendor/<arch>`` after it, and the VM
 imports the third-party deps locally — no pip, no egress.
 
 Supply-chain hardening (codex 2026-07-19/20): a vendored wheel is untrusted
-input. The engine is placed BEFORE the vendor dir on ``PYTHONPATH``; every wheel
+input. The engine is placed BEFORE the vendor dir on the import path; every wheel
 is locked by exact version + filename + PyPI SHA256, every member is checked
 against wheel RECORD, extraction is restricted to the package's expected
 top-level roots, and the complete generation is validated before it replaces a
@@ -113,24 +113,38 @@ _PACKAGE_ROOTS = {
 VM_PYTHON = "3.10"
 _VM_PY_NODOT = VM_PYTHON.replace(".", "")  # "310"
 
-# The zero-install shim, with the engine ahead of the vendored deps on
-# PYTHONPATH (codex 2026-07-19 — an untrusted wheel must not shadow the engine).
-# Kept here so the installer and the updater write the identical file.
+# The zero-install shim, with the engine ahead of the vendored deps on the import
+# path (codex 2026-07-19 — an untrusted wheel must not shadow the engine).
+# ``-I`` keeps the caller's folder off that path, where a planted ``json.py`` or
+# ``brain/`` would run (Python 3.10 has no ``-P``). It also hides the user's own
+# packages (PyYAML and cryptography are not vendored), so that folder is appended,
+# and it ignores PYTHONUTF8, hence ``-X utf8``. The caller's PYTHONPATH stays out.
+# The import path it sets is that of a new process: the zero-count rule of
+# tools/check_architecture_invariants.py is about engine modules and does not see it.
+# tools/cowork_workspace_install.sh holds the same text; a test compares the two.
 SHIM_CONTENT = """#!/bin/sh
 # zero-install shim: run the staged brain engine from source, with the ENGINE
 # first on the path and the vendored semantic deps (tokenizers/sqlite-vec)
 # AFTER it, so real query embedding works offline in the VM (DV-04) while an
 # untrusted vendored wheel cannot shadow the brain engine (codex 2026-07-19).
+# -I: Python files in the current folder and in PYTHONPATH are never loaded.
 DIR="$(cd "$(dirname "$0")" && pwd)"
 ARCH="$(uname -m)"
-PYTHONPATH="$DIR/engine:$DIR/vendor/$ARCH${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m brain.cli "$@"
+exec python3 -X utf8 -I -c '
+import runpy, site
+from sys import argv, path
+path[:0] = [argv[1] + "/engine", argv[1] + "/vendor/" + argv[2]]
+site.addsitedir(site.getusersitepackages())
+del argv[1:3]
+runpy.run_module("brain.cli", run_name="__main__", alter_sys=True)
+' "$DIR" "$ARCH" "$@"
 """
 
 
 # Top-level names an untrusted wheel must never be allowed to drop into the
 # vendor dir: the engine package itself, and the two modules CPython auto-imports
 # at startup (a wheel placing `sitecustomize.py`/`usercustomize.py` on the path
-# runs arbitrary code with no import statement). Engine-first PYTHONPATH already
+# runs arbitrary code with no import statement). The engine-first path already
 # stops `brain` shadowing; this is belt-and-braces + covers the auto-exec pair.
 _FORBIDDEN_TOPLEVEL = frozenset({
     "brain", "sitecustomize", "usercustomize", "sitecustomize.py", "usercustomize.py",

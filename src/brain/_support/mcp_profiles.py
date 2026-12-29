@@ -51,7 +51,8 @@ def default_host_principal(client_scope: str | None = None) -> tuple[int, str, s
     else:
         os_uid = -1
     ceiling_raw = os.environ.get("BRAIN_MAX_EGRESS_TIER", "").strip().lower()
-    tier = _TIER_CANONICAL.get(ceiling_raw, "MNPI")
+    # Set but unknown is the low level, not the full vault. The gate itself is mcp_tools._verbs._egress_ceiling_tier.
+    tier = _TIER_CANONICAL.get(ceiling_raw, "Internal" if ceiling_raw else "MNPI")
     return (os_uid, "host", tier, resolve_profile(client_scope))
 
 

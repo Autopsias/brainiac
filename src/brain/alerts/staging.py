@@ -110,30 +110,22 @@ def _staged_versions(root: Path) -> set[str]:
     """Every version stamp a staged Cowork workspace carries, as file reads.
 
     Takes the `.brain` STAGING ROOT, not the vault --- see :func:`_root_for`.
-    Two stamp kinds exist: the staged engine's ``_version.py`` and the
-    ``brain-linux-*.version`` sidecars beside the VM ELFs. A missing stamp
+    The stamp is the staged engine's ``_version.py``. A missing stamp
     contributes nothing — absence means "never staged", which is not
-    staleness."""
-    found: set[str] = set()
-    try:
-        text = (root / "engine" / "brain" / "_version.py").read_text(
-            encoding="utf-8")
-        m = re.search(r'__version__\s*=\s*"([^"\n]*)"', text)
-        if m:
-            found.add(m.group(1) if _VERSION_RE.fullmatch(m.group(1))
-                      else UNRECOGNISED_STAMP)
-    except UnicodeDecodeError:  # the Cowork VM can write these files
-        found.add(UNRECOGNISED_STAMP)
-    except OSError:
-        pass
-    try:
-        for stamp in sorted((root / "bin").glob("brain-linux-*.version")):
-            v = stamp.read_text(encoding="utf-8", errors="replace").strip()
-            if v:
-                found.add(v if _VERSION_RE.fullmatch(v) else UNRECOGNISED_STAMP)
-    except OSError:
-        pass
-    return found
+    staleness. The Cowork VM can write there, so a stamp that is refused (a
+    pipe, a link, a huge file) or is not UTF-8 is an unrecognised one."""
+    from ..doctor._common import _read_shared_text
+
+    # Pinned as in doctor/vmstaging.py: the vault folder, .brain, engine and brain.
+    state, text = _read_shared_text(root / "engine" / "brain" / "_version.py", 4)
+    if state == "missing":
+        return set()
+    if state == "refused" or "\ufffd" in text:
+        return {UNRECOGNISED_STAMP}
+    m = re.search(r'__version__\s*=\s*"([^"\n]*)"', text)
+    if not m:
+        return set()
+    return {m.group(1) if _VERSION_RE.fullmatch(m.group(1)) else UNRECOGNISED_STAMP}
 
 
 def staging_alerts(home: Path) -> list[dict[str, str]]:

@@ -312,7 +312,8 @@ def _run_ingest_transcript(args, ctx) -> int:
             _emit(
                 None,
                 False,
-                f"ingest-transcript: duplicate of raw/{res.get('existing_id')}.md",
+                f"ingest-transcript: duplicate of raw/{res.get('existing_id')}.md"
+                + (f", which is now held at {res.get('classification')}" if res.get("tier_conflict") else ""),
             )
         else:
             _emit(

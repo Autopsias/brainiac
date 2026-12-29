@@ -18,9 +18,11 @@ from typing import Any, Callable
 from .. import classification as cls
 from .. import config
 from .. import egress
+from .._support.regular_file import read_regular_text
 from ..notes import MACHINE_OUTPUT_DIRS, _scan_exclusion, load_note, sha256_text
 from . import embed as embed_mod
 from . import rerank as rerank_mod
+from .note_hashes import NoteHashes
 from .decision_summary import (
     COMPACT_DOSSIER_LIMIT_BYTES as COMPACT_DOSSIER_LIMIT_BYTES,
     CompactDossierTooLarge as CompactDossierTooLarge,
@@ -421,48 +423,32 @@ def _vault_rel_key(path_str: str, vault_resolved: Path) -> str:
 
 def _vm_snapshot_is_stale(vault_path: Path) -> bool:
     try:
-        manifest_path = config.snapshot_dir(vault_path) / "manifest.json"
-        if not manifest_path.is_file():
-            return False
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        created_epoch = data.get("created_epoch")
-        return bool(
-            created_epoch is not None
-            and (time.time() - float(created_epoch)) > _snapshot_stale_seconds()
-        )
-    except Exception:  # noqa: BLE001 — an unreadable manifest is not proof of staleness
+        manifest_path = config.snapshot_dir(vault_path) / config.SNAPSHOT_MANIFEST
+        text = read_regular_text(manifest_path, max_chars=config.SNAPSHOT_MANIFEST_MAX_CHARS)
+        created_epoch = json.loads(text)["created_epoch"]
+        return time.time() - float(created_epoch) > _snapshot_stale_seconds()
+    except Exception:  # noqa: BLE001 — a missing or unreadable manifest is not proof of staleness
         return False
 
 
-# path -> (file stamp, content hash). Per process: a one-shot CLI call gains nothing.
-_NOTE_HASHES: dict[str, tuple[tuple[int, ...], str]] = {}
-
-
-def _note_hash(path: Path) -> str:
-    key = str(path)
-    stamp = rerank_mod._stat_stamp(key)
-    cached = _NOTE_HASHES.get(key)
-    if cached is not None and cached[0] == stamp:
-        return cached[1]
-    digest = sha256_text(path.read_text(encoding="utf-8"))
-    if (
-        stamp is not None
-        and rerank_mod._is_settled(stamp)
-        and rerank_mod._stat_stamp(key) == stamp
-    ):
-        _NOTE_HASHES[key] = (stamp, digest)
-    return digest
-
-
-def _disk_notes_differ(vault_path: Path, indexed_rel: dict[str, str]) -> bool:
+def _disk_notes_differ(vault_path: Path, rows: list[tuple[Any, Any]]) -> bool:
     try:
         disk_paths = _walk_vault_notes(vault_path)
     except OSError:
         return False
     vault_resolved = vault_path.resolve()
+    # The walk never enters a linked folder, so only a linked note needs resolve().
+    rel_of = {
+        str(p): p.relative_to(vault_path).as_posix()
+        for p in disk_paths if not p.is_symlink()
+    }
+    indexed_rel = {
+        rel_of.get(str(p)) or _vault_rel_key(str(p), vault_resolved): str(h or "")
+        for p, h in rows
+    }
     on_disk: dict[str, Path] = {}
     for p in disk_paths:
-        rel_key = _vault_rel_key(str(p), vault_resolved)
+        rel_key = rel_of.get(str(p)) or _vault_rel_key(str(p), vault_resolved)
         if rel_key not in indexed_rel:
             if load_note(p, vault_path) is not None:
                 return True
@@ -470,14 +456,18 @@ def _disk_notes_differ(vault_path: Path, indexed_rel: dict[str, str]) -> bool:
         on_disk[rel_key] = p
     if set(indexed_rel) - set(on_disk):
         return True
-    for rel_key, path in on_disk.items():
-        try:
-            digest = _note_hash(path)
-        except OSError:
-            return True
-        if digest != indexed_rel.get(rel_key, ""):
-            return True
-    return False
+    hashes = NoteHashes(vault_path, sha256_text)
+    try:
+        for rel_key, path in on_disk.items():
+            try:
+                digest = hashes.hash(path)
+            except OSError:
+                return True
+            if digest != indexed_rel.get(rel_key, ""):
+                return True
+        return False
+    finally:
+        hashes.save({str(p) for p in on_disk.values()})
 
 
 def _index_is_stale(core: Any) -> bool:
@@ -499,12 +489,7 @@ def _index_is_stale(core: Any) -> bool:
         rows = conn.execute("SELECT path, content_hash FROM notes").fetchall()
     except Exception:  # noqa: BLE001 — an unreadable index gives no staleness claim
         return False
-    vault_resolved = vault_path.resolve()
-    indexed_rel = {
-        _vault_rel_key(str(p_str), vault_resolved): str(h or "")
-        for p_str, h in rows
-    }
-    return _disk_notes_differ(vault_path, indexed_rel)
+    return _disk_notes_differ(vault_path, rows)
 
 
 def _embedder_problem(core: Any) -> bool:
@@ -538,10 +523,16 @@ def build_dossier_outcome(
     surface: str = "cli",
 ) -> dict[str, Any]:
     """Classify the post-egress dossier outcome without naming hidden notes."""
-    base = {
+    base: dict[str, Any] = {
         "supported_decisions": len(decisions),
         "unconfirmed_decisions": len(unconfirmed),
     }
+    is_vm = getattr(core, "role", "host") == "vm"
+    if is_vm and _index_is_stale(core):   # only its age is known, so the status stays
+        base["warning"] = (
+            f"This copy of the vault is more than {_snapshot_stale_seconds() / 3600:g} hours "
+            "old, so newer decisions can be missing. The host computer must be on to update it."
+        )
     model_reasons: list[str] = []
     if _embedder_problem(core):
         model_reasons.append("embedder_pending")
@@ -559,19 +550,15 @@ def build_dossier_outcome(
             ),
         }
 
-    if _index_is_stale(core):
-        stale_hint = (
-            "The snapshot is behind the files on disk — wait for host sync before "
-            "relying on this result."
-            if getattr(core, "role", "host") == "vm"
-            else "The index is behind the files on disk — run `brain sync` "
-            "before concluding no decision exists."
-        )
+    if not is_vm and _index_is_stale(core):
         return {
             **base,
             "status": "stale_index",
             "reason": "index_out_of_sync",
-            "hint": stale_hint,
+            "hint": (
+                "The index is behind the files on disk — run `brain sync` "
+                "before concluding no decision exists."
+            ),
         }
 
     if decisions:

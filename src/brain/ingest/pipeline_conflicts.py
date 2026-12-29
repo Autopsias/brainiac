@@ -341,6 +341,12 @@ def _admit_unseen_members(
         else max(floors, key=lambda item: cls.rank(item[0]))
     )
     req_tier, req_auth = chosen
+    budget = getattr(record, "budget", None)
+    if budget is None:
+        budget = {"bytes": 0, "items": 0}
+    else:  # the walk counted these members; the admission below counts them again
+        budget["items"] -= len(unseen_nested)
+        budget["bytes"] -= sum(len(item.get("data", b"")) for _, item, _ in unseen_nested)
     grouped: dict[tuple[str, int], list[dict[str, Any]]] = {}
     for parent_id, item, depth in unseen_nested:
         grouped.setdefault((parent_id, depth), []).append(item)
@@ -349,7 +355,7 @@ def _admit_unseen_members(
             items,
             parent_slug=parent_id,
             depth=depth,
-            budget=getattr(record, "budget", {"bytes": 0, "items": 0}),
+            budget=budget,
             drain=record.drain,
             provenance=getattr(record, "provenance", None),
             parent_tier=req_tier,
@@ -357,6 +363,23 @@ def _admit_unseen_members(
             origin=claims.origin_of(record.claimed) if record.claimed else None,
             admit=admit_fn,
         )
+
+
+def hold_existing(
+    vault: Path, note_id: str, floors: list[tuple[str, str]],
+    *, original_sha: str, incoming_name: str, index: Any | None,
+) -> dict[str, Any] | None:
+    """Hold a note, and its members on record, at each ``(level, authority)`` where it is stored lower.
+
+    It opens no archive: with the bytes at hand use ``apply_duplicate_tier_conflicts``. The signed note is
+    not rewritten; ``None`` means that it already stands at that level or above."""
+    targets = _ordered_conflict_targets(
+        note_id, parent=None, original_sha=original_sha, incoming_name=incoming_name,
+        known_descendants=tier_conflicts.descendant_ids_for(vault, note_id), walk_targets={}, sha_by_id={},
+    )
+    batch = tier_conflicts.record_tier_conflict_batch(
+        vault, specs=_build_batch_specs(vault, note_id, targets, floors), index=index)
+    return next((c for c in batch["conflicts"] if c.get("note_id") == note_id), None)
 
 
 def apply_duplicate_tier_conflicts(
@@ -460,7 +483,7 @@ def apply_duplicate_tier_conflicts(
     )
 
 
-def _read_archived_original_verified(
+def read_archived_original_verified(
     vault: Path, note_id: str, expected_sha: str,
 ) -> tuple[bytes, str] | None:
     if not expected_sha:
@@ -520,7 +543,7 @@ def recover_unresolved_containers(
     remaining: list[str] = []
 
     for cid, uc in sorted(unresolved.items()):
-        verified = _read_archived_original_verified(vault, cid, str(uc.get("original_sha") or ""))
+        verified = read_archived_original_verified(vault, cid, str(uc.get("original_sha") or ""))
         if verified is None:
             remaining.append(cid)
             continue

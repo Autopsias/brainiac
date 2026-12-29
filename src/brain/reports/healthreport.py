@@ -344,7 +344,9 @@ def render_health_report_html(data: dict[str, Any]) -> str:
         sections.append(brief_mod._section("Currency coverage", coverage_html))
     sections.append(brief_mod._section("Trend (recent runs)", _trend_table_html(data.get("trend") or [])))
 
+    checked_at = (data.get("doctor") or {}).get("checked_at") or "unknown"
     footer = (
+        f'<p class="meta">Full check (brain doctor) ran {brief_mod._esc(checked_at)}</p>'
         f'<p class="meta">brain {brief_mod._esc(data.get("engine_version", ""))} &middot; '
         f'generated {brief_mod._esc(datetime.datetime.now().isoformat(timespec="seconds"))} &middot; '
         f'vault {brief_mod._esc(data.get("vault", ""))}</p>'

@@ -51,6 +51,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from .._support.needs_you import needs_you
 from ..atomic_temp import write_text_atomic
 from .. import alerts as _alerts
 from ..alerts import staging as _alerts_staging
@@ -230,6 +231,16 @@ def exception_keys(data: dict[str, Any]) -> list[str]:
     return sorted(keys)
 
 
+def decision_count(data: dict[str, Any]) -> int | None:
+    """How many of :func:`exception_keys` the owner must decide or do; the rest are
+    notices. ``None`` when the findings feed is broken: then nobody knows."""
+    findings = data["findings"]
+    if any(findings.get(k) for k in ("unverified", "missing", "stale")):
+        return None
+    return len({str(q["key"]) for q in data["questions"]}
+               | {k for k, _t in findings.get("needs_step") or []})
+
+
 # ---------------------------------------------------------------------------
 # The signed machine summary (HARDENED:adv-2026-08-20, "SIGNED SUMMARY").
 # Producing it is this session's job; VERIFYING it against a runtime-pinned
@@ -238,6 +249,7 @@ def exception_keys(data: dict[str, Any]) -> list[str]:
 def build_json_summary(
     vault: Path, *, html_bytes: bytes, count: int, keys: list[str],
     page_path: str, generated_at: datetime.date | datetime.datetime, ceiling: str,
+    decisions: int | None = None,
 ) -> dict[str, Any]:
     """The signed ``exceptions.json`` payload. A signing failure (no key
     resolvable, e.g. a headless/CI run with no key file) degrades to
@@ -267,6 +279,7 @@ def build_json_summary(
         "count": count,
         "keys": list(keys),
         "page_path": page_path,
+        **({} if decisions is None else {"decisions": decisions}),
     }
     try:
         key, _source = _audit.resolve_signing_key()
@@ -289,7 +302,8 @@ def _keys_hash(keys: list[str]) -> str:
     return hashlib.sha256("\n".join(sorted(keys)).encode("utf-8")).hexdigest()
 
 
-def maybe_ping(vault: Path, keys: list[str], full_path: Path) -> str | None:
+def maybe_ping(vault: Path, keys: list[str], full_path: Path,
+               decisions: int | None = None) -> str | None:
     """Fire the desktop ping iff the exception KEY SET changed AND is
     non-empty — an unchanged set never re-pings, and a set that went back to
     empty pings nothing (the empty page is the news there, not a
@@ -304,7 +318,8 @@ def maybe_ping(vault: Path, keys: list[str], full_path: Path) -> str | None:
     current_hash = _keys_hash(keys)
     fresh = bool(keys) and current_hash != prev_hash
     out = _notify.fire_notification(
-        f"{len(keys)} thing(s) need you — open {full_path}") if fresh else None
+        f"{needs_you(f'{len(keys)} thing(s) need you', len(keys), decisions)}"
+        f" — open {full_path}") if fresh else None
     if not str(out or "").startswith("skipped"):  # a SKIP defers, never spends
         try:
             state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -326,6 +341,7 @@ def generate(core: Any, today: datetime.date | None = None) -> dict[str, Any]:
     d = today or datetime.date.today()
     data = collect_exceptions_data(core, d)
     keys = exception_keys(data)
+    decisions = decision_count(data)
     # VULN-3386: report the ceiling the VM leg actually ENFORCES (the signed
     # one), not the env-derived value — the page would otherwise claim a cap
     # the clamp no longer honors.
@@ -374,7 +390,8 @@ def generate(core: Any, today: datetime.date | None = None) -> dict[str, Any]:
     generated_at = datetime.datetime.now(datetime.timezone.utc)
     summary = build_json_summary(
         vault, html_bytes=html_bytes, count=len(keys), keys=keys,
-        page_path=page_path, generated_at=generated_at, ceiling=ceiling)
+        page_path=page_path, generated_at=generated_at, ceiling=ceiling,
+        decisions=decisions)
     json_path = runtime_dir / JSON_FILENAME
     _atomic_write(json_path, json.dumps(summary, indent=1, sort_keys=True))
     if summary["signature"]:
@@ -387,7 +404,7 @@ def generate(core: Any, today: datetime.date | None = None) -> dict[str, Any]:
             _log.warning("exceptions freshness record unwritable; only the last-run "
                          "date floor guards exceptions.json against replay")
 
-    ping = maybe_ping(vault, keys, full_path)
+    ping = maybe_ping(vault, keys, full_path, decisions)
     return {
         "mount_path": str(mount_path), "full_path": str(full_path),
         "json_path": str(json_path), "count": len(keys), "ping": ping,

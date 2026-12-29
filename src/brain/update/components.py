@@ -39,11 +39,9 @@ def _unlinked(tree):
 
 def matching_source(source, version):
     """Only a host-private checkout may supply a packager. Never follow a Cowork link."""
-    from ..doctor.vmstaging import ARCHES
     # Other worktrees and cached virtual environments are not packager inputs.
-    binaries = [f"dist/brain-linux-{arch}{ext}" for arch in ARCHES for ext in ("", ".version")]
     inputs = ("pyproject.toml", "tools", "src", "scripts", "plugins", ".agents/skills",
-              ".claude/skills", ".claude/settings.json", "dist/COMPAT", "dist/cowork-skills", *binaries,
+              ".claude/skills", ".claude/settings.json", "dist/COMPAT", "dist/cowork-skills",
               ".claude-plugin", "docs", "routines", "AGENTS.md", "packaging")
     return bool(source and _host_tree(source, inputs) and _ssot_version(source) == version)
 
@@ -114,7 +112,7 @@ def check(steps, doctor):
         name = row["surface"]
         if name.startswith("Desktop/Cowork plugin store") and (row.get("raw") or {}).get("action_needed"):
             pending.append("Cowork plugin")
-        if (name.startswith(("Staged workspace", "Staged skill bundles", "Staged VM binary",
+        if (name.startswith(("Staged workspace", "Staged skill bundles",
                              "Workspace release files")) and row["status"] in ("stale", "unknown")):
             pending.append("workspace")
         if name.startswith("MCP server vault") and row["status"] in ("stale", "unknown"):

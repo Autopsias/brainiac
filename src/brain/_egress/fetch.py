@@ -53,7 +53,8 @@ def _filled_in(value: str) -> list[str]:
     """``value``, with each part that ``curl`` fills in as any name or any path."""
     if not _FILLED_IN_RE.search(value):
         return [value] if value else []
-    return [_FILLED_IN_RE.sub(any_, value) for any_ in ("*", "*/**/*")]
+    # `**` also covers a folder like `.claude`; `${curl}` is judged as an unset variable.
+    return [_FILLED_IN_RE.sub(any_, value) for any_ in ("*", "**", "*/**/*", "${curl}")]
 
 
 def _value(args: Sequence[str], i: int, short: str, long: Sequence[str]) -> str:
@@ -76,7 +77,7 @@ def fetched(name: str, args: Sequence[str]) -> tuple[list[str], list[str]]:
     if name == "curl":
         args = [re.sub(r"^--expand-", "--", a) for a in args]
     else:  # `-n H` is `-nH`
-        args = [a + b if re.fullmatch(r"-[A-Za-z]*n", a) else a
+        args = [a + b if re.fullmatch(r"-[A-Za-z0-9#]*n", a) else a
                 for a, b in zip(args, [*args[1:], ""], strict=True)]
     files: list[str] = []
     into: list[str] = []

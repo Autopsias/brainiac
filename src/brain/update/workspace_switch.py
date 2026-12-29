@@ -12,7 +12,7 @@ import zipfile
 from ..atomic_temp import write_json_atomic
 from ..cowork_staging import staging_root_for_write
 from .._support.mount_rules import proven_off_all_mounts
-from .._support import workspace_release as release
+from .._support import retired_vm_program, workspace_release as release
 
 
 def destinations():
@@ -123,10 +123,12 @@ def finish(home, *, commit):
             raise OSError("Workspace changed during update. Kept recovery files.")
         if not commit:
             _undo(root, tmp, item["previous"])
-        cleanup.append(tmp)
+        cleanup.append((root, tmp))
     record.unlink()
-    for tmp in cleanup:
+    for root, tmp in cleanup:
         shutil.rmtree(tmp, ignore_errors=True)
+        if commit:  # only now is there no way back to a release that needs it
+            retired_vm_program.remove(root)
 
 
 def needs_repair():

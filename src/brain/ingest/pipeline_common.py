@@ -61,7 +61,8 @@ def _build_frontmatter(meta: dict[str, Any], body: str) -> str:
         elif isinstance(value, str):
             value = H.strip_control_chars(value)
             if key.startswith(("provenance.", "injection_assessment.")):
-                lines.append(f"{key}: {fm.yaml_scalar(value)}")
+                scalar = fm.yaml_date if key == "provenance.sent" else fm.yaml_scalar
+                lines.append(f"{key}: {scalar(value)}")
             elif any(char in value for char in ':#"\\'):
                 lines.append(f'{key}: "{_yaml_dq_escape(value)}"')
             else:

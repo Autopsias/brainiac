@@ -26,7 +26,7 @@ def run_ingest(
 
     ``lane``: the deliverables drop lane module, passed from above
     (see ``pipeline_run.run_ingest``)."""
-    from . import receipts
+    from . import import_record, receipts
 
     vault = core.vault
     inbox = common.inbox_dir(vault)
@@ -40,6 +40,8 @@ def run_ingest(
         "skipped": [],
         "dry_run": dry_run,
     }
+    if not dry_run:
+        import_record.ensure_import_record(vault)
     if not inbox.is_dir():
         report["reason"] = "no-inbox-dir"
         return report

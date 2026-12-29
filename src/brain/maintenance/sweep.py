@@ -12,11 +12,12 @@ import secrets
 import shlex as shlex
 import shutil
 import stat
-import sys
 from pathlib import Path
 from typing import Any
 import os
 import time
+
+from .._support.noreplace_rename import _load_noreplace_rename
 
 
 # ---------------------------------------------------------------------------
@@ -229,34 +230,6 @@ def _verify_source_at(
         raise shutil.SpecialFileError(f"`{name}` is not a regular file")
     if not _matches_expected(cur, expected, cutoff):
         raise _SourceChanged(f"`{name}` changed after age check")
-
-
-_RENAME_EXCL_DARWIN = 0x00000004  # <sys/stdio.h> RENAME_EXCL
-_RENAME_NOREPLACE_LINUX = 1       # <linux/fs.h> RENAME_NOREPLACE
-
-
-def _load_noreplace_rename():
-    """Return ``(fn, flag)`` for atomic no-clobber dir_fd rename, or ``None``."""
-    if sys.platform != "darwin" and not sys.platform.startswith("linux"):
-        return None
-    try:
-        libc = ctypes.CDLL(None, use_errno=True)
-    except OSError:
-        return None
-    sym, flag = (
-        ("renameatx_np", _RENAME_EXCL_DARWIN)
-        if sys.platform == "darwin"
-        else ("renameat2", _RENAME_NOREPLACE_LINUX)
-    )
-    fn = getattr(libc, sym, None)
-    if fn is None:
-        return None
-    fn.argtypes = [
-        ctypes.c_int, ctypes.c_char_p,
-        ctypes.c_int, ctypes.c_char_p, ctypes.c_uint,
-    ]
-    fn.restype = ctypes.c_int
-    return fn, flag
 
 
 _NOREPLACE_RENAME = _load_noreplace_rename()
@@ -510,23 +483,46 @@ def _copy_and_unlink_at(
         pass
 
 
+def _reserve_name_at(ifd: int, name: str) -> tuple[str, tuple[int, int]]:
+    """Take a free inbox name with an empty file, so a file that arrives between the
+    choice of the name and the rename gets another name. Returns the name and its inode."""
+    while True:
+        dst = _unique_name_at(ifd, name)
+        try:
+            fd = os.open(
+                dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=ifd
+            )
+        except FileExistsError:
+            continue
+        try:
+            return dst, _dev_ino(os.fstat(fd))
+        finally:
+            os.close(fd)
+
+
 def _move_at(
-    dfd: int, name: str, ifd: int, dst: str,
+    dfd: int, name: str, ifd: int,
     expected: tuple[int, int, int, int], cutoff: float,
-) -> None:
-    """Move ``name`` out of ``dfd`` to ``ifd/dst``, refusing post-age-check changes."""
+) -> str:
+    """Move ``name`` out of ``dfd`` into ``ifd`` and return its inbox name. Refuses
+    post-age-check changes and never replaces an inbox file."""
     _verify_source_at(dfd, name, expected, cutoff)
+    dst, reserved = _reserve_name_at(ifd, name)
     try:
         os.rename(name, dst, src_dir_fd=dfd, dst_dir_fd=ifd)
-    except OSError as exc:
-        if exc.errno != errno.EXDEV:
+    except BaseException as exc:
+        _unlink_if_same_inode_at(ifd, dst, reserved)
+        if not isinstance(exc, OSError) or exc.errno not in (errno.EXDEV, errno.ENOTDIR):
             raise
+        if exc.errno == errno.ENOTDIR:  # a folder took the place of the file
+            raise _SourceChanged(f"`{name}` is no longer a file") from exc
         _copy_and_unlink_at(dfd, name, ifd, dst, expected, cutoff)
-        return
+        return dst
     post = os.stat(dst, dir_fd=ifd, follow_symlinks=False)
     if not _matches_expected(post, expected, cutoff):
         _restore_renamed_at(ifd, dst, dfd, name)
         raise _SourceChanged(f"`{name}` changed during rename")
+    return dst
 
 
 def _move_path_checked(
@@ -626,8 +622,7 @@ def _sweep_dir(d: Path, dfd: int | None, inbox: _PinnedInbox, cutoff: float,
                 moved_name = name
             else:
                 ifd = inbox.pin()
-                moved_name = _unique_name_at(ifd, name)
-                _move_at(dfd, name, ifd, moved_name, expected, cutoff)
+                moved_name = _move_at(dfd, name, ifd, expected, cutoff)
             rid = _issue_scheduled_receipt(inbox.path, moved_name)
             if rid:
                 report.setdefault("receipts", []).append(

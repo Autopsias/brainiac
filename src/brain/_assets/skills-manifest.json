@@ -162,14 +162,14 @@
       "files": {
         "SKILL.md": {
           "mime_type": "text/markdown",
-          "sha256": "9eea641319d26e5c85b22ff539bec880628cbf4c57014b4f508622ed837ab1a2",
-          "size": 17371
+          "sha256": "7bcd1e6cc6c2b2bf1553ea7c9643b05dea981182e9ba263f09338962f00de18e",
+          "size": 17529
         }
       },
-      "guide_sha256": "9eea641319d26e5c85b22ff539bec880628cbf4c57014b4f508622ed837ab1a2",
-      "guide_size": 17371,
+      "guide_sha256": "7bcd1e6cc6c2b2bf1553ea7c9643b05dea981182e9ba263f09338962f00de18e",
+      "guide_size": 17529,
       "name": "vm-doctor"
     }
   },
-  "version": "0.28.3"
+  "version": "0.29.1"
 }

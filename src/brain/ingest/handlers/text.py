@@ -8,6 +8,15 @@ from .base import ExtractResult, Handler, density_gate
 _ENCODINGS = ("utf-8", "utf-8-sig", "latin-1")
 
 
+def decode_text(raw: bytes) -> str | None:
+    for enc in _ENCODINGS:
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return None
+
+
 class TextHandler(Handler):
     extensions = (".txt", ".md", ".markdown", ".csv")
     dependency_name = "stdlib"
@@ -28,13 +37,7 @@ class TextHandler(Handler):
             return ExtractResult.quarantine(
                 "text_read_error", warnings=[f"{type(exc).__name__}: {exc}"]
             )
-        text: str | None = None
-        for enc in _ENCODINGS:
-            try:
-                text = raw.decode(enc)
-                break
-            except UnicodeDecodeError:
-                continue
+        text = decode_text(raw)
         if text is None:
             return ExtractResult.quarantine("text_decode_error")
         reason = density_gate(text)

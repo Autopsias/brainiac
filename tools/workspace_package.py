@@ -37,16 +37,6 @@ def payload(root, version, shim):
             if z.read(f"{name}/VERSION").decode().strip() != version:
                 raise ValueError("Wrong bundle version")
         yield f"skills/{bundle.name}", bundle.read_bytes()
-    sums = []
-    for arch in ("aarch64", "x86_64"):
-        binary = root / "dist" / f"brain-linux-{arch}"
-        if binary.with_suffix(".version").read_text().strip() != version:
-            raise ValueError("Wrong binary version")
-        for path in (binary, binary.with_suffix(".version")):
-            data = path.read_bytes()
-            sums.append(f"{hashlib.sha256(data).hexdigest()}  {path.name}\n")
-            yield f"bin/{path.name}", data
-    yield "bin/SHA256SUMS", "".join(sorted(sums, key=lambda s: s.split()[1])).encode()
     yield "brain", shim.encode()
     for name in ("AGENTS.md", "docs/retrieval-knobs.md"):
         yield name, (root / name).read_bytes()
@@ -223,7 +213,6 @@ def build(root, dest):
     from brain._support.workspace_release import NAME
 
     subprocess.run([sys.executable, "-B", "tools/package_clients.py"], cwd=root, check=True)
-    subprocess.run(["bash", "tools/build_brain_binary_linux.sh"], cwd=root, check=True)
     record = sign_archive(dest / NAME, payload(root, __version__, SHIM_CONTENT), __version__)
     (dest / "workspace-release.json").write_text(json.dumps(record, sort_keys=True) + "\n")
 

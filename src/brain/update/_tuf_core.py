@@ -13,6 +13,8 @@ import http.client
 import json
 import re
 import socket
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -21,6 +23,7 @@ from typing import Any, Callable, TypeGuard
 SPEC_MAJOR = "1"
 TUF_ROLES = ("root", "timestamp", "snapshot", "targets")
 MAX_METADATA_BYTES = 1_048_576
+MIN_DOWNLOAD_BYTES_PER_SECOND = 50_000  # more time only for the part of a file above the metadata limit
 MAX_ROOT_ROTATIONS = 32
 MAX_CLOCK_SKEW_SECONDS = 300.0
 
@@ -661,6 +664,49 @@ def fetch_feed_bytes(
     max_bytes: int = MAX_METADATA_BYTES,
     allow_404: bool = False,
 ) -> bytes | None:
+    """Fetch bounded bytes within one limit for the whole answer. The socket timeout counts per read,
+    so a server that sends a byte now and then could hold the caller and its locks without an end."""
+    limit = timeout + max(0, max_bytes - MAX_METADATA_BYTES) / MIN_DOWNLOAD_BYTES_PER_SECOND
+    done: list[tuple[bytes | None, BaseException | None]] = []
+
+    def work() -> None:
+        try:
+            done.append((_fetch_feed_bytes_unbounded(
+                url, expected_origin=expected_origin, auth_token=auth_token, timeout=timeout,
+                max_bytes=max_bytes, allow_404=allow_404, deadline=time.monotonic() + limit), None))
+        except BaseException as exc:  # noqa: BLE001 — raised again in the caller
+            done.append((None, exc))
+
+    # shortcut: a server that drips its headers or the body of a redirect keeps this one thread until the process ends;
+    # the update job is short.
+    worker = threading.Thread(target=work, name="feed-fetch", daemon=True)
+    worker.start()
+    worker.join(limit)
+    if not done:
+        raise TufVerificationError(f"feed timeout: no complete answer in {limit:g} s", reason_code="lookup_timeout")
+    data, exc = done[0]
+    if exc is not None:
+        raise exc
+    return data
+
+
+def _read_body(resp: Any, max_bytes: int, deadline: float) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := resp.read1(65536):  # read1 returns after each packet, so the reader sees the deadline
+        if time.monotonic() > deadline:
+            raise TufVerificationError("feed timeout: the answer took too long", reason_code="lookup_timeout")
+        total += len(chunk)
+        if total > max_bytes:
+            raise TufVerificationError("feed response exceeded size limit", reason_code="lookup_malformed")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _fetch_feed_bytes_unbounded(
+    url: str, *, expected_origin: str, auth_token: str | None, timeout: float, max_bytes: int, allow_404: bool,
+    deadline: float,
+) -> bytes | None:
     """Fetch bounded bytes from one verified origin with cross-origin redirect blocking."""
     if url_origin(url) != expected_origin:
         raise TufVerificationError("request URL left verified feed origin", reason_code="feed_untrusted")
@@ -676,14 +722,7 @@ def fetch_feed_bytes(
         with opener.open(req, timeout=timeout) as resp:
             if url_origin(resp.geturl()) != expected_origin:
                 raise TufVerificationError("response URL left verified feed origin", reason_code="feed_untrusted")
-            chunks: list[bytes] = []
-            total = 0
-            while chunk := resp.read(65536):
-                total += len(chunk)
-                if total > max_bytes:
-                    raise TufVerificationError("feed response exceeded size limit", reason_code="lookup_malformed")
-                chunks.append(chunk)
-            return b"".join(chunks)
+            return _read_body(resp, max_bytes, deadline)
     except urllib.error.HTTPError as exc:
         code = exc.code
         exc.close()

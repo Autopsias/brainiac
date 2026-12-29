@@ -15,6 +15,7 @@ from ..doctor import (
     CHANNEL_PYPI_UV,
     CHANNEL_VENV_WHEEL,
 )
+from ._python_module import absolute_program, run_python_module
 from .pycache_cleanup import prune_orphan_cos_pycache
 from . import rollback
 from .. import config
@@ -84,8 +85,8 @@ def upgrade_pip_user(
 ) -> subprocess.CompletedProcess[str]:
     """Upgrade the user-site distribution, to exactly ``pin`` when given."""
     spec = _pinned(pin, pin_artifact) if pin else "brainiac-cli[mcp]"
-    return run([python_executable, "-m", "pip", "install", "--user", "--upgrade", spec],
-               timeout=ENGINE_INSTALL_TIMEOUT_S)
+    return run_python_module(run, [absolute_program(python_executable), "-m", "pip", "install", "--user", "--upgrade", spec],
+                              timeout=ENGINE_INSTALL_TIMEOUT_S)
 
 
 def upgrade_venv_wheel(
@@ -135,9 +136,9 @@ def probe_isolated_pip(candidate: Path, target_python: Path, run: Runner) -> Opt
 
     ``--python`` and ``--isolated`` are pip global options and MUST precede the ``install`` subcommand.
     """
-    prefix = [str(candidate), "-m", "pip", "--isolated", "--python", str(target_python)]
+    prefix = [absolute_program(candidate), "-m", "pip", "--isolated", "--python", absolute_program(target_python)]
     try:
-        probe = run([*prefix, "--version"], timeout=60)
+        probe = run_python_module(run, [*prefix, "--version"], timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
     if probe.returncode == 0 and "pip " in (probe.stdout or "").lower():
@@ -152,7 +153,7 @@ def _venv_wheel_install_cmd(
     env_py = rollback._env_python(env_dir)
     uv_bin = shutil.which("uv")
     if uv_bin:
-        return [uv_bin, "pip", "install", "--no-config", "--python", str(env_py), "--upgrade", target]
+        return [uv_bin, "pip", "install", "--no-config", "--python", absolute_program(env_py), "--upgrade", target]
     seen: set[str] = set()
     for cand in (resolve_base_python(env_dir, python_executable), Path(python_executable)):
         key = str(cand)
@@ -235,17 +236,17 @@ def _install_on_channel(channel, run, *, engine_src, has_checkout, legacy_venv_d
             return upgrade_pip_user(run, python_executable, pin_version, pin_artifact), brain_bin
         pip_path = venv_bin(legacy_venv_dir, "pip")
         if channel == CHANNEL_VENV_WHEEL:
-            target = (f"{engine_src}[mcp]" if has_checkout
+            target = (f"{os.path.abspath(engine_src)}[mcp]" if has_checkout
                       else _pinned(pin_version, pin_artifact) if pin_version else "brainiac-cli[mcp]")
             if not pip_path.exists():
                 ext_cmd = _venv_wheel_install_cmd(legacy_venv_dir, python_executable, target, run)
                 if ext_cmd is not None:
-                    return run(ext_cmd, timeout=ENGINE_INSTALL_TIMEOUT_S), legacy_bin
+                    return run_python_module(run, ext_cmd, timeout=ENGINE_INSTALL_TIMEOUT_S), legacy_bin
             return upgrade_venv_wheel(run, pip_path, target), legacy_bin
         if not has_checkout:
             return None, brain_bin
         if not pip_path.exists():
-            run(["python3", "-m", "venv", str(legacy_venv_dir)])
+            run_python_module(run, ["python3", "-m", "venv", os.path.abspath(legacy_venv_dir)])
         return upgrade_editable(run, pip_path, engine_src), legacy_bin
     except (OSError, subprocess.SubprocessError) as exc:  # a timeout too: switch back later
         return subprocess.CompletedProcess([], 1, "", f"{type(exc).__name__}: {exc}"), brain_bin
@@ -827,8 +828,6 @@ def _stage_failure(stage_info: dict) -> str | None:
             f"SSOT {stage_info['ssot_version']!r} after re-stage — "
             "engine copy landed a missing/stale _version.py stamp"
         )
-    if not stage_info.get("binaries_ok", True):
-        return stage_info["binaries_detail"]
     if stage_info["skills_shipped"] == 0:
         return (f"no .skill bundles found in {stage_info['skills_src_dir']} "
                 "to refresh — run tools/package_clients.py in the checkout")

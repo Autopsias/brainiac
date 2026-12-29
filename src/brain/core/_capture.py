@@ -36,6 +36,21 @@ def _notes_count(p: Path) -> int | None:
         return -1  # present but unreadable/corrupt
 
 
+def _untriaged_drift(host: Any) -> set[str]:
+    """Paths whose current bytes nothing signed or triaged explains (VULN-3387)."""
+    audit = getattr(host, "audit", None)
+    if audit is None:
+        return set()
+    try:
+        return {rec["path"] for rec in audit.content_drift(host.vault)
+                if rec.get("disposition") is None}
+    except Exception as exc:  # noqa: BLE001 — fail closed so prior good snapshot stays intact
+        raise RuntimeError(
+            f"refusing to publish snapshot: drift assessment failed "
+            f"({type(exc).__name__}: {exc})"
+        ) from exc
+
+
 class CoreCaptureService(CoreBound):
     """Capture lifecycle methods for BrainCore."""
 
@@ -65,7 +80,6 @@ class CoreCaptureService(CoreBound):
         note_id = safe_slug(note_id)
         staged = _stamp_draft_frontmatter(content, note_id, is_source)
         inbox = self._host.capture_inbox_dir()
-        inbox.mkdir(parents=True, exist_ok=True)
         target = _stage_draft_unique(inbox, note_id, staged)
         return {
             "draft": str(target),
@@ -252,7 +266,7 @@ class CoreCaptureService(CoreBound):
         # keyword argument (`ingest_transcript(..., classification="Internal")`)
         # and the module is not used in this method. Renaming it would break
         # every caller to silence a name collision that costs nothing here.
-        document_date: str | None = None, classification: str = "Internal",  # noqa: F811
+        document_date: str | None = None, classification: str | None = None,  # noqa: F811
     ) -> dict[str, Any]:
         """HOST-only: promote one transcript ``.md`` file into ``vault/raw/``
         with explicit provenance (ADR-0003 Ruling 1 companion / ING-04).
@@ -266,12 +280,13 @@ class CoreCaptureService(CoreBound):
         self._host._require_host("ingest a transcript")
         from ..ingest.transcript import ingest_transcript as _ingest_transcript
 
-        return _ingest_transcript(
-            self._host, path, origin=origin, language=language,
-            document_date=document_date, classification=classification,
-        )
+        with vault_writer_lock(self._host.vault, verb="ingest-transcript"):
+            return _ingest_transcript(
+                self._host, path, origin=origin, language=language,
+                document_date=document_date, classification=classification,
+            )
     def sync(self, *, drain: bool = True, publish: bool = False,
-             json_mode: bool = False) -> dict[str, Any]:
+             json_mode: bool = False, skip_unchanged: bool = False) -> dict[str, Any]:
         """Incremental index reconcile (IDX-03), draining capture drafts AND
         the ingestion drop zone first.
 
@@ -281,7 +296,7 @@ class CoreCaptureService(CoreBound):
         nightly `maintain` floor); ``publish`` additionally republishes the
         read-only snapshot so a VM session's next read sees the just-committed
         note (closing the capture loop). Set ``drain=False`` only for a host
-        read-only reconcile."""
+        read-only reconcile. ``skip_unchanged`` goes to ``publish_snapshot``."""
         self._host._require_host("sync (mutate) the index")
         with vault_writer_lock(self._host.vault, verb="sync"):
             pre_sync_res: dict[str, Any] | None = None
@@ -321,9 +336,11 @@ class CoreCaptureService(CoreBound):
             from .. import supersede_declared  # SUP-01: after the reconcile, same lock
             supersede_declared.apply_pending(self._host, ingest_res)
             if publish:
-                idx_res["snapshot"] = self._host.publish_snapshot()
+                idx_res["snapshot"] = self._host.publish_snapshot(skip_unchanged=skip_unchanged)
             return idx_res
-    def publish_snapshot(self, dest: str | Path | None = None) -> dict[str, Any]:
+    def publish_snapshot(
+        self, dest: str | Path | None = None, *, skip_unchanged: bool = False,
+    ) -> dict[str, Any]:
         """Publish a read-only, generation-stamped snapshot of the authoritative
         host index (atomic). The VM mounts this read-only; it never writes the
         authoritative DB. HOST-broker only.
@@ -332,25 +349,22 @@ class CoreCaptureService(CoreBound):
         (and no triaged disposition explains) is withheld from this copy —
         the untrusted VM leg must not receive an out-of-band edit ahead of
         triage, whatever sync did with it. The host's own reads stay on the
-        authoritative index, untouched."""
+        authoritative index, untouched.
+
+        ``skip_unchanged`` (the hourly fold only): keep the published copy when
+        ``_snapshot_skip`` proves that a new one would say the same. The result
+        then describes that copy and carries ``skipped_unchanged: True``."""
         self._host._require_host("publish a snapshot")
+        from . import _snapshot_skip as snapshot_skip
         from ..snapshot import publish_snapshot as _publish
 
-        withhold: set[str] = set()
-        audit = getattr(self._host, "audit", None)
-        if audit is not None:
-            try:
-                for rec in audit.content_drift(self._host.vault):
-                    if rec.get("disposition") is None:
-                        withhold.add(rec["path"])
-            except Exception as exc:  # noqa: BLE001 — fail closed so prior good snapshot stays intact
-                raise RuntimeError(
-                    f"refusing to publish snapshot: drift assessment failed "
-                    f"({type(exc).__name__}: {exc})"
-                ) from exc
         from ..runtime.tier_conflicts import effective_conflict_policy
         dest_dir = Path(dest) if dest else config.snapshot_dir(self._host.vault)
+        source_db = Path(self._host.index.db_path)
+        vault = Path(self._host.vault)
         with vault_writer_lock(self._host.vault, verb="snapshot"):
+            # Every input is read inside the lock, so all belong to one state.
+            withhold = _untriaged_drift(self._host)
             try:
                 c_id, c_path, raw_zone_floor = effective_conflict_policy(self._host.vault)
                 conflict_floors = (c_id, c_path)
@@ -359,13 +373,25 @@ class CoreCaptureService(CoreBound):
                     f"refusing to publish snapshot: conflict floor assessment failed "
                     f"({type(exc).__name__}: {exc})"
                 ) from exc
-            res = _publish(
-                self._host.index.db_path,
-                dest_dir,
-                withhold_paths=withhold,
-                conflict_floors=conflict_floors,
-                raw_zone_floor=raw_zone_floor,
-            ).to_dict()
+            inputs = snapshot_skip.copy_inputs(
+                source_db, dest_dir, withheld=withhold,
+                conflict_floors=conflict_floors, raw_zone_floor=raw_zone_floor,
+            ) if dest is None else None
+            kept = snapshot_skip.unchanged_copy(
+                source_db, vault, dest_dir, inputs) if skip_unchanged else None
+            if kept is not None:
+                res = {**kept.to_dict(), "skipped_unchanged": True}
+            else:
+                manifest = _publish(
+                    source_db,
+                    dest_dir,
+                    withhold_paths=withhold,
+                    conflict_floors=conflict_floors,
+                    raw_zone_floor=raw_zone_floor,
+                )
+                if dest is None:
+                    snapshot_skip.remember_copy(source_db, vault, inputs, manifest)
+                res = manifest.to_dict()
         if withhold:
             res["withheld_drift_paths"] = sorted(withhold)
         return res

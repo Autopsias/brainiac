@@ -454,6 +454,9 @@ def _compact_envelope(out: dict[str, Any], budget: int) -> None:
                 _fit_str_field(copied, field, out, budget)
                 if _json_size(out) > budget:
                     copied.pop(field, None)
+    outcome = out.get("outcome")
+    if _json_size(out) > budget and isinstance(outcome, dict) and outcome.get("warning"):
+        out["outcome"] = {**outcome, "warning": "Old copy: newer decisions can be missing."}
     for field in ("care_warning", "query", "pattern", "note", "message"):
         if _json_size(out) > budget:
             _fit_str_field(out, field, out, budget)
@@ -561,8 +564,8 @@ def _shed_dossier_outcome_and_retired(out: dict[str, Any], budget: int) -> None:
             continue
         val = out[opt_key]
         if opt_key == "outcome" and isinstance(val, dict) and val.get("status"):
-            out[opt_key] = {"status": val["status"]}
-            if _json_size(out) <= budget:
+            out[opt_key] = {k: val[k] for k in ("status", "warning") if val.get(k)}
+            if _json_size(out) <= budget or val.get("warning"):   # an old copy is always named
                 continue
         out.pop(opt_key, None)
 

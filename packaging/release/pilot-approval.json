@@ -1,20 +1,20 @@
 {
-  "approved_at": "2026-12-27T08:24:12Z",
-  "approver_note": "Owner-approved publish v0.28.3 (Owner via AskUserQuestion, 2026-12-27: approved testpypi, public-git, release-asset and the acceptance waiver for v0.28.3; publish now, install on this Mac after the 08:00 synthesis)",
+  "approved_at": "2026-12-29T13:42:29Z",
+  "approver_note": "Owner-approved publish v0.29.1 (owner on the Today page of Run Board, 2026-12-29 13:33, decision E1: publish and install (pick 65a562ad0ce8))",
   "artifacts": {
-    "export_sha256": "97049a3b68c02269e845d071cff76030126761116bfa34e10db88cd60e19cd57",
-    "npm_package_sha256": "dfe7c077c8b9bded98f1dd85db485e4bb7671c1957135929ca9b77af5bd07622",
-    "npm_tarball_content_sha256": "60baffd3dfb3ce8b3a2bbd92196b7bdb5285177a3d198f22f9d69420550326f3",
-    "npm_tarball_filename": "brainiac-install-0.28.3.tgz",
-    "npm_tarball_sha256": "189106e4e814f2c2eecb5e95564c2f79616971dcbf8e8c632450eac22a405b47",
-    "sdist_content_sha256": "b63bae664b24abdf8e56709653f145276e59ae4935d5e01884c9f2e5c70a127a",
-    "sdist_filename": "brainiac_cli-0.28.3.tar.gz",
-    "sdist_sha256": "682fcf8842f01b6bdb6f4a4bda4191708ddd1dd592930d1dd18491f3bacb81f8",
-    "wheel_content_sha256": "19cd85ca9c0beefdbc6074b0f4b88f54b9372cf665bbb7ef3813597e9ed74a25",
-    "wheel_filename": "brainiac_cli-0.28.3-py3-none-any.whl",
-    "wheel_sha256": "681d0a67dac27a004387c16ba912d335836f1066e56e961fbc2d98b3ce915832",
-    "workspace_archive_sha256": "920b255a9a5f835ee29c33de75f64f3bf7529c93fde1155a34c7007f71e7428a",
-    "workspace_release_sha256": "9bb37f01e29fdd4510360dd14f543fcae06e1334419a5419e8b8ba19143169f1"
+    "export_sha256": "8951a4dc1db5bba691c32357783a28716afc08ba34911429f2a5d17fcb4b8554",
+    "npm_package_sha256": "6d06f70cff40786a634819427e367186bca70de4de6d628ee73ae2da1f6925f0",
+    "npm_tarball_content_sha256": "cc336b0fa1fe0f5055dd8576646be0592d9097edf8833cb4816ecc0eff6b0c81",
+    "npm_tarball_filename": "brainiac-install-0.29.1.tgz",
+    "npm_tarball_sha256": "c562ac156c220b71523233ffa18e6b9765ad05893c637fc2053c657c22392322",
+    "sdist_content_sha256": "523fc1731179d9fc133721ca27327e3ac050d78cd2e12b4cdf0d3209448d3bec",
+    "sdist_filename": "brainiac_cli-0.29.1.tar.gz",
+    "sdist_sha256": "47d5ec7cbc43f3b5c54e1d42aa43adaec474fe5b0e57d8ed13fef24b6b750a1f",
+    "wheel_content_sha256": "c42210e52edab4107c2530ff4f248c02a238e5534600ef32e4b0833ae3035365",
+    "wheel_filename": "brainiac_cli-0.29.1-py3-none-any.whl",
+    "wheel_sha256": "593dd6aadb24ade32af51faa86bbee70ff984c0732c23b08bef16dcd918e379f",
+    "workspace_archive_sha256": "dec0465caf76352df3e89a45267a252c64ea41c263feae4a3f05d978b2b1012d",
+    "workspace_release_sha256": "c3212f37490cbeeee12f001007cc1522ae2799f45dd3446ec80da6eaedb596a9"
   },
   "authority_role": "pilot-approval",
   "pilot_summary": {
@@ -24,22 +24,22 @@
     ],
     "receipt_count": 3,
     "receipt_sha256s": [
-      "02000e3629b36deff5b485711f178923e854e96c1bb67b0e784797bd65da9a5c",
-      "0a5cf50ff7fe63a21580492d78a72cfac53f99cd7ea58adb2616786a715a487d",
-      "bb26a7844bdc52f8b74341002e89459f88e2316ece29f8f7b28ce604159f9ec4"
+      "78d207a6c94e9d5131ed209a8109fc51dbfe800c7a10c6e7779856bc5a06221a",
+      "818056219ab37ae9afc89993f6a64748cae0214735ab0cef8306b1f3a1470a52",
+      "e4f86a10115b94dc2002da945d125c71e4f3527131c1123579965935ad2acafd"
     ],
     "scenarios": [
       "clean_install",
       "previous_version_upgrade",
       "recovery"
     ],
-    "scope_waiver_reason": "macOS-only pilot scope (Owner via AskUserQuestion, 2026-12-27: approved testpypi, public-git, release-asset and the acceptance waiver for v0.28.3; publish now, install on this Mac after the 08:00 synthesis); native Linux and Windows receipts pending"
+    "scope_waiver_reason": "macOS-only pilot scope (owner on the Today page of Run Board, 2026-12-29 13:33, decision E1: publish and install (pick 65a562ad0ce8)); native Linux and Windows receipts pending"
   },
   "public_key": "1b4ef88a39c779cea0b4100fc47346b70381ecd7ebc6ca64a75b2d56684d093d",
   "rehearsal": false,
   "schema": "release-pilot-approval/1",
-  "signature": "3b118684e35fa3c1cb31024d5ecebdb757f3bd31f420c5d1ec7721cd9892ac7b8d0d5c41e22009520927b7b20a4192e259ba62df38e8ba01ac653db66ece150c",
-  "source_date_epoch": 1798336568,
-  "tag": "v0.28.3",
-  "version": "0.28.3"
+  "signature": "a937e58dff457da446b798ac97c751c985cfd51069bcc97ff0d9b34d1996bb75d430f0089bd97b84d63d87c56488856d19316f4d6da5766978574123f0ea120f",
+  "source_date_epoch": 1798548882,
+  "tag": "v0.29.1",
+  "version": "0.29.1"
 }

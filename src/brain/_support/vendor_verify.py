@@ -730,58 +730,6 @@ class StagingTransaction:
         self._closed = True
 
 
-def activate_staged_dirs(
-    parent_dir: Path,
-    items: list[tuple[str, str, str]],
-    *,
-    journal_name: str = DEFAULT_JOURNAL,
-) -> None:
-    """Activate ``[(target_name, staged_name, kind), ...]`` under a host-private
-    journal and leave backups retained in ``verifying`` state until commit."""
-    parent = Path(parent_dir)
-    tx = StagingTransaction(parent, journal_name=journal_name)
-    for target_name, staged_name, kind in items:
-        tx.add(target_name, parent / staged_name, kind=kind)
-    tx.activate()
-
-
-def commit_staging_tx(
-    parent_dir: Path, *, journal_name: str = DEFAULT_JOURNAL
-) -> bool:
-    """Finalize a host-authenticated ``verifying`` staging journal."""
-    parent = Path(parent_dir)
-    safe_name = _validate_journal_name(journal_name)
-    host_dir = _host_tx_dir(parent, create=False)
-    host_journal = host_dir / safe_name
-    parsed = _read_valid_journal(host_journal, parent=parent, require_parent_match=True)
-    if parsed is None or parsed.state not in ("verifying", "committed"):
-        return False
-    host_payload = {
-        "schema": JOURNAL_SCHEMA,
-        "tx_id": parsed.tx_id,
-        "parent_dir": real_key(parent),
-        "state": "committed",
-        "entries": [e.to_dict() for e in parsed.entries],
-    }
-    hint_payload = {
-        "schema": JOURNAL_SCHEMA,
-        "tx_id": parsed.tx_id,
-        "state": "committed",
-        "entries": [e.to_dict() for e in parsed.entries],
-    }
-    _write_json_atomic(host_journal, host_payload)
-    if parent.is_dir() and not parent.is_symlink():
-        _write_json_atomic(parent / safe_name, hint_payload)
-    for entry in parsed.entries:
-        _remove_bound_dir(parent, entry, which="backup")
-        _remove_bound_dir(parent, entry, which="staged")
-    _unlink_regular_file(parent / safe_name)
-    _unlink_regular_file(host_journal)
-    _fsync_dir(parent)
-    _fsync_dir(host_dir)
-    return True
-
-
 # ---------------------------------------------------------------------------
 # Host-private verification copies & O_NOFOLLOW byte-digest tree checks
 # ---------------------------------------------------------------------------
@@ -886,20 +834,3 @@ def verify_tree_matches_manifest(
     for rel, expected_sha in manifest.files.items():
         if not hmac.compare_digest(actual.files[rel], expected_sha):
             raise RuntimeError(f"{label} digest mismatch for {rel!r}")
-
-
-def verify_tree_matches_host_copy(
-    verified_dir: Path,
-    target_dir: Path,
-    *,
-    label: str = "activated workspace",
-) -> None:
-    """Verify ``target_dir`` matches a host-private ``verified_dir`` byte-for-byte."""
-    verified = Path(verified_dir)
-    target = Path(target_dir)
-    if paths_overlap(verified, target):
-        raise RuntimeError(
-            f"refusing to verify {label} against overlapping path {verified}"
-        )
-    manifest = snapshot_tree_nofollow(verified, label=f"host verified {label}")
-    verify_tree_matches_manifest(manifest, target, label=label)

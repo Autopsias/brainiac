@@ -266,6 +266,15 @@ def _render_compact_notes(
         lines.append(f"next: {summary['next_action']}")
 
 
+def _render_outcome(lines: list[str], outcome: dict) -> None:
+    if outcome.get("warning"):
+        lines.append(f"-- {outcome['warning']}")
+    if outcome.get("status", "supported") != "supported":
+        lines.append(f"== outcome: {outcome['status']} ({outcome.get('reason', '')}) ==")
+        if outcome.get("hint"):
+            lines.append(f"  {outcome['hint']}")
+
+
 def _render_dossier(
     decisions, sources, res, report, freshness,
     *, unconfirmed=None, outcome=None, comparison=None, decision_summary=None,
@@ -280,10 +289,7 @@ def _render_dossier(
     so every human surface says the same words.
     """
     lines: list[str] = []
-    if outcome and outcome.get("status") != "supported":
-        lines.append(f"== outcome: {outcome['status']} ({outcome.get('reason', '')}) ==")
-        if outcome.get("hint"):
-            lines.append(f"  {outcome['hint']}")
+    _render_outcome(lines, outcome or {})
     lines.append(f"== decision layer ({len(decisions)}) ==")
     for h in decisions:
         prov = (

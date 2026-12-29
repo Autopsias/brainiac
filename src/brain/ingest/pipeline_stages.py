@@ -358,9 +358,11 @@ def tierguard_stage(record: ClaimRecord) -> ClaimRecord:
         return record
     from ..graph import autolink
     from ..notes import safe_slug
+    from .import_record import waiting_floor
 
     assert record.claimed is not None
     assert record.result is not None
+    assert record.original_bytes is not None
     stem = files.slugify_stem(record.claimed.stem)
     record.slug = safe_slug(f"{record.drain.today}-{stem}")
     archive_subdir = (
@@ -391,13 +393,27 @@ def tierguard_stage(record: ClaimRecord) -> ClaimRecord:
     )
     if record.deliverable:
         record.drain.lane.declare_tier(record)
-    from ..classification import rank as _tier_rank
+    from ..classification import TIERS as _TIERS, rank as _tier_rank
 
     # The file's own declared label is a floor too, applied AFTER the lane's
     # tier so neither the Internal default nor a sidecar can store it lower.
     for floor in (record.tier_floor, common.declared_classification(record.result.markdown)):
         if floor and _tier_rank(floor) > _tier_rank(str(record.meta["classification"])):
             record.meta["classification"] = floor
+    # DATA-01: so is the level of a file that can be a known one without its entry.
+    if _tier_rank(str(record.meta["classification"])) < _tier_rank(_TIERS[-1]):
+        why: list[str] = []
+        audit_log = getattr(getattr(record.drain.core, "audit", None), "log_path", None)
+        known_floor = waiting_floor(
+            record.drain.vault, record.original_bytes, own=record.archive_path, slug=record.slug,
+            note_id=record.drain.manifest.get(record.original_sha, ""), why=why,
+            audit_log=audit_log)
+        if known_floor and _tier_rank(known_floor) > _tier_rank(str(record.meta["classification"])):
+            if why:
+                record.raised_why = (
+                    f"; raised {record.meta['classification']} -> {known_floor}: {why[0]}")
+                record.result.warnings.append(f"level raised to {known_floor}: {why[0]}")
+            record.meta["classification"] = known_floor
     record.verdict = record.drain.guard.verdict(
         record.linked_markdown,
         str(record.meta["classification"]),
@@ -453,6 +469,7 @@ def signed_note_write_stage(record: ClaimRecord) -> ClaimRecord:
     if record.terminal:
         return record
     from .. import frontmatter as fm
+    from .import_record import archived_at
 
     assert record.claimed is not None
     assert record.archive_path is not None
@@ -491,8 +508,8 @@ def signed_note_write_stage(record: ClaimRecord) -> ClaimRecord:
         note_rel,
         content,
         reason=(
-            f"ingest {record.orig_name} -> raw/{record.slug}.md "
-            f"(original archived at {record.archive_path.relative_to(record.drain.vault)})"
+            f"ingest {record.orig_name}{record.raised_why} -> raw/{record.slug}.md "
+            + archived_at(record.archive_path.relative_to(record.drain.vault), record.original_sha)
         ),
         subtree="raw",
     )

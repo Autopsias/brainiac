@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -32,6 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 GOVRUN = "~/.claude/scripts/govrun"
 BUSY = 75
+NO_TESTS = 5  # pytest: the selection is empty
 SETUP = 2
 TIMED_OUT = 124
 BOOTSTRAP = ("python3 -m venv .venv && .venv/bin/pip install -e '.[dev,mcp,ocr,eval,embed]'"
@@ -187,13 +189,25 @@ def _govrun_cmd(govrun: str, py: str, wait: str, marker: Path, pytest_args: list
     return rc
 
 
+def _mac_files(targets: list[str]) -> list[str]:
+    """The test files that name the mark: pytest needs 40 s to look through all of them."""
+    names = targets if targets != ["tests"] else sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob("tests/test_*.py"))
+    return [n for n in names if re.search(r"mark\.macos_host|mac_only", (ROOT / n).read_text(encoding="utf-8"))]
+
+
 def _govrun(govrun: str, py: str, wait: str, marker: Path, targets: list[str] | None = None) -> int:
     test_targets = targets if targets is not None else ["tests"]
-    for pytest_args in (
-        ["-m", "not slow", "-n", "auto", "--dist", "loadfile", "--timeout", "300", "-q", *test_targets],
+    calls = [
+        # govrun may send this call to AWS, where Linux skips every macos_host test; they get a call that stays here
+        ["-m", "not slow and not macos_host", "-n", "auto", "--dist", "loadfile", "--timeout", "300", "-q", *test_targets],
         ["--timeout", "300", "-q", *GUARD_TESTS],
-    ):
+    ]
+    if mac_files := _mac_files(test_targets):
+        calls.append(["-m", "macos_host and not slow", "--timeout", "300", "-q", *mac_files])
+    for pytest_args in calls:
         rc = _govrun_cmd(govrun, py, wait, marker, pytest_args)
+        if rc == NO_TESTS and test_targets != ["tests"]:
+            continue  # a chosen file can hold only the tests of another call
         if rc:
             return rc
     return 0

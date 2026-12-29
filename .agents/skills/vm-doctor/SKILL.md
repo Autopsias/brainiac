@@ -217,7 +217,7 @@ is not a broken engine and not a reason to look for vault files.
 | Signal | Where | CURRENT looks like | Otherwise means |
 |---|---|---|---|
 | Engine stamp vs skill bundles | `doctor` rows "Engine version" / "Staged skill bundles" | same version string on both | skew — the engine was re-staged but skills weren't, or vice versa |
-| Snapshot generation + age | `doctor` "Snapshot" row, `status.snapshot` | age well under the ~1h hourly-host-maintain ceiling | older than ~1h (doctor gates at 48h) means the host's nightly/hourly job isn't publishing — local staging is stale |
+| Snapshot generation + age | `doctor` "Snapshot" row, `status.snapshot` | up to about 13h: when nothing changed, the hourly host job keeps the same copy until it is 12h old, then the next run publishes a new one | 13h to 24h: an hourly run was late or missed (the host computer slept or was off). Over 24h: stale, the host job isn't publishing; decision answers then say so too, and doctor gates at 48h |
 | Model cache | `doctor` "Model cache" row | dir present, non-empty, no dangling symlink, files >1MB | missing/empty/dangling ⇒ local semantic search silently falls back to hash embeddings |
 | Vendored deps ABI | `doctor` "Vendored deps ABI" row | vendor `cp*` tag matches the VM's own Python (`python3 --version`) | mismatch ⇒ import will fail at runtime; `_retired-*/` dirs are quarantined corpses, never live vendor |
 | Maintain heartbeat | `doctor` "Maintain heartbeat" row | `last_run` recent, keyed on real work completed | stale/missing ⇒ host-side `brain maintain` hasn't run |

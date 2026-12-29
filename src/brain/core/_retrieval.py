@@ -18,6 +18,7 @@ from ..retrieval.rerank import RERANK_TOP_DEFAULT
 from ..retrieval.review_relevance import (
     RELATION_RANK as RELATION_RANK,
     REVIEW_RELEVANCE_ENV as REVIEW_RELEVANCE_ENV,
+    NoteCache,
     build_dossier_tensions as _build_dossier_tensions,
     classify_tension as classify_tension,
     review_relevance_enabled as review_relevance_enabled,
@@ -228,7 +229,7 @@ class CoreRetrievalService(CoreBound):
         every newer source stays discoverable in ``tensions`` (no silent
         suppression); when review relevance is enabled, each tension carries
         its relation class and material changes rank before confirmations."""
-        note_cache: dict[str, tuple[dict[str, Any], str]] = {}
+        note_cache = NoteCache()
         relevance_on = review_relevance_enabled()
         for d in decisions:
             d["tensions"] = _build_dossier_tensions(

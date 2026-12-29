@@ -27,7 +27,6 @@ TARGET must be ROOT or inside it; every path after OP is relative to TARGET.
     tree SRC DST                     replace DST with a copy of SRC, like
                                      ``cp -RL``: links in SRC are followed,
                                      ``__pycache__`` is skipped
-    sums DIR                         write DIR/SHA256SUMS for the frozen ELFs
 
 Any refusal exits 1 with ``[install] REFUSED ...`` on stderr.
 """
@@ -35,7 +34,6 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import hashlib
 import io
 import os
 import secrets
@@ -54,10 +52,6 @@ _DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | _NOFOLLOW | _NONBLOCK
 # by path, so a link swapped in between the two is still followed on Windows.
 _PINNED = os.open in os.supports_dir_fd and os.rename in os.supports_dir_fd
 _CHUNK = 1 << 20
-#: The only names ``sums`` hashes: the frozen ELFs and their version markers,
-#: in the order ``sha256sum brain-linux-*`` listed them.
-SUM_NAMES = tuple(f"brain-linux-{arch}{suffix}" for arch in ("aarch64", "x86_64")
-                  for suffix in ("", ".version"))
 
 
 class Refused(OSError):
@@ -144,23 +138,6 @@ class Folder:
     def open_new(self, name: str) -> int:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _BINARY
         return os.open(self._p(name), flags, 0o600, **self._kw())
-
-    def open_read(self, name: str) -> int:
-        """Open a regular file for reading; a link, FIFO or folder is refused."""
-        refused = Refused(f"{self.path / name} is not a regular file")
-        st = self.lstat(name)
-        if st is None or not stat.S_ISREG(st.st_mode):
-            raise refused
-        try:
-            fd = os.open(self._p(name), os.O_RDONLY | _NOFOLLOW | _NONBLOCK | _BINARY, **self._kw())
-        except OSError as exc:
-            if exc.errno == errno.ELOOP:
-                raise refused from None
-            raise
-        if not stat.S_ISREG(os.fstat(fd).st_mode):  # swapped after the lstat
-            os.close(fd)
-            raise refused
-        return fd
 
     def replace(self, src: str, dst: str) -> None:
         if self.fd is None:
@@ -288,20 +265,6 @@ def promote_tree(folder: Folder, src: str | os.PathLike[str], name: str) -> None
     remove(folder, backup)
 
 
-def write_sums(folder: Folder) -> None:
-    """Write SHA256SUMS for the known ELF names only, regular files only."""
-    lines = []
-    for name in SUM_NAMES:
-        if folder.lstat(name) is None:
-            continue
-        digest = hashlib.sha256()
-        with os.fdopen(folder.open_read(name), "rb") as fh:
-            for chunk in iter(lambda: fh.read(_CHUNK), b""):
-                digest.update(chunk)
-        lines.append(f"{digest.hexdigest()}  {name}\n")
-    put_stream(folder, "SHA256SUMS", io.BytesIO("".join(lines).encode("ascii")), 0o644)
-
-
 def _split(rel: str) -> tuple[str, str]:
     head, _, name = rel.replace("\\", "/").rpartition("/")
     return head, _check_name(name)
@@ -344,13 +307,7 @@ def _op_tree(folder: Folder, args: list[str]) -> None:
         copy_tree(src, parent, name)
 
 
-def _op_sums(folder: Folder, args: list[str]) -> None:
-    (rel,) = args
-    with walk(folder, rel) as sub:
-        write_sums(sub)
-
-
-_OPS = {"mkdirs": _op_mkdirs, "put": _op_put, "rm": _op_rm, "tree": _op_tree, "sums": _op_sums}
+_OPS = {"mkdirs": _op_mkdirs, "put": _op_put, "rm": _op_rm, "tree": _op_tree}
 
 
 def _relative(root: str, target: str) -> str:

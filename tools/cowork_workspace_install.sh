@@ -5,7 +5,7 @@
 # source of truth; everything under <vault>/.brain/ is rebuildable from it.
 #
 # ONE install flow lands the full operational layer (INS-01):
-#   (a) the engine        — per-arch brain ELFs into .brain/bin/
+#   (a) the engine        — Python source into .brain/engine/ + the .brain/brain launcher
 #   (b) the model cache   — bundled bge-m3-int8 model into .brain/model/
 #   (c) the host index    — reconciled (sync when current, full rebuild only on
 #                            schema/embedder mismatch or an absent/corrupt index)
@@ -31,7 +31,8 @@
 #                      the attached workspace. Pass the vault wherever it is.
 #   <model-cache-dir>  a staged bge-m3-int8 snapshot (model_int8.onnx + tokenizer/config);
 #                      copied into the staging root's model/
-#   [dist-dir]         where the built ELFs live (default: dist/)
+#   [dist-dir]         not used any more (it held the compiled Linux program up to
+#                      0.28.3); kept so that <workspace-dir> stays the 4th argument
 #   [workspace-dir]    the folder a Cowork sandbox ATTACHES. Defaults to
 #                      "$VAULT/.." — which is what this script derived
 #                      unconditionally until s07, and is correct only while the
@@ -42,15 +43,35 @@
 set -euo pipefail
 # Every python call below (-m, -c, stdin) would otherwise put the current
 # folder first on the import path, and the owner may run this from the
-# VM-writable workspace. Python < 3.11 ignores it; package_clients.py adds
-# its own folder itself.
+# VM-writable workspace. package_clients.py adds its own folder itself.
+# Python < 3.11 ignores it, so the script also leaves that folder below.
 export PYTHONSAFEPATH=1
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 VAULT="${1:?usage: cowork_workspace_install.sh <vault-dir> <model-cache-dir> [dist-dir] [workspace-dir]}"
 MODEL_SRC="${2:?missing <model-cache-dir>}"
-DIST="${3:-$REPO/dist}"
 WORKSPACE_ARG="${4:-}"
+
+# The current folder becomes the engine source, which every call below trusts
+# already. A relative path of the caller must keep its meaning.
+_absolute() { case "$1" in ''|/*|?:[/\\]*) printf '%s' "$1" ;; *) printf '%s' "$PWD/$1" ;; esac; }
+VAULT="$(_absolute "$VAULT")"
+MODEL_SRC="$(_absolute "$MODEL_SRC")"
+WORKSPACE_ARG="$(_absolute "$WORKSPACE_ARG")"
+for _name in ${!BRAIN@}; do
+  case "$_name=${!_name}" in
+    BRAIN_SNAPSHOT_DIR=?*) ;;
+    *=|*'=~'*) continue ;;  # the engine expands a `~` itself
+    *_DIR=*|*_HOME=*|*_ROOT=*|BRAIN_VAULT=*) ;;
+    *) continue ;;
+  esac
+  export "$_name=$(_absolute "${!_name}")"
+done
+# Only a path is relative to a folder; `python3` and `py -3` are commands.
+case "${BRAIN_HOST_PY:-}" in */*) BRAIN_HOST_PY="$(_absolute "$BRAIN_HOST_PY")" ;; esac
+cd "$REPO/src"
+# A path runs as one word, so its folder may have a space; `py -3` is two.
+_run_py() { local cmd="$1"; shift; if [ -f "$cmd" ]; then "$cmd" "$@"; else $cmd "$@"; fi; }
 
 # `-P`, not the bare `pwd`: `Path(...).resolve()` on the Python side (every
 # `cowork_staging.staging_root` call, including `stage_pin`/`publish_summary`
@@ -75,7 +96,7 @@ VAULT="$(cd "$VAULT" && pwd -P)"
 if [ -n "$WORKSPACE_ARG" ]; then
   WORKSPACE_ROOT="$(cd "$WORKSPACE_ARG" && pwd -P)"
   _STAGING_PY="${BRAIN_HOST_PY:-python3}"
-  if ! BRAIN_DIR="$(PYTHONPATH="$REPO/src" $_STAGING_PY -m brain.cowork_staging \
+  if ! BRAIN_DIR="$(PYTHONPATH="$REPO/src" _run_py "$_STAGING_PY" -m brain.cowork_staging \
         --vault "$VAULT" --workspace "$WORKSPACE_ROOT")"; then
     echo "[install] REFUSED: staging into $WORKSPACE_ROOT would leave note bodies" >&2
     echo "          inside a folder a Cowork sandbox reads with ordinary file tools." >&2
@@ -215,8 +236,7 @@ esac
 # so a missing candidate would make the pipeline (and then the assignment below)
 # fail and abort the whole run silently, before any diagnostic could print.
 _probe_py() {  # $1 = candidate command line; prints its sys.executable
-  # shellcheck disable=SC2086
-  { $1 -c 'import sys; print(sys.executable)' 2>/dev/null || true; } | head -1
+  { _run_py "$1" -c 'import sys; print(sys.executable)' 2>/dev/null || true; } | head -1
 }
 _can_embed() { ORT_DISABLE_TELEMETRY=1 "$1" -c 'import onnxruntime, tokenizers' >/dev/null 2>&1; }
 
@@ -316,7 +336,7 @@ fi
 
 # (a) the engine, ZERO-INSTALL by default: the brain package is pure Python
 # with stdlib-only graceful degradation, so the VM runs it STRAIGHT FROM a
-# staged source copy (python3 -m brain.cli) — nothing is installed in the VM.
+# staged source copy (the launcher below) — nothing is installed in the VM.
 # Dense query embedding needs the VENDORED wheels this installer stages below
 # via tools/vendor_semantic_deps.py (onnxruntime/numpy/tokenizers/sqlite-vec,
 # pinned to the VM's Python 3.10 ABI — the VM has NO network and the base
@@ -325,16 +345,24 @@ fi
 echo "[install] engine source -> $BRAIN_DIR/engine/brain/"
 _stage rm engine
 _stage tree "$REPO/src/brain" engine/brain   # skips __pycache__
+# Same text as SHIM_CONTENT in src/brain/_support/vendor_semantic_deps.py (tested).
 _stage put - brain 755 <<'SHIM'
 #!/bin/sh
 # zero-install shim: run the staged brain engine from source, with the ENGINE
-# first on the path and the vendored semantic deps (tokenizers/sqlite-vec,
-# staged per-arch below) AFTER it, so real query embedding works offline in the
-# VM (DV-04) while an untrusted vendored wheel cannot shadow the engine
-# (codex 2026-07-19). Keep in lockstep with tools/vendor_semantic_deps.py.
+# first on the path and the vendored semantic deps (tokenizers/sqlite-vec)
+# AFTER it, so real query embedding works offline in the VM (DV-04) while an
+# untrusted vendored wheel cannot shadow the brain engine (codex 2026-07-19).
+# -I: Python files in the current folder and in PYTHONPATH are never loaded.
 DIR="$(cd "$(dirname "$0")" && pwd)"
 ARCH="$(uname -m)"
-PYTHONPATH="$DIR/engine:$DIR/vendor/$ARCH${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m brain.cli "$@"
+exec python3 -X utf8 -I -c '
+import runpy, site
+from sys import argv, path
+path[:0] = [argv[1] + "/engine", argv[1] + "/vendor/" + argv[2]]
+site.addsitedir(site.getusersitepackages())
+del argv[1:3]
+runpy.run_module("brain.cli", run_name="__main__", alter_sys=True)
+' "$DIR" "$ARCH" "$@"
 SHIM
 
 # Verify the staged engine carries the COMMITTED version stamp (ADR-0005
@@ -350,38 +378,10 @@ if [ -z "$STAGED_VERSION" ]; then
 fi
 echo "[install] staged engine version: $STAGED_VERSION"
 
-echo "[install] frozen ELFs (optional, for VMs without python3) -> $BRAIN_DIR/bin/"
-shipped=0
-for arch in x86_64 aarch64; do
-  src="$DIST/brain-linux-$arch"
-  if [ -f "$src" ]; then
-    _stage put "$src" "bin/brain-linux-$arch" 755
-    # Carry the version marker WITH the binary (2026-08-16). Without it the
-    # host can only verify the ELF's integrity, never its freshness — a
-    # 0.17.0 binary sat under a 0.20.12 engine for a month and every check
-    # passed. tools/build_brain_binary.sh writes it at build time; an ELF
-    # built before that change has none, and doctor reports it as unknown
-    # rather than assuming it is current.
-    if [ -f "$src.version" ]; then
-      _stage put "$src.version" "bin/brain-linux-$arch.version" 644
-    else
-      _stage rm "bin/brain-linux-$arch.version"
-    fi
-    shipped=$((shipped+1))
-  fi
-done
-[ "$shipped" -gt 0 ] || echo "[install] note: no frozen ELFs staged (fine — the VM runs the staged source via .brain/brain; ELFs are only for VMs without python3)"
-
-if [ "$shipped" -gt 0 ]; then
-echo "[install] writing SHA256SUMS -> $BRAIN_DIR/bin/SHA256SUMS"
-# Supply-chain manifest (hardening pass): tools/cowork_session_bootstrap.sh
-# verifies these hashes on the VM leg BEFORE trusting/symlinking a binary.
-# Regenerated on every install, so a re-run after rebuilding the ELFs always
-# ships a manifest matching what's actually in bin/. Only the two ELF names and
-# their .version markers are hashed, and only as regular files: a glob would
-# also hash names the VM planted (their names land in the file as lines).
-_stage sums bin
-fi
+# Releases up to 0.28.3 put a compiled program here that cannot start on the Cowork
+# VM. Delete only the names Brainiac wrote (src/brain/_support/retired_vm_program.py).
+_stage rm bin/brain-linux-aarch64 bin/brain-linux-aarch64.version \
+          bin/brain-linux-x86_64 bin/brain-linux-x86_64.version bin/SHA256SUMS
 
 echo "[install] model cache -> $BRAIN_DIR/model/ (bundled; VM has no HF egress)"
 # -RL dereferences: an HF-cache snapshot dir is all symlinks into ../../blobs/,
@@ -629,28 +629,60 @@ _publish_claude_md() {
   "$HOST_PY" -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' \
     "$_claude_tmp" "$WORKSPACE_ROOT/CLAUDE.md" || { rm -f "$_claude_tmp"; return 1; }
 }
-# A name only, drawn before the check so no call sits between it and awk's read;
-# nothing is created until a branch writes (a read-only root must not abort).
+# CLAUDE.md is opened once, without following a link, into a host copy; the marker
+# check and awk read that copy. By path, the VM could swap in a link between check
+# and read, and a host file's text would be published on the mount.
+# 0 = copied, 2 = a link to a file, 3 = nothing to keep (absent, or not a file),
+# anything else = unreadable, so it is left as it is.
+_claude_src="$(mktemp)"
+_claude_state=0
+"$HOST_PY" -I -c '
+import errno, os, stat, sys
+path = sys.argv[1]
+flags = os.O_RDONLY
+for name in ("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY"):
+    flags |= getattr(os, name, 0)
+try:
+    if not hasattr(os, "O_NOFOLLOW") and os.path.islink(path):
+        raise OSError(errno.ELOOP, "a link")
+    fd = os.open(path, flags)
+    if not hasattr(os, "O_NOFOLLOW"):
+        # No flag to refuse a link (Windows): the opened file must still be the named one.
+        now = os.lstat(path)
+        if stat.S_ISLNK(now.st_mode) or not os.path.samestat(now, os.fstat(fd)):
+            raise OSError(errno.ELOOP, "a link")
+except FileNotFoundError:
+    sys.exit(3)
+except OSError as exc:
+    if exc.errno == errno.ELOOP:
+        sys.exit(2 if os.path.isfile(path) else 3)
+    sys.exit(str(exc) if os.path.isfile(path) else 3)
+if not stat.S_ISREG(os.fstat(fd).st_mode):
+    sys.exit(3)
+with os.fdopen(fd, "rb") as src:
+    sys.stdout.buffer.write(src.read())
+' "$WORKSPACE_ROOT/CLAUDE.md" > "$_claude_src" || _claude_state=$?
+# A name only: nothing is created until a branch writes (a read-only root must not abort).
 _claude_tmp="$WORKSPACE_ROOT/CLAUDE.md.$("$HOST_PY" -c 'import secrets; print(secrets.token_hex(8))')"
 set -o noclobber
-if [ -L "$WORKSPACE_ROOT/CLAUDE.md" ] && [ -f "$WORKSPACE_ROOT/CLAUDE.md" ]; then
+if [ "$_claude_state" = 2 ]; then
+  rm -f "$_claude_src"
   echo "[install] REFUSED: symlink at $WORKSPACE_ROOT/CLAUDE.md" >&2
   exit 2
 fi
-if [ -f "$WORKSPACE_ROOT/CLAUDE.md" ] && \
-   grep -q "BEGIN BRAIN-CONTRACT" "$WORKSPACE_ROOT/CLAUDE.md"; then
+if [ "$_claude_state" = 0 ] && grep -q "BEGIN BRAIN-CONTRACT" "$_claude_src"; then
   echo "[install] re-syncing BRAIN-CONTRACT block in $WORKSPACE_ROOT/CLAUDE.md"
   # The contract is read from the repo, never from the staged copy on the mount.
   if awk -v src="$REPO/AGENTS.md" '
     /<!-- BEGIN BRAIN-CONTRACT/ { print; while ((getline line < src) > 0) print line; close(src); skip=1; next }
     /<!-- END BRAIN-CONTRACT/   { skip=0 }
     !skip
-  ' "$WORKSPACE_ROOT/CLAUDE.md" > "$_claude_tmp"; then
+  ' "$_claude_src" > "$_claude_tmp"; then
     _publish_claude_md
   else
     rm -f "$_claude_tmp"  # awk failed: CLAUDE.md stays as it was, and the install goes on
   fi
-elif [ -f "$WORKSPACE_ROOT/CLAUDE.md" ]; then
+elif [ "$_claude_state" != 3 ]; then
   echo "[install] NOTE: $WORKSPACE_ROOT/CLAUDE.md exists and is hand-maintained — left untouched."
   echo "[install]       To get auto-synced Cowork context, wrap an inline copy of the contract in"
   echo "[install]       '<!-- BEGIN BRAIN-CONTRACT ... -->' / '<!-- END BRAIN-CONTRACT -->' markers"
@@ -685,6 +717,7 @@ HDR
   } > "$WORKSPACE_ROOT/CLAUDE.md"
 fi
 set +o noclobber
+rm -f "$_claude_src"
 echo "[install] session prompt -> $BRAIN_DIR/routines/cowork-session-prompt.md"
 _stage put "$REPO/docs/install/cowork-session-prompt.md" routines/cowork-session-prompt.md 644
 

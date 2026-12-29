@@ -78,6 +78,7 @@ from .paths import (
     Reach,
     is_contained_write,
 )
+from .plain import settled
 
 _MAX_UNWRAP_DEPTH = 8
 
@@ -761,4 +762,6 @@ def analyze_shell(
         return analyze_powershell(
             command, cwd=cwd, guard_vault=guard_vault, deadline=budget_end
         )
-    return analyze_bash(command, cwd=cwd, guard_vault=guard_vault, deadline=budget_end)
+    return analyze_bash(
+        settled(command), cwd=cwd, guard_vault=guard_vault, deadline=budget_end
+    )

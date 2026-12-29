@@ -246,9 +246,8 @@ every note body being published back into the attached folder — can only
 run when it is told both places. Omit the **fourth argument** on a
 relocated vault and the refusal never fires.
 
-(Frozen Linux ELFs via `tools/build_brain_binary.sh` remain an optional
-fallback for locked-down VMs without `python3` — most users never need
-them.)
+The third argument (`dist`) is not used any more. It stays so that `<workspace>`
+remains the fourth.
 
 This one script lands the **full** operational layer in one pass, not just
 the engine:
@@ -257,7 +256,6 @@ the engine:
 <workspace>/vault/.brain/
 ├── engine/          staged pure-Python engine source (what the `brain` shim runs)
 ├── vendor/<arch>/   per-architecture semantic deps (onnxruntime, tokenizers, ...)
-├── bin/             per-arch frozen Linux ELFs — OPTIONAL fallback for VMs without python3
 ├── model/           bundled bge-m3-int8 ONNX model (no HF fetch needed in the VM)
 ├── snapshot/        read-only index.snapshot.sqlite + manifest
 ├── skills/          the 13 .skill bundles, REBUILT at the current version every run

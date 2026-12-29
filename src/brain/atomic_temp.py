@@ -157,6 +157,14 @@ def write_bytes_durable(
         os.fsync(dir_fd)
 
 
+def write_private_json(path: Path, obj: Any, *, sort_keys: bool = False) -> None:
+    """``obj`` as indented JSON in an owner-only (0600) file, by :func:`write_bytes_durable`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(obj, sort_keys=sort_keys, indent=2) + "\n"
+    # os.linesep: the newline translation a text-mode write does on Windows.
+    write_bytes_durable(path, text.replace("\n", os.linesep).encode("utf-8"))
+
+
 def put_bytes_nofollow(dst: Path, data: bytes, mode: int | None = None) -> None:
     """Write ``data`` to ``dst`` without ever writing THROUGH a link at ``dst``.
 

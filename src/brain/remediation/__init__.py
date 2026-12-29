@@ -284,6 +284,9 @@ _EXACT: dict[str, Remedy] = {
                     "trend/floor alert only, never a throttle"),
     # The banner class.
     "deliverable-held": Remedy(BANNER, note="SEC-07: only the owner can drop a held file again"),
+    "import-record-rebuilt": Remedy(BANNER, note="DATA-01: told once; originals without a link to a note"),
+    "import-record-waiting": Remedy(BANNER, note="DATA-01: evidence for the record is missing; one owner step"),
+    "import-record-blocked": Remedy(BANNER, note="DATA-01: an entry under raw/originals/ cannot be compared; one owner step"),
     **security_banners(Remedy, BANNER),
     "blocked": Remedy(BANNER),
     "fault:index-damaged": Remedy(BANNER, note="CARE-07: damaged search index; one safe owner step"),

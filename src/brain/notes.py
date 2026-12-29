@@ -245,8 +245,11 @@ def _read_note_bytes(path: Path, vault: Path, root: tuple[str, int, int] | None 
         os.close(fd)
 
 
-def _load(path: Path, vault: Path, root: tuple[str, int, int] | None = None) -> tuple[Note | None, bool]:
-    """``(note, unsafe)``: ``unsafe`` is True only for a refused file."""
+def _load(
+    path: Path, vault: Path, root: tuple[str, int, int] | None = None, unreadable: list[Path] | None = None
+) -> tuple[Note | None, bool]:
+    """``(note, unsafe)``: ``unsafe`` is True only for a refused file. A file
+    that cannot be read or decoded is added to ``unreadable``."""
     try:
         # ONE read. `raw_hash` is derived from these exact bytes rather than
         # re-opening the path later: re-opening to authenticate bytes already
@@ -269,6 +272,8 @@ def _load(path: Path, vault: Path, root: tuple[str, int, int] | None = None) -> 
         # silently mangling its content (no errors="replace") — an excluded
         # note is honest; a mojibake-indexed one is not.
         warnings.warn(f"skipping unreadable note {path}: {exc}", stacklevel=3)
+        if unreadable is not None:
+            unreadable.append(path)
         return None, False
     note = note_from_text(text, path, vault)
     if note is not None:
@@ -410,8 +415,10 @@ def scan_vault(
     Pass ``zones`` (for example ``("brain",)``) to walk only those top-level
     vault directories without opening unrelated zones. Pass ``stats`` (a dict)
     to receive the exclusion counts — ``sync``/``rebuild`` report them so a
-    whole excluded tree is never silent."""
+    whole excluded tree is never silent — and ``unreadable_notes``, the paths
+    skipped because they could not be read."""
     excluded_machine = excluded_unsafe = 0
+    unreadable: list[Path] = []
     # Probe + pin once; raises if the platform call fails. A vault folder that does
     # not exist yet scans as empty (rglob yields nothing), as it always did.
     if root is None and vault.is_dir():
@@ -431,10 +438,11 @@ def scan_vault(
             excluded_machine += 1
         if verdict:
             continue
-        note, unsafe = _load(p, vault, root)
+        note, unsafe = _load(p, vault, root, unreadable)
         excluded_unsafe += unsafe
         if note is not None:
             yield note
     if stats is not None:
         stats["excluded_machine_output"] = excluded_machine
         stats["excluded_unsafe_note"] = excluded_unsafe
+        stats["unreadable_notes"] = unreadable

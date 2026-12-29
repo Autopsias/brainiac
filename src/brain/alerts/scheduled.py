@@ -217,11 +217,20 @@ def _host_records(vault: Path, now: float) -> tuple[Stamped, Stamped] | None:
     return (0.0 if enrolled or epoch is None else None, None), (epoch, stamp)
 
 
+def _run_start(vault: Path, now: float) -> float | None:
+    """When the run in the completion receipt started, else None."""
+    receipt = _care_record_path(vault, "completion")
+    doc = _read_plain_json(receipt) if receipt is not None else None
+    return _valid_epoch((doc or {}).get("started_epoch"), now, "host_completion", [])
+
+
 def _records(vault: Path, now: float) -> tuple[Stamped, Stamped]:
     """(registration, counted success): the host's own records, else the mounted
-    ones of an older install. A success before the registration does not count."""
+    ones of an older install. The success is the END of the run, but a run that
+    started before the registration does not count."""
     registered, success = _host_records(vault, now) or _mounted_records(vault, now)
-    if success[0] is None or (registered[0] is not None and success[0] < registered[0]):
+    if success[0] is None or (registered[0] is not None and min(
+            success[0], _run_start(vault, now) or success[0]) < registered[0]):
         success = (None, None)
     return registered, success
 
@@ -578,8 +587,8 @@ def _collect_care_completion(
             return []
         ep = _valid_epoch(doc.get("last_completed_epoch"), now, "host_completion", anomalies)
         return [(ep, doc.get("last_completed_awake_clock"), "host_care_completion")] if ep is not None else []
-    # The start decides whether a run belongs to a registration.
-    raw = doc.get("started_epoch") if "started_epoch" in doc else doc.get("finished_epoch")
+    # The elapsed time counts from the end of the run; _records checks its start.
+    raw = doc.get("finished_epoch") if "finished_epoch" in doc else doc.get("started_epoch")
     ep = _valid_epoch(raw, now, "host_completion", anomalies)
     return [(ep, doc.get("awake_clock"), "host_care_completion")] if ep is not None else []
 

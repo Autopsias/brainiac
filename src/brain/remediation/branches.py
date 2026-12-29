@@ -309,7 +309,7 @@ def _reguard_one(
 ) -> Intent | None:
     """One source's verdict, or ``None`` when the guard still cannot judge it."""
     from ..ingest.tierguard import (
-        GUARD_KEY, GUARD_LEG_KEY, GUARD_REASON_KEY, NO_CORPUS, UNAVAILABLE,
+        CLEAR, GUARD_KEY, GUARD_LEG_KEY, GUARD_REASON_KEY, NO_CORPUS, UNAVAILABLE,
     )
 
     try:
@@ -323,7 +323,7 @@ def _reguard_one(
         out.skipped.append({"target": rel, "reason": "the guard still cannot "
                             f"run: {verdict.reason}"})
         return None
-    if verdict.status == NO_CORPUS and empty_corpus:
+    if empty_corpus and verdict.status in (NO_CORPUS, CLEAR):  # the guard then saw raw/ on disk only, not all notes
         out.skipped.append({"target": rel, "reason": (
             "the index holds no notes at all, so 'no comparable document' is "
             "not a verdict — the marker stays for a run with a real corpus")})

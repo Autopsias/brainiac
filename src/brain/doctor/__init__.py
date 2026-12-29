@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .checks import build_doctor_rows
+from .kept import drops_kept_reports_on_fault
 
 from ._common import (  # noqa: E402,F401  (facade re-export)
     CURRENT as CURRENT,
@@ -114,9 +115,9 @@ def run_doctor_vm(vault: Optional[str | os.PathLike[str]] = None) -> dict[str, A
 
     rows: list[dict] = [check_vm_engine_stamp(engine_version)]
     rows.extend(check_staged_skill_bundles(entries, engine_version))
-    from .vmstaging import check_staged_vm_binaries
+    from .vmstaging import check_retired_vm_program
 
-    rows.extend(check_staged_vm_binaries(entries, engine_version))
+    rows.extend(check_retired_vm_program(entries))
     rows.extend(check_workspace_schema(entries, SCHEMA_VERSION))
     rows.append(check_vm_snapshot(vault_path))
     rows.append(check_vm_model_cache(vault_path))
@@ -193,6 +194,7 @@ def _unreadable_registry_row(repo_root: Path) -> dict:
                     "UNVERIFIED")
 
 
+@drops_kept_reports_on_fault
 def run_doctor(
     *,
     repo_root: Optional[Path] = None,

@@ -59,6 +59,8 @@ class ClaimRecord:
     #: SEC-05 concealed-instruction scan result for the extracted text
     injection: dict[str, Any] | None = None
     classification: str = ""
+    #: DATA-01 — why the compare with the archive raised the level, for the signed reason.
+    raised_why: str = ""
     terminal: bool = False
     stop_drain: bool = False
     depth: int = 0

@@ -19,12 +19,10 @@ from .._version import __version__
 NAME = "brainiac-workspace.zip"
 RECEIPT = Path(__file__).resolve().parents[1] / "_assets/workspace-release.json"
 LIMIT = 384 * 1024 * 1024
-PROGRAMS = ("brain", "vm-selftest.sh", "vm-boundary-probe.sh",
-            "bin/brain-linux-aarch64", "bin/brain-linux-x86_64")
+PROGRAMS = ("brain", "vm-selftest.sh", "vm-boundary-probe.sh")
 REQUIRED = {
     *PROGRAMS, "AGENTS.md", "docs/retrieval-knobs.md", "routines/cowork-session-prompt.md",
-    "engine/brain/_version.py", "engine/brain/__init__.py", "bin/SHA256SUMS",
-    *(name + ".version" for name in PROGRAMS if name.startswith("bin/")),
+    "engine/brain/_version.py", "engine/brain/__init__.py",
     *(f"skills/{name}.skill" for name in ALL_SKILLS),
 }
 
@@ -223,8 +221,6 @@ def mismatch(root, manifest):
     for name, expected in manifest["files"].items():
         file = root / name
         try:
-            if name == "brain" and file.is_symlink() and os.readlink(file) in PROGRAMS[3:]:
-                continue  # The bootstrap selects one of the separately verified ELF files.
             if file.resolve() != file or digest(file) != expected:
                 return name
             if name in PROGRAMS and os.name != "nt" and not os.access(file, os.X_OK):

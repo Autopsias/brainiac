@@ -25,6 +25,7 @@ import secrets
 from typing import Any
 
 from .. import classification as _classification
+from .._support.needs_you import needs_you
 from ..reports.brief_render import _esc, _html_page, _section
 from .tray import _option_picks, _TRAY_STYLE, _tray
 
@@ -311,11 +312,11 @@ def _cost_section(cost: dict[str, Any] | None) -> str:
 
 
 def _header(data: dict[str, Any], *, full: bool, ceiling: str,
-            count: int) -> str:
+            count: int, decisions: int | None = None) -> str:
     vault_name = str(data.get("vault_name") or "This vault")
     if count:
-        headline = (f"{count} thing{'s' if count != 1 else ''} "
-                    f"need{'' if count != 1 else 's'} you")
+        headline = needs_you(f"{count} thing{'s' if count != 1 else ''} "
+                             f"need{'' if count != 1 else 's'} you", count, decisions)
     else:
         headline = "Nothing needs you"
     if full:
@@ -414,7 +415,8 @@ def render_page(
     count = (len(questions) + len(needs_step) + len(dead) + len(untriaged) + len(other)
              + (1 if feed_issue else 0))
     body = (
-        _header(data, full=full, ceiling=ceiling, count=count)
+        _header(data, full=full, ceiling=ceiling, count=count,
+                decisions=None if feed_issue else len(questions) + len(needs_step))
         + _feed_warning(findings)
         + _section("Decisions waiting for you", q_html)
         + _findings_section(

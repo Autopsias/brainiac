@@ -108,11 +108,6 @@ def _stage_cowork_runtime(vault: Path, model_src: Path | None, workspace: Path, 
     if not script.is_file():
         return {"status": "skipped", "reason": f"{script} not present"}
     dist = checkout / "dist"
-    elfs = sorted(p.name for p in dist.glob("brain-linux-*") if p.is_file())
-    if not elfs:
-        return {"status": "skipped",
-                "reason": f"no Linux ELFs built in {dist} "
-                          "(host: tools/build_brain_binary_linux.sh)"}
     # The installer needs to know where the published snapshot goes: it refuses
     # any destination inside the attached folder, and until 2026-08-30 nothing
     # in this lane passed a value at all, so the guard ran against the shell's
@@ -142,7 +137,7 @@ def _stage_cowork_runtime(vault: Path, model_src: Path | None, workspace: Path, 
     if not stamp.is_file():
         return {"status": "failed", "exit": 0,
                 "reason": f"installer reported success but {stamp} is absent"}
-    return {"status": "staged", "checkout": str(checkout), "elfs": elfs}
+    return {"status": "staged", "checkout": str(checkout)}
 
 
 def _staging_root(vault: Path, workspace: Path) -> Path:

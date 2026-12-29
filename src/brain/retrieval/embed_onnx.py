@@ -484,7 +484,10 @@ class OnnxEmbedder:
             ) from exc
 
         base = self._snapshot(snapshot_download, allow_patterns=pat)
-        return os.path.join(base, self._onnx_file), base
+        onnx_path = os.path.join(base, self._onnx_file)
+        if PINNED_SHA256.get(self._model_spec.model_id):  # an unpinned model loads as before
+            return self._check_pins_once(onnx_path, base)
+        return onnx_path, base
 
     def _snapshot(self, snapshot_download: Any, **kwargs: Any) -> str:
         """Snapshot folder, from the cache without a network call when possible."""

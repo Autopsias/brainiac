@@ -51,6 +51,9 @@ from ._support.vault_paths import (  # noqa: F401  (facade re-export)
 
 #: Filename of the published read-only snapshot DB (``brain.snapshot`` re-uses it).
 SNAPSHOT_DB = "index.snapshot.sqlite"
+SNAPSHOT_MANIFEST = "snapshot.manifest.json"
+#: A real manifest is under 2 KB. The Cowork VM can put a huge file in its place.
+SNAPSHOT_MANIFEST_MAX_CHARS = 1 << 20
 
 MANAGED_ENV = "BRAIN_MANAGED"
 

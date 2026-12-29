@@ -135,6 +135,7 @@ from .retention import (  # noqa: E402,F401  (facade re-export)
     _verify_duplicate_provenance as _verify_duplicate_provenance,
     deliverable_declassification_findings as deliverable_declassification_findings,
     held_deliverable_findings as held_deliverable_findings,
+    import_record_findings as import_record_findings,
     ingest_quarantine_findings as ingest_quarantine_findings,
     quarantine_summary_due as quarantine_summary_due,
     quarantine_triage_summary as quarantine_triage_summary,

@@ -59,13 +59,10 @@ Wall clock (measured on v0.20.22, then addressed 2026-08-20 — ~90 min -> ~20):
 - the suite runs PARALLEL here (`-n 8 --dist loadfile`, AGENTS.md §8): 12-18
   min sequential vs ~3:15 for an identical pass set;
 - a RESUME does not re-run a suite that already passed at the same COMMIT
-  (never the same tag name — v0.20.22's tag moved after a test-only fix);
-- the Cowork VM ELF build (~12 min under qemu) starts in the BACKGROUND at
-  phase 1 and is collected by the deploy phase, instead of blocking the
-  version bump before the pipeline even began.
+  (never the same tag name — v0.20.22's tag moved after a test-only fix).
 No gate was weakened to get there: the uploads still stop for consent, the
 scanner still proves it can fail, and the deploy phase still hard-fails on a
-stale stamp. Those cost seconds; the three above cost the hour.
+stale stamp. Those cost seconds; the two above cost the hour.
 """
 from __future__ import annotations
 
@@ -317,42 +314,6 @@ def phase_preflight(tag: str, *, expect_published: bool | None = False) -> str:
     return "tag/version consistent; PyPI unreachable (offline?) — monotonicity NOT verified"
 
 
-def _elf_stamp_versions() -> dict[str, str]:
-    """`{arch: version}` for every `dist/brain-linux-*.version` sidecar."""
-    out: dict[str, str] = {}
-    for stamp in sorted((REPO_ROOT / "dist").glob("brain-linux-*.version")):
-        try:
-            out[stamp.stem] = stamp.read_text(encoding="utf-8").strip()
-        except OSError:
-            out[stamp.stem] = "(unreadable)"
-    return out
-
-
-def start_vm_elf_build(version: str) -> "subprocess.Popen | None":
-    """Start the Cowork VM ELF build in the BACKGROUND, or None if not needed.
-
-    The emulated x86_64 arch takes ~12 minutes and shares nothing with the
-    tests, the export, the scans or the uploads — run serially it was a pure
-    12-minute addition to every release. Started here, it overlaps the whole
-    pipeline and is usually finished before `phase_local_deploy` asks for it.
-
-    Returns None when the stamps already match: a rebuild that would produce
-    the bytes already on disk is the one case worth skipping outright.
-    """
-    stamps = _elf_stamp_versions()
-    if stamps and all(v == version for v in stamps.values()):
-        return None
-    try:
-        return subprocess.Popen(
-            ["bash", str(REPO_ROOT / "tools" / "build_brain_binary_linux.sh")],
-            cwd=REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True)
-    except OSError:
-        # Docker missing entirely — deploy's stamp check is the hard gate, so
-        # fail there with the real diagnosis rather than guessing here.
-        return None
-
-
 def _marketplace_checkout() -> "Path | None":  # the tree `brain update`'s closing doctor scores
     try:
         from brain.doctor.context import marketplace_install_location
@@ -361,25 +322,18 @@ def _marketplace_checkout() -> "Path | None":  # the tree `brain update`'s closi
     return marketplace_install_location(Path.home() / ".claude")
 
 
-def phase_local_deploy(version: str, elf_build: "subprocess.Popen | None" = None) -> str:
+def phase_local_deploy(version: str) -> str:
     """Publishing is not deploying — this phase closes the gap between them.
 
     v0.20.20 and v0.20.21 both shipped while this host kept staging 0.20.19
-    into every Cowork workspace: the pipeline ended at "published", the Linux
-    ELF rebuild was a separate script whose failure `release.py` downgrades to
-    a warning, and `brain update` was a third step nobody owns. Three manual
-    steps, two of them silently skippable, is how a release leaves the
-    operator's own machine behind.
+    into every Cowork workspace: the pipeline ended at "published", and
+    `brain update` was a separate step nobody owned.
 
     So the LAST phase of a release is the local deploy:
 
-      1. the VM ELF stamps must match the released version — rebuilt here if
-         they lag (the emulated arch takes 10-15 min; that is the cost of not
-         shipping a stale engine to the sandbox), and a build that still does
-         not produce matching stamps FAILS the phase instead of warning;
-      2. `brain update` re-stages every registered workspace (engine venv,
-         plugin stores, skill bundles, ELFs) and verifies with its own doctor;
-      3. whatever `brain update` cannot reach (the Desktop/Cowork plugin
+      1. `brain update` re-stages every registered workspace (engine venv,
+         plugin stores, skill bundles) and verifies with its own doctor;
+      2. whatever `brain update` cannot reach (the Desktop/Cowork plugin
          store has no external CLI) is REPORTED as the residual human step,
          never dropped.
 
@@ -387,28 +341,6 @@ def phase_local_deploy(version: str, elf_build: "subprocess.Popen | None" = None
     session-start `staging:stale` alert (src/brain/alerts/__init__.py) is the backstop
     for a run that stops before reaching it.
     """
-    if elf_build is not None:
-        # Started back at the pipeline's first phase; by now it has usually
-        # finished. Its failure is not the verdict — the stamp check below is —
-        # but its output is the only diagnosis if the stamps are wrong.
-        out, _ = elf_build.communicate(timeout=3600)
-        if elf_build.returncode != 0:
-            raise PublishError(
-                "the background VM ELF build failed (exit "
-                f"{elf_build.returncode}); a Cowork session bootstrapped from "
-                f"these would silently run the old engine:\n{(out or '')[-1500:]}")
-    stamps = _elf_stamp_versions()
-    if not stamps or any(v != version for v in stamps.values()):
-        _need(_run(["bash", str(REPO_ROOT / "tools" / "build_brain_binary_linux.sh")],
-                   cwd=REPO_ROOT, timeout=3600),
-              "VM ELF rebuild (tools/build_brain_binary_linux.sh)")
-        stamps = _elf_stamp_versions()
-        wrong = {k: v for k, v in stamps.items() if v != version}
-        if not stamps or wrong:
-            raise PublishError(
-                f"VM ELF stamps still disagree with {version} after a rebuild: "
-                f"{wrong or 'no stamps found'} — a Cowork session bootstrapped "
-                f"from these would silently run the old engine")
     # The exit code is NOT the verdict: `brain update` exits 1 whenever its
     # closing doctor has ANY stale row, including vault-health findings
     # (audit drift, invariants watchdog) that no deploy can or should fix —
@@ -416,7 +348,7 @@ def phase_local_deploy(version: str, elf_build: "subprocess.Popen | None" = None
     # rows. The verdict is the staging-surface check on the JSON below.
     # Name the release tree: `brain update` otherwise resolves the checkout its
     # interpreter imports from, and a release run from a worktree then staged
-    # the main checkout's stale dist/ ELFs (v0.20.50 deployed 0.20.49).
+    # the main checkout's stale files (v0.20.50 deployed 0.20.49).
     # The closing doctor reads the MARKETPLACE checkout's dist/COMPAT: package it too (v0.20.51).
     market = _marketplace_checkout()
     packager = market / "tools" / "package_clients.py" if market else None
@@ -456,9 +388,7 @@ def phase_local_deploy(version: str, elf_build: "subprocess.Popen | None" = None
         raise PublishError(
             "brain update left non-plugin-store surfaces stale:\n  "
             + "\n  ".join(s[:160] for s in stale))
-    lines = [f"ELF stamps {', '.join(f'{k}={v}' for k, v in sorted(stamps.items()))}",
-             "brain update: workspaces, skills and binaries staged at "
-             f"{version}"]
+    lines = [f"brain update: workspaces and skills staged at {version}"]
     lines += [f"RESIDUAL (owner): {s}" for s in residual]
     return "\n".join(lines)
 
@@ -638,7 +568,7 @@ sys.modules.setdefault("publish_public", sys.modules[__name__])
 from tools.publish_public_checks import (  # noqa: E402,F401
     _RELEASE_ENV_EXEMPT_GROUPS, _load_denylist_terms, _release_env_groups,
     _scan_tree, assert_dist_has_no_cos, assert_interpreter_can_run_the_suite, phase_build,
-    phase_export, phase_known_vulnerabilities, phase_tests, phase_windows_ci, pytest_failure_summary,
+    phase_export, phase_known_vulnerabilities, phase_tests, phase_windows_ci, public_alerts, pytest_failure_summary,
     scanner_self_test, suite_parallel_args, worktree_sha)
 from tools.publish_public_uploads import (  # noqa: E402,F401
     _clean_venv_check,

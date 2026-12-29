@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import _rollback_compat as _rc, scheduled
+from ._recovery_files import drop_aside, put_in_place, replace_file
 from ..doctor import CHANNEL_PIPX, CHANNEL_PYPI_UV, CHANNEL_VENV_WHEEL
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -305,20 +306,6 @@ def _inside(path: Path, folder: Path) -> bool:
         return False
 
 
-def _replace_file(src: Path, dst: Path) -> None:
-    """Write ``dst`` as a new exclusive temp file and swap it in (Codex H3)."""
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.", dir=dst.parent)
-    os.close(fd)
-    tmp = Path(tmp_name)
-    try:
-        tmp.unlink()
-        shutil.copy2(src, tmp, follow_symlinks=False)
-        os.replace(tmp, dst)
-    finally:
-        if tmp.exists() or tmp.is_symlink():
-            tmp.unlink()
-
-
 def _put_launcher_back(journal: dict) -> None:
     if not journal.get("brain_bin"):
         return
@@ -337,7 +324,7 @@ def _put_launcher_back(journal: dict) -> None:
                 tmp.unlink()
     elif journal.get("launcher"):
         dst.parent.mkdir(parents=True, exist_ok=True)
-        _replace_file(Path(journal["launcher"]), dst)
+        replace_file(Path(journal["launcher"]), dst)
 
 
 def _finish_restore(
@@ -369,7 +356,8 @@ def restore(
     if not journal:
         return {"restored": False, "reason": "no journal"}
     env_dir, copy = Path(journal["env_dir"]), Path(journal["copy"])
-    if journal.get("phase") == "env_restored" or journal.get("env_restored") is True:
+    if _rc.env_is_restored(journal):
+        drop_aside(journal, env_dir)  # an interrupted clean-up
         return _finish_restore(
             brainiac_home, journal, include_jobs=include_jobs,
             discard_after=discard_after, how="resumed launcher", job_restore_kw=job_restore_kw,
@@ -378,7 +366,9 @@ def restore(
         return {"restored": False, "reason": f"the kept copy is missing: {copy}"}
     if not (compat := _rc.check_rollback_compatibility(brainiac_home, journal)).get("compatible"):
         return {"restored": False, "held": True, "reason_code": compat["reason_code"], "reason": compat["reason"]}
-    aside = env_dir.with_name(env_dir.name + f".failed-{os.getpid()}")
+    aside, earlier = env_dir.with_name(env_dir.name + f".failed-{os.getpid()}-{time.time_ns()}"), journal
+    journal = {**journal, "moving_back": str(aside)}
+    write_text_atomic(_journal(brainiac_home), json.dumps(journal))
     how: Optional[str] = None
     if env_dir.exists() or env_dir.is_symlink():
         try:
@@ -389,11 +379,12 @@ def restore(
             _sync_back(copy, env_dir)
             how = "file by file"
     if how is None:
-        shutil.move(str(copy), str(env_dir))
-        shutil.rmtree(aside, ignore_errors=True)
+        put_in_place(copy, env_dir)
     # Persist env_restored without clobbering pending_schedule_refresh so retries still reconcile jobs.
     next_phase = "pending_schedule_refresh" if journal.get("phase") == "pending_schedule_refresh" else "env_restored"
     write_text_atomic(_journal(brainiac_home), json.dumps({**journal, "phase": next_phase, "env_restored": True}))
+    for moved in (journal, earlier):  # slow, so only after the journal knows that the old program is back
+        drop_aside(moved, env_dir)
     return _finish_restore(
         brainiac_home, journal, include_jobs=include_jobs,
         discard_after=discard_after, how=how, job_restore_kw=job_restore_kw,
@@ -449,7 +440,7 @@ def _sync_back(copy: Path, env_dir: Path) -> None:
             continue
         try:
             dst.parent.mkdir(parents=True, exist_ok=True)
-            _replace_file(src, dst)
+            replace_file(src, dst)
         except OSError:
             failed.append(str(rel))
     for extra in sorted(env_dir.rglob("*"), key=lambda p: len(p.parts), reverse=True):
@@ -765,6 +756,8 @@ def recover_interrupted(
     if journal.get("phase") in ("verified", "pending_schedule_refresh") or journal.get("full_update"):
         return recover_full_update(
             brainiac_home, journal, run=run, adapter=adapter, resolve_vaults=resolve_vaults, now=now)
+    if isinstance(journal.get("moving_back"), str) or _rc.env_is_restored(journal):  # finish the way back, whatever the engine says
+        return _resume_restore(brainiac_home, {"ok": False, "reason": "an earlier rollback was cut short"})
     vault, baseline = journal.get("vault"), journal.get("baseline")
     if (vault and not Path(vault).is_dir()) or (not vault and (baseline or {}).get("found")):
         # The original read cannot be repeated (a moved vault): hold the engine
@@ -782,6 +775,10 @@ def recover_interrupted(
                  "reason": f"the engine on disk is {check.get('version')!r}, not the release {target}"}
     if check["ok"]:
         return _finish_verified_recovery(brainiac_home, journal, check)
+    return _resume_restore(brainiac_home, check)
+
+
+def _resume_restore(brainiac_home: Path, check: dict[str, Any]) -> dict[str, Any]:
     try:
         restored = restore(brainiac_home)
     except OSError as exc:

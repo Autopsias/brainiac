@@ -371,12 +371,11 @@ def _polarity(norm_text: str) -> str:
     return "neutral"
 
 
-def _analyze_clauses(s_norm: str, d_norm: str) -> tuple[bool, bool, bool]:
+def _analyze_clauses(s_norm: str, d_pol: str) -> tuple[bool, bool, bool]:
     """Return ``(has_change, has_confirm, has_polarity_flip)`` with clause-level negation."""
     has_change = False
     has_confirm = False
     has_flip = False
-    d_pol = _polarity(d_norm)
     for raw_clause in _CLAUSE_SPLIT_RE.split(s_norm):
         for sub in _ADVERSATIVE_RE.split(raw_clause):
             sub = sub.strip()
@@ -427,6 +426,29 @@ def _compare_values(
     return has_conflict, has_value_match
 
 
+class NoteCache(dict[str, tuple[dict[str, Any], str]]):
+    """One caller's note reads, plus the features computed from them (``memo``)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.memo: dict[tuple[Any, ...], Any] = {}
+
+
+def _once(memo: dict[tuple[Any, ...], Any], fn: Any, *args: str) -> Any:
+    key = (fn, *args)
+    if key not in memo:
+        memo[key] = fn(*args)
+    return memo[key]
+
+
+def _links_once(memo: dict[tuple[Any, ...], Any], meta: dict[str, Any], body: str) -> Any:
+    refs = repr([meta.get(k) for k in ("source", "replaces", "supersedes", "previous_version")])
+    key = (_extract_links, refs, body)
+    if key not in memo:
+        memo[key] = _extract_links(meta, body)
+    return memo[key]
+
+
 def classify_tension(
     decision: dict[str, Any],
     source: dict[str, Any],
@@ -436,6 +458,7 @@ def classify_tension(
     source_meta: dict[str, Any] | None = None,
     source_body: str = "",
     query_targets_decision: bool = False,
+    memo: dict[tuple[Any, ...], Any] | None = None,
 ) -> dict[str, Any]:
     """Classify a newer source against a decision into a review relation.
 
@@ -444,6 +467,7 @@ def classify_tension(
     """
     d_meta = decision_meta or {}
     s_meta = source_meta or {}
+    memo = {} if memo is None else memo
     did = str(decision.get("id") or "")
     sid = str(source.get("id") or "")
     d_title = str(decision.get("title") or d_meta.get("title") or "")
@@ -452,19 +476,17 @@ def classify_tension(
     d_text = f"{d_title} {aliases} {decision_body}".strip()
     s_text = f"{s_title} {source_body}".strip()
 
-    d_links, _ = _extract_links(d_meta, decision_body)
-    s_links, s_supersedes = _extract_links(s_meta, source_body)
+    d_links, _ = _links_once(memo, d_meta, decision_body)
+    s_links, s_supersedes = _links_once(memo, s_meta, source_body)
     explicit_supersede = bool(did and did in s_supersedes)
     explicit_link = explicit_supersede or bool(
         (did and did in s_links) or (sid and sid in d_links) or (d_links & s_links)
     )
 
-    d_stems = _content_stems(d_text)
-    s_stems = _content_stems(s_text)
+    d_stems = _once(memo, _content_stems, d_text)
+    s_stems = _once(memo, _content_stems, s_text)
     shared = d_stems & s_stems
-    title_shared = _content_stems(d_title) & s_stems
-    d_vals = _extract_values(d_text)
-    s_vals = _extract_values(s_text)
+    title_shared = _once(memo, _content_stems, d_title) & s_stems
     semantic_related = bool(
         query_targets_decision and source.get("evidence") in _HIGH_EVIDENCE
     )
@@ -479,9 +501,12 @@ def classify_tension(
     if not related:
         return {"relation": "unrelated", "review_eligible": False, "strength": 0}
 
-    s_norm = _norm_text(s_text)
-    d_norm = _norm_text(d_text)
-    has_change, has_confirm, has_flip = _analyze_clauses(s_norm, d_norm)
+    s_norm = _once(memo, _norm_text, s_text)
+    d_norm = _once(memo, _norm_text, d_text)
+    d_pol = _once(memo, _polarity, d_norm)
+    has_change, has_confirm, has_flip = _once(memo, _analyze_clauses, s_norm, d_pol)
+    d_vals = _once(memo, _extract_values, d_text)
+    s_vals = _once(memo, _extract_values, s_text)
     has_conflict, has_value_match = _compare_values(
         d_vals, s_vals, has_confirm=has_confirm, has_change=has_change or has_flip,
     )
@@ -583,6 +608,7 @@ def build_dossier_tensions(
             source_meta=s_meta,
             source_body=s_body,
             query_targets_decision=targets_d,
+            memo=getattr(note_cache, "memo", None),
         )
         row["relation"] = verdict["relation"]
         row["review_eligible"] = verdict["review_eligible"]
@@ -597,6 +623,7 @@ def build_dossier_tensions(
 __all__ = [
     "RELATION_RANK",
     "REVIEW_RELEVANCE_ENV",
+    "NoteCache",
     "_norm_text",
     "_read_note_safe",
     "build_dossier_tensions",

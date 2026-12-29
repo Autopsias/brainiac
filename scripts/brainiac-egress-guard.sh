@@ -25,20 +25,36 @@ else
   done
 fi
 [ -n "$_brain" ] || exit 0
-_py_ok() { [ -n "$1" ] && [ -x "$1" ] && "$1" -I -c "import importlib.util,sys;sys.exit(0 if importlib.util.find_spec('brain.egress_guard') else 1)" 2>/dev/null; }
-_py=""
+# One start per candidate. Python answers 0 (allow) or 2 (refuse) only after the guard
+# module is loaded, and reads the call only then. Any other status means "not this
+# Python": the call is still unread, so the next candidate can take it. A guard that is
+# killed after it read the call leaves an empty one, and an empty call is refused.
+_try() {
+  [ -n "$1" ] && [ -x "$1" ] || return 0
+  "$1" -I -c '
+import sys
+try:
+    from brain.egress_guard import main
+except (ModuleNotFoundError, SystemExit):
+    sys.exit(3)
+try:
+    verdict = main(sys.argv[-2:])
+except BaseException:
+    verdict = None
+# Only the integers 0 and 2 are verdicts: None and False would also exit 0.
+if type(verdict) is not int or verdict not in (0, 2):
+    print("brainiac-egress-guard: the guard gave no verdict — REFUSING, fail-closed.", file=sys.stderr)
+    verdict = 2
+sys.exit(verdict)' --script-path "$_self"
+  case $? in 0) exit 0 ;; 2) exit 2 ;; esac
+}
 if [ -r "$_pypin" ]; then
   IFS= read -r _py < "$_pypin" || _py=""
-  case "$_py" in /*) _py_ok "$_py" || _py="" ;; *) _py="" ;; esac
+  case "$_py" in /*) _try "$_py" ;; esac
 fi
-if [ -z "$_py" ]; then
-  for _c in "${_brain%/*}/python3" "${_brain%/*}/python" "$HOME/.brainiac/venv/bin/python3" \
-            /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do
-    if _py_ok "$_c"; then _py="$_c"; break; fi
-  done
-fi
-[ -n "$_py" ] || { printf '%s\n' "brainiac-egress-guard: no usable Python interpreter — REFUSING, fail-closed." >&2; exit 2; }
-"$_py" -I -m brain.egress_guard --script-path "$_self"; _rc=$?
-[ "$_rc" -eq 0 ] && exit 0
-[ "$_rc" -eq 2 ] || printf '%s\n' "brainiac-egress-guard: guard exited $_rc — REFUSING, fail-closed." >&2
+for _c in "${_brain%/*}/python3" "${_brain%/*}/python" "$HOME/.brainiac/venv/bin/python3" \
+          /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do
+  _try "$_c"
+done
+printf '%s\n' "brainiac-egress-guard: no usable Python interpreter — REFUSING, fail-closed." >&2
 exit 2

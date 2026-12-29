@@ -98,8 +98,10 @@ def take_rendition(
     record.append("renditions", {
         "file": record.orig_name, "id": slug, "primary": record.slug,
     })
-    record.slug = slug
+    primary, record.slug = record.slug, slug
     record.meta["id"] = slug
+    if record.deliverable:
+        record.drain.lane.rename_journal(record, primary)
     return record.drain.vault / "raw" / f"{slug}.md"
 
 

@@ -169,7 +169,7 @@ def _add_ingest_transcript(sub) -> None:
         "separate recorded_at field — document_date is a valid-time key the "
         "As Of view compares as a plain date",
     )
-    sp.add_argument("--classification", default="Internal", choices=cls.TIERS)
+    sp.add_argument("--classification", choices=cls.TIERS, help="default: Internal")
     sp.add_argument("--json", action="store_true")
 
 

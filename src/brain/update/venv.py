@@ -27,6 +27,7 @@ from ..setup.engine_source import (  # noqa: F401  (facade re-export)
     resolve_engine_source as resolve_engine_source,
 )
 from . import rollback
+from ._recovery_files import replace_file
 from .channels import probe_isolated_pip, refresh_engine_channel, resolve_base_python
 from .plugins import _default_runner
 
@@ -534,7 +535,7 @@ def _sync_external_launcher(env_dir: Path, live_brain: Path) -> None:
         inner_brain = _venv_bin(env_dir, "brain")
         if rollback._is_link(inner_brain) or not inner_brain.is_file():
             raise OSError(f"replacement launcher missing or symlinked: {inner_brain}")
-        rollback._replace_file(inner_brain, live_brain)
+        replace_file(inner_brain, live_brain)
 
 
 def _prepare_switch(

@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import config as _config
+from .._support.needs_you import needs_you
 from . import page as _page
 
 #: Where the two pages live, relative to what ``generate()`` writes. The FULL
@@ -152,6 +153,7 @@ def vault_row(vault: Path, *, role: str,
     count = summary.get("count")
     return {"vault": str(vault), "name": name, "page": str(page),
             "count": int(count) if isinstance(count, int) else None,
+            "decisions": summary.get("decisions"),
             "exists": page.is_file(),
             "reason": None if isinstance(count, int) else
             "the summary carries no count"}
@@ -224,8 +226,8 @@ def render_human(report: dict[str, Any]) -> str:
                                          if row.get("care_warning") else "nothing needs you")
         else:
             n = row["count"]
-            head = f"{row['name']}: {n} thing{'s' if n != 1 else ''} need" \
-                   f"{'' if n != 1 else 's'} you"
+            base = f"{n} thing{'s' if n != 1 else ''} need{'' if n != 1 else 's'} you"
+            head = f"{row['name']}: {needs_you(base, n, row.get('decisions'))}"
         out.append(head)
         if row.get("care_warning"):
             out.append(f"    Warning: {row['care_warning']}")

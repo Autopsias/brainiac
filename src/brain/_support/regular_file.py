@@ -34,7 +34,13 @@ def read_regular_bytes(path: str | os.PathLike[str]) -> bytes:
         return fh.read()
 
 
-def read_regular_text(path: str | os.PathLike[str], errors: str = "strict") -> str:
-    """``Path(path).read_text(encoding="utf-8", errors=errors)``, never blocking."""
+def read_regular_text(
+    path: str | os.PathLike[str], errors: str = "strict", max_chars: int | None = None,
+) -> str:
+    """``Path(path).read_text(encoding="utf-8", errors=errors)``, never blocking.
+    ``OSError`` for a file longer than ``max_chars``, with no more of it read."""
     with open_regular(path, "r", encoding="utf-8", errors=errors) as fh:
-        return fh.read()
+        text = fh.read() if max_chars is None else fh.read(max_chars + 1)
+    if max_chars is not None and len(text) > max_chars:
+        raise OSError(errno.EFBIG, "file too large", str(path))
+    return text

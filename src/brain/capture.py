@@ -39,6 +39,10 @@ def _derive_id(body: str) -> str:
 _PLAIN_KEY = re.compile(r"[A-Za-z0-9_.-]+")
 
 
+_DATE_KEYS = frozenset({"created", "updated", "captured", "document_date",
+                        "effective_date", "superseded_date", "provenance.sent"})
+
+
 def enforce(content: str, *, override: dict[str, Any] | None = None) -> str:
     """Return content with all required capture frontmatter guaranteed.
 
@@ -115,7 +119,8 @@ def enforce(content: str, *, override: dict[str, Any] | None = None) -> str:
             raise ValueError(f"capture: refusing frontmatter key {str(k)[:40]!r}")
     lines = ["---"]
     for k, v in block.items():
-        lines.append(f"{k}: {fm.yaml_scalar(v)}")
+        scalar = fm.yaml_date if k in _DATE_KEYS else fm.yaml_scalar
+        lines.append(f"{k}: {scalar(v)}")
     lines.append("---")
     lines.append("")
     lines.append(body.lstrip("\n"))

@@ -466,7 +466,7 @@ def _undisplayed(own: dict[str, str], attrs: dict[str, Any]) -> bool:
     # PRESENCE, not value: `hidden` is a boolean attribute, and the stdlib
     # parser reports a valueless one as ``None`` — a truthiness test reads
     # `<div hidden>` as not hidden, which is the bug this comment prevents.
-    if "hidden" in attrs:
+    if "hidden" in attrs or "popover" in attrs:
         return True
     # Each one multiplies: two fades to 20% paint the text at 4%.
     shown = _opacity(own.get("opacity", ""))

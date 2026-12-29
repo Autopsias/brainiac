@@ -44,12 +44,14 @@ Four properties this module exists to hold, each one a hardening finding:
 """
 from __future__ import annotations
 
+import hashlib
+
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import classification as CLS
 from .. import supersede_declared as SUP
-from .._support.regular_file import read_regular_text
+from .._support.regular_file import read_regular_bytes, read_regular_text
 from ..ingest import deliverable_claims as claims
 from ..ingest import pipeline_files as files
 from ..ingest.deliverables_anchor import (  # re-exported as DLV.*
@@ -184,6 +186,15 @@ def open_journal(record: "ClaimRecord") -> None:
     journal_open(record.drain.vault, record.slug, _payload(record))
 
 
+def rename_journal(record: "ClaimRecord", old_slug: str) -> None:
+    """Move this file's entry to the id its raw note will really have."""
+    vault = record.drain.vault
+    pending = _load(vault)
+    _store(vault, {k: v for k, v in pending.items()
+                   if (v.get("slug"), v.get("original_sha")) != (old_slug, record.original_sha)})
+    open_journal(record)
+
+
 def anchor_for(record: "ClaimRecord", entry: dict[str, Any]) -> None:
     """Write the brain-zone anchor beside the raw source it marks.
 
@@ -212,6 +223,7 @@ def _payload(record: "ClaimRecord") -> dict[str, Any]:
         "project": record.project,
         "classification": record.classification,
         "created": record.drain.today,
+        "original_sha": record.original_sha,
     }
 
 
@@ -340,8 +352,8 @@ def anchor_text(entry: dict[str, Any]) -> str:
         # layer), so a produced document keeps whatever type it really is.
         "type: note",
         f"classification: {fm.yaml_scalar(entry['classification'])}",
-        f"created: {fm.yaml_scalar(entry['created'])}",
-        f"updated: {fm.yaml_scalar(entry['created'])}",
+        f"created: {fm.yaml_date(entry['created'])}",
+        f"updated: {fm.yaml_date(entry['created'])}",
         "deliverable: true",
     ]
     if project:
@@ -387,9 +399,10 @@ def write_anchor(core: Any, entry: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 # the host-private recovery journal — see supersession/durable_journal.py
 #
-# On disk: one entry per slug beside ``v`` and ``checksum``. A slug starts with
-# its date, so it can be neither. Flat on purpose: an older engine, which an
-# update can roll back to, still finds every entry and drops the two extra keys.
+# On disk: one entry per file beside ``v`` and ``checksum``. The key is the slug,
+# or ``slug~sha256`` while another file holds the slug. A slug starts with its
+# date, so it can be neither. Flat on purpose: an older engine, which an update
+# can roll back to, still finds every entry under a slug and drops the other keys.
 # ---------------------------------------------------------------------------
 
 JOURNAL_V = 1
@@ -446,14 +459,20 @@ def _store(vault: Any, pending: dict[str, dict[str, Any]]) -> None:
 def journal_open(vault: Any, slug: str, entry: dict[str, Any]) -> None:
     """Record the intent BEFORE the first of the three writes."""
     pending = _load(vault)
-    pending[slug] = entry
+    sha = entry.get("original_sha")
+    key = next((k for k, v in pending.items()
+                if (v.get("slug"), v.get("original_sha")) == (slug, sha)),
+               f"{slug}~{sha}" if slug in pending else slug)
+    pending[key] = entry
     _store(vault, pending)
 
 
 def journal_close(vault: Any, slug: str) -> None:
+    """Drop every entry for ``slug``: its anchor exists, so none has work left."""
     pending = _load(vault)
-    if pending.pop(slug, None) is not None:
-        _store(vault, pending)
+    left = {k: v for k, v in pending.items() if v.get("slug", k) != slug}
+    if len(left) != len(pending):
+        _store(vault, left)
 
 
 def recover(core: Any, report: dict[str, Any]) -> None:
@@ -477,12 +496,17 @@ def recover(core: Any, report: dict[str, Any]) -> None:
     if not pending:
         return
     done: list[str] = []
-    for slug, entry in sorted(pending.items()):
+    for key, entry in sorted(pending.items()):
+        slug = str(entry.get("slug") or key)
         if not _lane_wrote(fm, vault / "raw" / f"{slug}.md"):
-            done.append(slug)
+            done.append(key)
             continue
         if existing_anchor_rel(vault, slug):
-            done.append(slug)
+            done.append(key)
+            continue
+        if not _same_original(fm, vault, slug, entry):
+            report.setdefault("deliverables", []).append({
+                "id": slug, "anchored": False, "reason": "original_differs_from_raw_note"})
             continue
         try:
             rel = write_anchor(core, entry)
@@ -493,14 +517,14 @@ def recover(core: Any, report: dict[str, Any]) -> None:
                 "reason": f"anchor_write_failed:{type(exc).__name__}: {exc}",
             })
             continue
-        done.append(slug)
+        done.append(key)
         report.setdefault("deliverables", []).append({
             "id": slug, "note": rel, "anchored": True, "recovered": True,
         })
     if done:
         pending = _load(vault)
-        for slug in done:
-            pending.pop(slug, None)
+        for key in done:
+            pending.pop(key, None)
         _store(vault, pending)
 
 
@@ -521,6 +545,20 @@ def recover_or_hold(core: Any, report: dict[str, Any],
                "reason": "deliverables_journal_unreadable"} for path in sorted(drops))]
         return {}
     return drops
+
+
+def _same_original(fm: Any, vault: Path, slug: str, entry: dict[str, Any]) -> bool:
+    """Whether the raw note ``slug`` was made from the file this entry is about.
+    An entry from an engine before the hash has nothing to compare."""
+    sha = entry.get("original_sha")
+    if not sha:
+        return True
+    try:
+        meta, _ = fm.parse_text(read_regular_text(vault / "raw" / f"{slug}.md"))
+        original = read_regular_bytes(vault / str(meta.get("origin") or ""))
+    except (OSError, ValueError):  # ValueError: a NUL in ``origin``
+        return False
+    return hashlib.sha256(original).hexdigest() == sha
 
 
 def _lane_wrote(fm: Any, note: Path) -> bool:

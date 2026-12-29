@@ -404,14 +404,14 @@ class BrainCore:
     def ingest_dropzone(self, *, dry_run: bool=False) -> dict[str, Any]:
         return self._core_capture_svc.ingest_dropzone(dry_run=dry_run)
 
-    def ingest_transcript(self, path: str | Path, *, origin: str, language: str | None=None, document_date: str | None=None, classification: str='Internal') -> dict[str, Any]:
+    def ingest_transcript(self, path: str | Path, *, origin: str, language: str | None=None, document_date: str | None=None, classification: str | None=None) -> dict[str, Any]:
         return self._core_capture_svc.ingest_transcript(path, origin=origin, language=language, document_date=document_date, classification=classification)
 
-    def sync(self, *, drain: bool=True, publish: bool=False, json_mode: bool=False) -> dict[str, Any]:
-        return self._core_capture_svc.sync(drain=drain, publish=publish, json_mode=json_mode)
+    def sync(self, *, drain: bool=True, publish: bool=False, json_mode: bool=False, skip_unchanged: bool=False) -> dict[str, Any]:
+        return self._core_capture_svc.sync(drain=drain, publish=publish, json_mode=json_mode, skip_unchanged=skip_unchanged)
 
-    def publish_snapshot(self, dest: str | Path | None=None) -> dict[str, Any]:
-        return self._core_capture_svc.publish_snapshot(dest)
+    def publish_snapshot(self, dest: str | Path | None=None, *, skip_unchanged: bool=False) -> dict[str, Any]:
+        return self._core_capture_svc.publish_snapshot(dest, skip_unchanged=skip_unchanged)
 
     def restore_index_from_snapshot(self, *, force: bool=False, dry_run: bool=False) -> dict[str, Any]:
         return self._core_capture_svc.restore_index_from_snapshot(force=force, dry_run=dry_run)

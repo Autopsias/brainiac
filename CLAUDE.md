@@ -50,4 +50,4 @@ the always-current surface.
 - Local live-host ops rulings and launchd checks (untracked): `~/.brain/host-ops.md`
 - Historical closed-plan summaries: `docs/closed-plans-history.md`
 - Per-plan status index (main checkout): `_plans_index.md`
-- Public releases: follow `.claude/skills/publish-release/SKILL.md` (cut in a worktree and fast-forward the main checkout to the release commit before deploy). This repo has no pushable git remote (`disabled-public-DO-NOT-PUSH`); never offer `git push master` — public releases go exclusively through `tools/release.py` -> `tools/publish_release.py` -> `tools/publish_public.py`.
+- Public releases: follow `.claude/skills/publish-release/SKILL.md` (cut in a worktree and fast-forward the main checkout to the release commit before deploy). This repo has no remote for merges (`disabled-public-DO-NOT-PUSH`; `aws-tests` is a private test copy, `docs/aws-tests.md`); never offer `git push master` — public releases go exclusively through `tools/release.py` -> `tools/publish_release.py` -> `tools/publish_public.py`.

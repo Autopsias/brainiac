@@ -10,8 +10,8 @@ commitment event. A skip changes nothing and silences the evidence for
 ``interview.SUPPRESS_DAYS``.
 
 What was answered is also written as a signed ``raw/`` source at the strictest
-tier of the notes it summarizes (SEC-04), so the interview itself is searchable
-and citable without lowering anything it quotes.
+tier of the notes it summarizes (SEC-04) and never below Internal (TRUST-01), so
+the interview itself is searchable and citable without lowering anything it quotes.
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import interview as _iv
+from ..classification import DEFAULT_DENY_TIER, RANK, normalize, rank
 from ..frontmatter import parse_text as _parse_text
 from ..frontmatter import yaml_scalar as _yaml_scalar
 from ..provenance import sanitize_value as _sanitize_value
@@ -88,51 +89,48 @@ def _interview_writer_lock(core: Any, *, verb: str) -> Any:
 def append_section(core: Any, path: str, heading: str, lines: list[str],
                    today: _dt.date, reason: str, *,
                    base_text: str | None = None,
-                   expected_raw_sha: str = "") -> str:
+                   expected_raw_sha: str = "",
+                   instead_of: re.Pattern[str] | None = None) -> str:
     """Add ``lines`` under ``heading`` in a brain/ note (creating the heading
-    at the end when absent), bump ``updated``, and commit through
-    ``write_note`` under the writer lock so the edit is signed and audited."""
+    at the end when absent), or put them in place of group 2 of ``instead_of``.
+    Bump ``updated``, and commit through ``write_note`` under the writer lock so
+    the edit is signed and audited. EVERY interview edit of an existing note passes
+    here, so a note that changed after its last signature is refused here."""
     if not path:
         raise ValueError("no note path to edit")
     # The path comes from a VM-writable state.json: only an existing brain/
     # note may be edited, never raw/, .brain/ or anything outside (F34/F48).
     from .._support.containment import contained_in as _contained_in  # noqa: PLC0415
     from ..notes import _read_note_bytes, _UnsafeNote  # noqa: PLC0415
+    from ..remediation.folds import sign_reason  # noqa: PLC0415
 
     vault = Path(core.vault)
     target = vault / path
     if target.is_symlink() or not _contained_in(target, vault / "brain"):
         raise ValueError(f"refusing to edit outside brain/: {path}")
     with _interview_writer_lock(core, verb="interview-edit"):
-        if base_text is not None:
-            if expected_raw_sha:
-                try:
-                    cur_raw = _read_note_bytes(target, vault)
-                except (OSError, _UnsafeNote) as exc:
-                    raise ValueError(
-                        f"interview target {path!r} unreadable before commit: {type(exc).__name__}"
-                    ) from exc
-                if hashlib.sha256(cur_raw).hexdigest() != expected_raw_sha:
-                    raise ValueError(
-                        f"interview target {path!r} changed on disk before commit"
-                    )
-            text = base_text
-        else:
-            try:
-                raw = _read_note_bytes(target, vault)
-                text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-            except (OSError, UnicodeDecodeError, _UnsafeNote) as exc:
-                raise ValueError(
-                    f"interview target {path!r} unreadable: {type(exc).__name__}"
-                ) from exc
+        try:
+            raw = _read_note_bytes(target, vault)
+            on_disk = raw.decode("utf-8")
+        except (OSError, UnicodeDecodeError, _UnsafeNote) as exc:
+            raise ValueError(
+                f"interview target {path!r} unreadable before commit: {type(exc).__name__}"
+            ) from exc
+        if expected_raw_sha and hashlib.sha256(raw).hexdigest() != expected_raw_sha:
+            raise ValueError(f"interview target {path!r} changed on disk before commit")
+        text = (on_disk.replace("\r\n", "\n").replace("\r", "\n")
+                if base_text is None else base_text)
         block = "\n".join(lines)
         marker = f"\n{heading}\n"
-        if marker in text:
+        if instead_of:
+            text = instead_of.sub(lambda m: f"{m[1]}{block}", text)
+        elif marker in text:
             head, tail = text.split(marker, 1)
             text = f"{head}{marker}{block}\n{tail}"
         else:
             text = text.rstrip("\n") + f"\n\n{heading}\n{block}\n"
-        core.write_note(path, _bump_updated(text, today), reason=reason)
+        text = _bump_updated(text, today)
+        core.write_note(path, text, reason=sign_reason(core, path, on_disk, text, reason))
     return path
 
 
@@ -151,8 +149,6 @@ def _authoritative_rel_path(core: Any, raw_path: Any) -> str:
     vault = getattr(core, "vault", None)
     if not isinstance(vault, (str, Path)):
         return text
-    from .interview_detect import rel_path as _rel_path  # noqa: PLC0415
-
     return _rel_path(vault, text)
 
 
@@ -210,8 +206,6 @@ def _verify_decision_provenance(
     redaction (PROTECT-01). When ``source_provenance`` is bound, require exact
     digest match and non-weaker current classification; always verify any
     cached passage/phrase against the verified source body when available."""
-    from ..classification import RANK, rank  # noqa: PLC0415
-
     content = _read_note_content_state(core, src, rec_path)
     if content["drift"]:
         raise ValueError(
@@ -255,8 +249,6 @@ def _verify_decision_row(core: Any, row: dict[str, Any]) -> tuple[str, str]:
     """Verify decision target, evidence, and question links against one
     authoritative source record in the index. Fails closed on any mismatch,
     missing source, lookup error, stale provenance, or unrecognized classification."""
-    from ..classification import RANK  # noqa: PLC0415
-
     src, target, evidence = _verify_decision_row_shape(row)
     try:
         hit = core.bases_query({"id": src}, k=1)
@@ -361,8 +353,6 @@ def _verify_note_provenance(
     Reads the on-disk file ONCE and returns ``(verified_text, raw_sha256)`` so
     the caller transforms the verified buffer without reopening disk.
     """
-    from ..classification import RANK, rank  # noqa: PLC0415
-
     verified_text, raw_sha, disk_digest = _read_verified_disk_note(core, nid, rec_path)
     effective_digest = _check_index_drift(core, nid, disk_digest)
     if row.get("shape") in ("tension", "stale"):
@@ -541,8 +531,6 @@ def _fits_label(core: Any, entries: list[dict[str, Any]], lines: list[str],
                 target_text: str | None, verified: dict[str, str]) -> bool:
     """False when ``lines`` need a stricter label than the note they would be
     written into: its readers must not get what the record hides (SEC-04)."""
-    from ..classification import rank  # noqa: PLC0415
-
     label = _parse_text(target_text or "")[0].get("classification")
     return rank(_record_tier(core, entries, "\n".join(lines), verified)) <= rank(label)
 
@@ -553,8 +541,28 @@ def _own_label(row: dict[str, Any], target_text: str | None) -> dict[str, str]:
             _parse_text(target_text or "")[0].get("classification") or ""}
 
 
-def _kept_in_record(today: _dt.date) -> str:
-    return f"The details are in the owner interview record of {today}, under a stricter label."
+def _kept_apart(today: _dt.date) -> str:
+    """What the note says until its record exists: it names no record (TRUST-01)."""
+    return f"The details of {today} are kept apart, under a stricter label."
+
+
+def _name_record(core: Any, row: dict[str, Any], day: _dt.date, today: _dt.date) -> None:
+    """The record of ``day`` exists now: let the note that waits for it name it.
+    Only the whole lines that this module wrote change, never a quotation of one."""
+    waits = re.compile(rf"^(- {day}: stands as decided \(owner interview\)\. |The owner says this "
+                       r"changed\. |The owner marked this note outdated\. )"
+                       rf"({re.escape(_kept_apart(day))})$", re.M)
+    nid = str(row["target"]["id"]).strip()
+    with _interview_writer_lock(core, verb="interview-record-name"):
+        known = _indexed_source_with_tier(core, nid)
+        text, raw_sha, _ = _read_verified_disk_note(core, nid, known[1] if known else "")
+        if not known or not waits.search(text or ""):
+            return
+        append_section(
+            core, known[1], "",
+            [f"The details are in the owner interview record of {day}, under a stricter label."],
+            today, f"owner interview {day}: the record exists",
+            base_text=text, expected_raw_sha=raw_sha, instead_of=waits)
 
 
 def _apply_tension(core, row, action, note, today, reason):
@@ -570,7 +578,7 @@ def _apply_tension(core, row, action, note, today, reason):
                 lines.append(f"  - owner's note: {note.strip()}")
             if not _fits_label(core, [{"row": row, "note": note}], lines, verified_text, own):
                 lines = [f"- {today}: stands as decided (owner interview). "
-                         f"{_kept_in_record(today)}"]
+                         f"{_kept_apart(today)}"]
             append_section(
                 core, path, "## Owner review", lines, today, reason,
                 base_text=verified_text, expected_raw_sha=raw_sha,
@@ -580,7 +588,7 @@ def _apply_tension(core, row, action, note, today, reason):
         if note.strip():
             body.append(note.strip())
         if not _fits_label(core, [{"row": row, "note": note}], body, verified_text, own):
-            body = [f"The owner says this changed. {_kept_in_record(today)}"]
+            body = [f"The owner says this changed. {_kept_apart(today)}"]
         append_section(
             core, path, f"## Owner update ({today})", body, today, reason,
             base_text=verified_text, expected_raw_sha=raw_sha,
@@ -724,7 +732,7 @@ def _apply_stale(core, row, action, note, today, reason):
         body = [note.strip() or "The owner marked this note outdated."]
         if not _fits_label(core, [{"row": row, "note": note}], body, verified_text,
                            _own_label(row, verified_text)):
-            body = [f"The owner marked this note outdated. {_kept_in_record(today)}"]
+            body = [f"The owner marked this note outdated. {_kept_apart(today)}"]
         append_section(
             core, path, f"## Owner update ({today})", body, today, reason,
             base_text=verified_text, expected_raw_sha=raw_sha,
@@ -783,8 +791,6 @@ def _entry_note_ids(entry: dict[str, Any]) -> set[str]:
 def _note_tier(core: Any, nid: str) -> str:
     """The stricter of a note's indexed and on-disk label; MNPI when either is
     missing, unknown or unreadable, or the file does not itself state this id."""
-    from ..classification import DEFAULT_DENY_TIER, normalize, rank  # noqa: PLC0415
-
     if not nid:
         return DEFAULT_DENY_TIER
     try:
@@ -805,7 +811,6 @@ def _record_tier(core: Any, entries: list[dict[str, Any]], text: str,
     """The strictest tier among every note that ``text`` links, that the owner's words
     (``note``) name without a link or that the answers rest on, the tiers bound when the
     questions were drawn, and the owner's top-tier keyword ring (SEC-04). ``verified`` holds labels the caller already checked."""
-    from ..classification import DEFAULT_DENY_TIER, normalize, rank  # noqa: PLC0415
     from ..ingest.tierguard_ring_pin import pinned_top_tier_term  # noqa: PLC0415
 
     ring = pinned_top_tier_term(text, core.vault)
@@ -834,8 +839,8 @@ def _scan_hidden(text: str) -> dict[str, Any]:
 
 
 def _drop_record(core: Any, entries: list[dict[str, Any]], today: _dt.date) -> dict[str, Any]:
-    """Sign the interview record into ``raw/`` at its own tier. It never passes
-    through ``inbox/``, where an unlabelled file is ingested as Internal."""
+    """Sign the interview record into ``raw/`` at its own tier, at least Internal: it
+    holds the owner's own words. It never passes through ``inbox/``."""
     from ..ingest.pipeline_common import _build_frontmatter  # noqa: PLC0415
 
     text = record_text(entries, today)
@@ -849,7 +854,7 @@ def _drop_record(core: Any, entries: list[dict[str, Any]], today: _dt.date) -> d
             if not (dest.exists() or dest.is_symlink()):
                 break
             when += _dt.timedelta(seconds=1)
-        tier = _record_tier(core, entries, text)
+        tier = max("Internal", _record_tier(core, entries, text), key=rank)
         for e in entries:  # a failed write keeps this label for the retry
             e["floor"] = tier
         meta = {
@@ -884,7 +889,7 @@ def _settle(core: Any, state: dict[str, Any], row: dict[str, Any], action: str,
         "date": today.isoformat(), "key": row["key"],
         "line": f"{row['target'].get('title') or row['target']['id']}: {line}",
         "unrecorded": {"label": label, "line": line}})  # until _finish writes it
-    state["applied"] = [a for a in state["applied"][:-20] if not isinstance(a, dict) or "unrecorded" in a] + state["applied"][-20:]
+    state["applied"] = [a for a in state["applied"][:-20] if not isinstance(a, dict) or {"unrecorded", "unnamed"} & set(a)] + state["applied"][-20:]
     return {"row": row, "label": label, "note": note, "line": line}
 
 
@@ -896,9 +901,12 @@ def _write_records(core: Any, state: dict, applied: list, failed: list, today: _
     written = 0
     for group in groups:  # grows when a refused record is split
         entries: list[dict[str, Any]] = []
+        day = today
         try:
             entries = [{"floor": None, **e["unrecorded"], "row": (r := rows[e["key"]]), "note": r["note"]} if "unrecorded" in e else e for e in group]
-            _drop_record(core, entries, _dt.date.fromisoformat(group[0]["date"]) if "unrecorded" in group[0] else today)  # the date the note names
+            if "unrecorded" in group[0]:
+                day = _dt.date.fromisoformat(group[0]["date"])  # the date the note names
+            _drop_record(core, entries, day)
         except Exception as exc:  # noqa: BLE001 — the answers are applied; report the lost record
             if len(group) > 1 and isinstance(exc, ValueError):
                 groups.extend([e] for e in group)  # each passed the check alone
@@ -910,6 +918,17 @@ def _write_records(core: Any, state: dict, applied: list, failed: list, today: _
         written += 1
         for a in [a for a in keyed[1] if a["key"] in {e["row"]["key"] for e in entries}]:
             a.pop("unrecorded", None)
+            if rows[a["key"]]["shape"] in ("tension", "stale"):
+                a["unnamed"] = True  # until the note names the record: a refused name is tried again
+    for a in [a for a in keyed[1] if "unnamed" in a]:
+        try:  # a note names its records of one day together, when none of them still waits
+            row = rows[a["key"]]
+            if not any("unrecorded" in b and b.get("date") == a["date"] and b["key"] in rows
+                       and rows[b["key"]]["target"]["id"] == row["target"]["id"] for b in keyed[1]):
+                _name_record(core, row, _dt.date.fromisoformat(a["date"]), today)
+                del a["unnamed"]
+        except Exception as exc:  # noqa: BLE001 — the note stays true without the name; report it
+            failed.append(f"note: {type(exc).__name__}: {exc}")
     return {"ingested": written, "quarantined": 0} if written else {}
 
 

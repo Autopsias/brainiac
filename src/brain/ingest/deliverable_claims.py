@@ -93,11 +93,11 @@ def held_fields(claimed: Path, held: Path | None) -> dict[str, str]:
     kept = "/".join(("inbox", *held.parts[-5:]))
     drop = "/".join(("inbox/_deliverables", *([origin.project] if origin.project else [])))
     remedy = (
-        f"The file is kept at `{kept}`, and nothing retries it. Fix the cause, then drop it "
-        f"again into `{drop}/`. The file had level {origin.level}. If the `.classification` file "
-        "that applies there (its own, else the one in `inbox/_deliverables/`) says less than "
+        f"The file is kept at `{kept}`, and nothing retries it. Fix the cause. The file had "
+        f"level {origin.level}. Before you drop it, check the `.classification` file that applies "
+        f"in `{drop}/` (its own, else the one in `inbox/_deliverables/`). If it says less than "
         f"{origin.level}, raise it to {origin.level}. Never change one to a lower level. No such "
-        "file means MNPI, which is safe.")
+        f"file means MNPI, which is safe. Then drop the file again into `{drop}/`.")
     if is_member(claimed):
         remedy += (" This file came from inside an archive, and the files after it may not be "
                    "imported: drop the same archive again too (an unchanged archive imports "

@@ -77,7 +77,7 @@ def _egress_ceiling_tier() -> str:
     raw = os.environ.get(EGRESS_CEILING_ENV_VAR, "").strip()
     if not raw:
         return DEFAULT_EGRESS_CEILING_TIER
-    return raw if raw in cls.RANK else cls.VM_DEFAULT_MAX_TIER
+    return cls.tier_in_any_case(raw) or cls.VM_DEFAULT_MAX_TIER
 
 
 def _clamp_max_tier(requested_tier: str) -> str:

@@ -16,11 +16,11 @@ import json
 import os
 import secrets
 import stat as _stat
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from .._support.noreplace_rename import _load_noreplace_rename
 from ..runtime.pathkey import same_path
 from . import handlers as H
 from . import pipeline
@@ -137,9 +137,6 @@ PARTIAL_SUFFIXES: frozenset[str] = frozenset({
     ".inprogress",
 })
 
-_RENAME_EXCL_DARWIN = 0x00000004
-_RENAME_NOREPLACE_LINUX = 1
-
 
 class IntakeError(RuntimeError):
     """Raised when a local intake copy or claim violates safety invariants."""
@@ -201,26 +198,6 @@ def _pin_dir_nofollow(directory: Path) -> int:
         if exc.errno in (errno.EACCES, errno.EPERM):
             raise IntakeError("intake_not_writable", f"cannot open directory: {directory}") from exc
         raise IntakeError("intake_open_failed", str(exc)) from exc
-
-
-def _load_noreplace_rename():
-    if sys.platform != "darwin" and not sys.platform.startswith("linux"):
-        return None
-    try:
-        libc = ctypes.CDLL(None, use_errno=True)
-    except OSError:
-        return None
-    sym, flag = (
-        ("renameatx_np", _RENAME_EXCL_DARWIN)
-        if sys.platform == "darwin"
-        else ("renameat2", _RENAME_NOREPLACE_LINUX)
-    )
-    fn = getattr(libc, sym, None)
-    if fn is None:
-        return None
-    fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    fn.restype = ctypes.c_int
-    return fn, flag
 
 
 def _atomic_publish_no_clobber(ifd: int, tmp_name: str, target_name: str) -> None:

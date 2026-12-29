@@ -74,6 +74,19 @@ class WeeklyFoldsService(CoreBound):
                 )
                 item["notify_key"] = "injection:conceal"
                 run.action_required.append(item)
+            unread = sum(r.get("verdict") == "unreadable"
+                         for r in (result.get("injection_rows") or []))
+            if unread:
+                item = maintenance.action_required_item(
+                    f"{unread} vault note(s) could not be read and were not "
+                    f"scanned (names withheld — run the gated command below)",
+                    "a note nobody scanned is not a clean note",
+                    "run `brain integrity --injection --json` for the gated list; "
+                    "repair each file (permission or UTF-8 encoding)",
+                    "concealed-instruction scan (SEC-05)",
+                )
+                item["notify_key"] = "injection:unreadable"
+                run.action_required.append(item)
             reads = result.get("read_log") or {}
             if reads.get("bulk_reads"):
                 item = maintenance.action_required_item(

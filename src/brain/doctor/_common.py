@@ -4,6 +4,7 @@ modules can import it while the facade re-exports them."""
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Optional
@@ -77,6 +78,34 @@ def _read_json(path: Path) -> Optional[dict]:
         return json.loads(path.read_text(encoding="utf-8"))
     except Exception:  # fail-open: unreadable JSON reads as absent  # noqa: BLE001 — best-effort probe: any read or parse error returns None
         return None
+
+
+_SHARED_MAX_BYTES = 1024 * 1024
+
+
+def _read_shared_text(path: Path, levels: int) -> tuple[str, str]:
+    """``("missing", "")``, ``("refused", reason)`` or ``("read", text)`` for a file in a
+    folder that the Cowork VM can write.
+
+    The VM can plant a link, a pipe or a huge file there. So the last ``levels``
+    folders and the file are opened with no link followed, only a plain file is
+    read, and the read stops at 1 MiB. Bytes that are not UTF-8 are replaced."""
+    from ..ingest.pinned_text import _open_leaf
+    from ..ingest.pipeline_files import pinned_parent
+
+    try:
+        with pinned_parent(path, levels, create=False) as (name, dir_fd):
+            fd = _open_leaf(name, dir_fd, os.O_RDONLY)
+        with os.fdopen(fd, "rb") as fh:
+            raw = fh.read(_SHARED_MAX_BYTES + 1)
+    except (FileNotFoundError, NotADirectoryError):  # what Path.exists() calls absent
+        return "missing", ""
+    except OSError as exc:
+        return "refused", exc.strerror or str(exc)
+    if len(raw) > _SHARED_MAX_BYTES:
+        return "refused", f"larger than {_SHARED_MAX_BYTES} bytes"
+    # Path.read_text() turned CRLF and a lone CR into LF; a stamp can hold either.
+    return "read", raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
 # --------------------------------------------------------------------------

@@ -30,6 +30,7 @@ from typing import Any
 
 from .. import config as _config
 from .._support.needs_you import needs_you
+from .._support.regular_file import read_regular_text
 from . import page as _page
 
 #: Where the two pages live, relative to what ``generate()`` writes. The FULL
@@ -90,8 +91,7 @@ def page_to_text(html_text: str) -> str:
 
 def _read_summary(vault: Path) -> dict[str, Any] | None:
     try:
-        raw = (_config.brain_runtime_dir(vault) / _JSON).read_text(
-            encoding="utf-8")
+        raw = read_regular_text(_config.brain_runtime_dir(vault) / _JSON)
     except (OSError, UnicodeDecodeError):
         return None
     try:
@@ -258,7 +258,7 @@ def render_text(report: dict[str, Any]) -> str:
                 chunks.append(f"Warning: {row['care_warning']}")
             continue
         try:
-            page = path.read_text(encoding="utf-8")
+            page = read_regular_text(path)
             if row.get("care_warning"):
                 page = page_with_warning(page, row["care_warning"])
             chunks.append(page_to_text(page))

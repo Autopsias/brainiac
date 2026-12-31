@@ -182,7 +182,7 @@ def read_raw_note_origin_suffix(vault: Path, note_id: str) -> str | None:
         fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(fd, "r", encoding="utf-8") as fh:
             text = fh.read()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     from .. import frontmatter as fm
 
@@ -276,7 +276,7 @@ def _read_disk_note_tier(vault: Path, rel_path: str) -> str:
         fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(fd, "r", encoding="utf-8") as fh:
             text = fh.read()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return cls.DEFAULT_DENY_TIER
     from .. import frontmatter as fm
 

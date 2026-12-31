@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 
 from .. import classification as cls
+from ..remediation.quarantine_discard import DISCARD, KEYS, can_carry_out
 from . import _common as shared
 
 _emit = shared._emit
@@ -19,6 +20,11 @@ def _run_inbox(args, ctx) -> int:
     if args.answer is not None:
         if not args.value:
             _emit(None, False, "error: --answer KEY requires --value TEXT")
+            return 2
+        if (args.value.strip() == DISCARD and args.answer.startswith(KEYS)
+                and not can_carry_out(core.vault, args.answer)):
+            _emit(None, False, f"error: Brainiac cannot carry out \"{DISCARD}\" for this question, "
+                               "because it is not certain which files it is about. Nothing changed.")
             return 2
         matched = core.answer_question(args.answer, args.value)
         if matched and getattr(core, "vault", None):

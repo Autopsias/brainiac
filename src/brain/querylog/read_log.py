@@ -311,7 +311,7 @@ def status(vault: str | os.PathLike[str] | None, *, days: int = 7) -> dict[str, 
     bulk: list[dict[str, Any]] = []
     for path in sorted(log_dir.glob("*.jsonl")):
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            lines = path.read_text(encoding="utf-8").split("\n")
         except OSError:
             continue
         for line in lines:

@@ -27,7 +27,7 @@ _DESIGNED_QUARANTINES = _DESIGNED_SKIPS | frozenset({
     "text_decode_error", "html_decode_error", "zip_empty", "zip_corrupt",
     "zip_too_many_members", "zip_unsafe_member", "zip_member_too_large",
     "zip_bomb_suspected", "ooxml_expansion_suspected", "ooxml_too_many_members",
-    "deliverable_tier_conflict",
+    "deliverable_tier_conflict", "python_too_old_for_images",
 })
 _DESIGNED_FILE_PREFIXES = ("operational_artifact:", "missing_dependency:")
 _DESIGNED_DRAFT_PREFIXES = (

@@ -76,7 +76,7 @@ class CoreAuditService(CoreBound):
         return {"signed_hashes": signed_hashes,
                 "dispositions": load_drift_dispositions(self._host.vault)}
 
-    def drift_marker(self, path: str) -> str | None:
+    def drift_marker(self, path: str, facts: dict[str, Any] | None = None) -> str | None:
         """VULN-3387 inline marker (A-14): what a host reader is told about a
         hit whose CURRENT bytes are not the bytes the audit chain signed.
 
@@ -88,9 +88,11 @@ class CoreAuditService(CoreBound):
         file. Negative-only by design — the read path mints no positive
         provenance claim (A-12, owner ruling 2026-09-04). The host index keeps
         serving the edited bytes; this only says so on the hit itself instead
-        of leaving it to `doctor`/`verify-audit`.
+        of leaving it to `doctor`/`verify-audit`. ``facts`` is one
+        `_drift_marker_facts` result, shared by the hits of one answer.
         """
-        facts = self._host._drift_marker_facts()
+        if facts is None:
+            facts = self._host._drift_marker_facts()
         signed_hashes = facts.get("signed_hashes") or {}
         if not signed_hashes:
             return None

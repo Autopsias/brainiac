@@ -283,6 +283,11 @@ def phase_preflight(tag: str, *, expect_published: bool | None = False) -> str:
         raise PublishError(
             f"tag {tag} points at a commit whose pyproject version is "
             f"{tagged_version!r} — the tag was cut on the wrong commit")
+    if expect_published is not True:  # a tag made by hand must not go round `release.py tag`
+        try:
+            release_review.check(tag, cwd=REPO_ROOT)
+        except release_review.ReviewMissing as exc:
+            raise PublishError(str(exc)) from exc
     # PyPI monotonicity — query the public JSON API (read-only, no auth).
     proc = _run(["curl", "-fsS", "--max-time", "30",
                  "https://pypi.org/pypi/brainiac-cli/json"])
@@ -565,6 +570,7 @@ sys.modules.setdefault("publish_public", sys.modules[__name__])
 # re-imported so its `publish_public` module path is unchanged, and each
 # sibling resolves its collaborators through THIS module at call time — a
 # monkeypatch on publish_public._run (etc.) keeps governing them.
+from tools import release_review  # noqa: E402
 from tools.publish_public_checks import (  # noqa: E402,F401
     _RELEASE_ENV_EXEMPT_GROUPS, _load_denylist_terms, _release_env_groups,
     _scan_tree, assert_dist_has_no_cos, assert_interpreter_can_run_the_suite, phase_build,

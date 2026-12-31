@@ -339,12 +339,10 @@ def main(argv: list[str] | None = None) -> int:
                 payload["next_step"] = next_step
             _emit(payload if as_json else f"{err_code}: {exc}", as_json)
             return 3
-        _emit(
-            {"error": type(exc).__name__, "detail": str(exc)}
-            if as_json
-            else f"{exc.__class__.__name__}: {exc}",
-            as_json,
-        )
+        from .cli_cmds._common import _emit_failure
+
+        _emit_failure(exc, as_json, f"{type(exc).__name__}: {exc}",
+                      _preparse_role_and_vault(raw_args)[1])
         return 3
 
 

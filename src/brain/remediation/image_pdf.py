@@ -104,7 +104,9 @@ def _pdf_pages(path: Path, workdir: Path) -> list[Any]:
 def image_pdf(fh: BinaryIO, source: Path, reason: str) -> bytes | None:
     """Image-only PDF bytes for ``source`` (read from the already-open,
     ``O_NOFOLLOW`` descriptor ``fh``), or ``None`` to copy it unchanged."""
-    if CONVERTIBLE.get(reason) != source.suffix.lower():
+    from ..ingest.handlers import base
+
+    if CONVERTIBLE.get(reason) != source.suffix.lower() or base.PYTHON_TOO_OLD_FOR_IMAGES:
         return None
     try:
         with tempfile.TemporaryDirectory(prefix="brain-retry-") as tmp:

@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 from .. import config
+from .._support.regular_file import read_regular_text
 from ..atomic_temp import write_bytes_durable
 from ..notes import sha256_text
 from . import rerank as rerank_mod
@@ -23,7 +24,7 @@ _NOTE_HASHES: dict[str, _Entry] = {}
 def _load(cache: Path) -> dict[str, _Entry]:
     """The stored entries, or nothing when the file fails its own checksum."""
     try:
-        digest, body = cache.read_text(encoding="utf-8").split("\n", 1)
+        digest, body = read_regular_text(cache).split("\n", 1)
         if digest != sha256_text(body):
             return {}
         return {k: (tuple(stamp), str(h)) for k, (stamp, h) in json.loads(body).items()}
@@ -47,7 +48,7 @@ class NoteHashes:
             if cached is not None and cached[0] == stamp:
                 self._seen[key] = _NOTE_HASHES[key] = cached
                 return cached[1]
-        digest = self._digest_of(path.read_text(encoding="utf-8"))
+        digest = self._digest_of(read_regular_text(path))
         if (
             stamp is not None
             and rerank_mod._is_settled(stamp)

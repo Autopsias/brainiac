@@ -23,8 +23,9 @@ from ..retrieval.embed import get_embedder
 import concurrent.futures
 import datetime as _dt
 import sqlite3
+from collections.abc import Collection
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from .. import config
 from ..notes import Note
@@ -391,16 +392,22 @@ class BrainIndex:
         return self._identity._evidence_from_exact(exact, rid)
     _create_safety_from_evidence = staticmethod(IdentityService._create_safety_from_evidence)
 
-    def identity_egress_redacted_ids(self, query: str, max_tier: str) -> set[str]:
-        return self._identity.identity_egress_redacted_ids(query, max_tier)
+    def identity_egress_redacted_ids(
+        self, query: str, max_tier: str, *, exclude_ids: Collection[str] = (),
+    ) -> set[str]:
+        return self._identity.identity_egress_redacted_ids(
+            query, max_tier, exclude_ids=exclude_ids)
 
     def annotate_create_safety(
         self,
         query: str,
         surfaced: list[dict[str, Any]],
         max_tier: str,
+        *,
+        exclude_ids: Collection[str] = (),
     ) -> set[str]:
-        return self._identity.annotate_create_safety(query, surfaced, max_tier)
+        return self._identity.annotate_create_safety(
+            query, surfaced, max_tier, exclude_ids=exclude_ids)
 
     def _normalize_collision_slots(self, hits: list[Hit], collision_order: list[int]) -> list[Hit]:
         return self._identity._normalize_collision_slots(hits, collision_order)
@@ -524,7 +531,7 @@ class BrainIndex:
     def _diagnose_lexical_rank(self, query: str, rowid: int) -> int | None:
         return self._search._diagnose_lexical_rank(query, rowid)
 
-    def _diagnose_dense_rank(self, query: str, rowid: int) -> int | None:
+    def _diagnose_dense_rank(self, query: str, rowid: int) -> int | Literal["beyond"] | None:
         return self._search._diagnose_dense_rank(query, rowid)
 
     def _diagnose_exact_rank(
@@ -543,6 +550,7 @@ class BrainIndex:
         max_tier: str,
         trace: _SearchTrace,
         final_rank: int | None,
+        exclude_ids: Collection[str] = (),
     ) -> dict[str, Any]:
         return self._search.diagnose_target(
             query,
@@ -550,6 +558,7 @@ class BrainIndex:
             max_tier=max_tier,
             trace=trace,
             final_rank=final_rank,
+            exclude_ids=exclude_ids,
         )
 
     def freshness(self, newest_hit_date: str, max_tier: str, *, exclude_ids: list[str] | None=None) -> dict[str, Any]:
@@ -645,8 +654,9 @@ class BrainIndex:
         rxs: list[Any],
         multi: bool,
         over_budget: Callable[[], None],
+        whole: bool = False,
     ) -> dict[str, Any] | None:
-        return self._tools._grep_row_hit(r, rxs, multi, over_budget)
+        return self._tools._grep_row_hit(r, rxs, multi, over_budget, whole)
 
     def grep(
         self,
@@ -657,6 +667,7 @@ class BrainIndex:
         regex: bool = False,
         max_tier: str | None = None,
         include_retired: bool = False,
+        exclude_ids: Collection[str] = (),
     ) -> list[dict[str, Any]]:
         return self._tools.grep(
             pattern,
@@ -665,6 +676,7 @@ class BrainIndex:
             regex=regex,
             max_tier=max_tier,
             include_retired=include_retired,
+            exclude_ids=exclude_ids,
         )
 
     def bases_query(
@@ -693,6 +705,7 @@ class BrainIndex:
         use_ppr: bool = True,
         extra_edges: list[tuple[str, str]] | None = None,
         max_tier: str | None = None,
+        exclude_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         return self._tools.graph_expand(
             seeds,
@@ -701,6 +714,7 @@ class BrainIndex:
             use_ppr=use_ppr,
             extra_edges=extra_edges,
             max_tier=max_tier,
+            exclude_ids=exclude_ids,
         )
 
     def get(self, note_id: str) -> dict[str, Any] | None:

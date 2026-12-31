@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from . import frontmatter
-from ._support.regular_file import read_regular_bytes
+from ._support.regular_file import open_regular
 from .provenance import index_frontmatter_json
 
 
@@ -31,7 +31,11 @@ def sha256_file(path: "Path | str") -> str:
     CR-only edit after signing invisible and a legitimately CRLF note report
     drift forever (M-7, 2026-09-02). One definition, because every caller that
     compares a file to `content_sha256` has to use the same one."""
-    return hashlib.sha256(read_regular_bytes(path)).hexdigest()
+    h = hashlib.sha256()
+    with open_regular(path) as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
 
 
 # TMP-02: bitemporal frontmatter (ADR-0003 Ruling 2) — mirrors the id-resolution

@@ -35,6 +35,11 @@ the JSON report.
 
 Any other extension quarantines with reason `no_handler_for_extension`.
 
+**On Python 3.10, pictures and PowerPoint files are refused.** The newest image
+library for Python 3.10 (Pillow 12) has known security faults. These files
+quarantine as `python_too_old_for_images`, and a scanned PDF is not read. Reinstall
+Brainiac with Python 3.11 or later, then move the files back to `inbox/`.
+
 **An encrypted Office file is not a broken one (2026-09-27).** A password- or
 rights-protected `.docx`/`.pptx`/`.xlsx` is an OLE container holding an
 `EncryptedPackage` stream, not a zip, so no handler can read it. It quarantines
@@ -235,7 +240,9 @@ archival, the shared density gate, the SAME content-hash dedup manifest —
 one dedup universe across both ingest surfaces) minus the drop-zone
 claim/quarantine dance, since there's no `inbox/` involved: a bad input
 returns `{"ok": false, "reason": ...}` rather than raising or leaving
-anything half-written.
+anything half-written. A transcript that hides an instruction from a reader is
+such an input: the verb refuses it with the reason `concealed_instruction`, and
+the source file stays where it is.
 
 ## Egress
 

@@ -254,6 +254,18 @@ def _check_one_latest_per_chain(
                 f"is_latest_version: true note ({sorted(latest)})")
 
 
+def check_duplicate_ids(notes: list[dict]) -> None:
+    """One declared id in two files: the search holds only one of them. A file
+    without an ``id:`` line is already an error for the missing key."""
+    files: dict[str, list[str]] = {}
+    for note in notes:
+        if note["meta"].get("id"):
+            files.setdefault(str(note["meta"]["id"]), []).append(note["rel"])
+    for note_id, rels in sorted(files.items()):
+        if len(rels) > 1:
+            err(f"duplicate id {note_id!r} in {', '.join(rels)}; give each file its own id")
+
+
 def check_bitemporal_global(notes: list[dict]) -> None:
     """Check every cross-note supersession invariant."""
     by_id = {n["meta"].get("id"): n for n in notes if n["meta"].get("id")}
@@ -433,6 +445,7 @@ def main() -> int:
         err("vault/brain/index.md missing")
 
     notes = _collect_notes(raw_dir, brain_dir, vault, okf)
+    check_duplicate_ids(notes)
     check_bitemporal_global(notes)
     check_alias_collisions(notes)
     check_type_lint(notes)

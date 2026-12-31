@@ -143,7 +143,7 @@ def freshness_path(vault: str | os.PathLike[str] | None, cfg: Any) -> Path:
 
 def freshness_record(vault: str | os.PathLike[str] | None, cfg: Any) -> dict[str, Any]:
     try:
-        data = json.loads(freshness_path(vault, cfg).read_text(encoding="utf-8"))
+        data = json.loads(read_regular_text(freshness_path(vault, cfg)))
     except (OSError, ValueError, cfg.HostPathUnsafe):
         return {}
     return data if isinstance(data, dict) else {}

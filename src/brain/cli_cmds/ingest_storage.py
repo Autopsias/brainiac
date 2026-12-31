@@ -7,88 +7,14 @@ from pathlib import Path
 
 from .. import classification as cls
 from . import _common as shared
+from ._import_report import (
+    _apply_intake_egress_filters,
+    _protected_existing_classification,
+    _redact_inaccessible_receipt_ids,
+)
 
 _emit = shared._emit
 _filter_dicts = shared._filter_dicts
-
-
-def _index_duplicate_rows_and_floors(core, existing_id: str, rel: str):
-    """Read protected index rows and persisted floors for ``existing_id``."""
-    from ..index_stages.sync import load_classification_floors
-
-    index = getattr(core, "index", None)
-    conn = getattr(index, "conn", None) if index is not None else None
-    if conn is None or not callable(getattr(conn, "execute", None)):
-        return None
-    try:
-        rows = conn.execute(
-            "SELECT classification, path, content_hash FROM notes WHERE id=?",
-            (existing_id,),
-        ).fetchall()
-        floor_by_id, floor_by_path = load_classification_floors(conn)
-    except Exception:  # noqa: BLE001 — fail closed on index lookup failure
-        return None
-    floors = [t for t in (floor_by_id.get(existing_id), floor_by_path.get(rel)) if t]
-    return rows, floors
-
-
-def _disk_duplicate_state(vault, rel: str) -> tuple[str, str] | None:
-    """Return ``(declared_tier, content_sha256)`` for ``rel`` on disk, or None."""
-    from pathlib import Path
-
-    from .. import frontmatter as fm
-    from .._support.containment import contained_in
-    from ..notes import sha256_text
-
-    vpath = Path(vault)
-    target = vpath / rel
-    if not contained_in(target, vpath / "raw") or not target.is_file():
-        return None
-    try:
-        text = target.read_text(encoding="utf-8")
-        meta, _ = fm.parse_text(text)
-    except (OSError, UnicodeDecodeError):
-        return None
-    raw_tier = meta.get("classification")
-    if not isinstance(raw_tier, str) or raw_tier.strip() not in cls.RANK:
-        return None
-    return raw_tier.strip(), sha256_text(text)
-
-
-def _protected_existing_classification(
-    core, existing_id: str, *, claimed_tier: str | None = None,
-) -> str:
-    """Resolve a duplicate note's classification through the protected index.
-
-    Fails closed to ``DEFAULT_DENY_TIER`` (MNPI) on unresolved lookup, path
-    mismatch, unaudited raw-file edit/drift, or tier mismatch."""
-    from ..index_stages.sync import _chain_key, _strictest_tier
-
-    if not existing_id or not getattr(core, "vault", None):
-        return cls.DEFAULT_DENY_TIER
-    rel = f"raw/{existing_id}.md"
-    loaded = _index_duplicate_rows_and_floors(core, existing_id, rel)
-    if loaded is None:
-        return cls.DEFAULT_DENY_TIER
-    rows, floors = loaded
-    if not rows:
-        return cls.DEFAULT_DENY_TIER
-    if any(_chain_key(str(r[1] or ""), core.vault) != rel for r in rows):
-        return cls.DEFAULT_DENY_TIER
-    idx_tier = _strictest_tier([*(r[0] for r in rows), *floors])
-    if idx_tier is None:
-        return cls.DEFAULT_DENY_TIER
-    disk = _disk_duplicate_state(core.vault, rel)
-    if disk is None:
-        return cls.DEFAULT_DENY_TIER
-    disk_tier, disk_digest = disk
-    if cls.normalize(disk_tier) != idx_tier:
-        return cls.DEFAULT_DENY_TIER
-    if any(not str(r[2] or "") or str(r[2]) != disk_digest for r in rows):
-        return cls.DEFAULT_DENY_TIER
-    if claimed_tier is not None and cls.normalize(claimed_tier) != idx_tier:
-        return cls.DEFAULT_DENY_TIER
-    return idx_tier
 
 
 def _provider_limits_from_args(args) -> dict[str, int] | None:
@@ -100,43 +26,6 @@ def _provider_limits_from_args(args) -> dict[str, int] | None:
     }
     present = {k: v for k, v in mapping.items() if v is not None}
     return present or None
-
-
-def _redact_inaccessible_receipt_ids(res: dict, vault: Path, principal, core) -> None:
-    """Remove any receipt identifier the caller's principal is not authorized to read,
-    and the level and project in the path of a deliverable held above its cap."""
-    from .. import classification as cls
-    from ..ingest.receipt_store import is_receipt_accessible, normalize_principal
-
-    for bucket in (
-        "processed",
-        "duplicates",
-        "quarantined",
-        "skipped",
-        "renditions",
-        "claimed",
-        "rejected",
-    ):
-        items = res.get(bucket)
-        if not isinstance(items, list):
-            continue
-        for entry in items:
-            if isinstance(entry, dict) and "held" in entry:
-                caller = normalize_principal(principal)
-                level = entry["held"].split("/")[2]
-                if caller is None or cls.rank(level) > cls.rank(caller["max_tier"]):
-                    entry["held"] = "inbox/_held"
-                    entry.pop("remedy", None)
-            if isinstance(entry, dict) and "receipt_id" in entry:
-                rid = entry.get("receipt_id")
-                if not (rid and is_receipt_accessible(vault, str(rid), principal, core=core)):
-                    entry.pop("receipt_id", None)
-    if isinstance(res.get("staged_receipts"), list):
-        res["staged_receipts"] = [
-            rid
-            for rid in res["staged_receipts"]
-            if rid and is_receipt_accessible(vault, str(rid), principal, core=core)
-        ]
 
 
 def _run_ingest(args, ctx) -> int:
@@ -207,38 +96,9 @@ def _run_ingest(args, ctx) -> int:
             args.json,
         )
         return 3
-    # Egress (ADR-0003 Ruling 8): the report lists promoted note ids +
-    # classifications, so it joins the content-returning surface — route
-    # the processed list through the same gate as curate/integrity.
-    if not args.dry_run and res.get("processed"):
-        surfaced, egress_report = _filter_dicts(
-            res["processed"],  # each entry already carries its real
-            # promoted-note classification (pipeline.py)
-            caller_max_tier,
-        )
-        res["processed"] = surfaced
-        res["egress"] = egress_report
-    # E4: "duplicates" carries `existing_id` (a real note id, possibly
-    # above max tier) via `existing_id`/`classification` — C8 only routed
-    # "processed" through the gate, leaving this sub-list to bypass it.
-    if not args.dry_run and res.get("duplicates"):
-        gated_dups = [
-            {
-                **entry,
-                "classification": _protected_existing_classification(
-                    core,
-                    str(entry.get("existing_id") or ""),
-                    claimed_tier=entry.get("classification"),
-                ),
-            }
-            for entry in res["duplicates"]
-        ]
-        dup_surfaced, dup_egress = _filter_dicts(
-            gated_dups, caller_max_tier
-        )
-        res["duplicates"] = dup_surfaced
-        res["duplicates_egress"] = dup_egress
     if not args.dry_run:
+        _apply_intake_egress_filters(
+            res, core, caller_max_tier, protect_fn=_protected_existing_classification)
         _redact_inaccessible_receipt_ids(res, core.vault, caller_principal, core)
     if args.json:
         _emit(res, True)

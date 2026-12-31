@@ -156,6 +156,7 @@ def build_context_and_checks(
         mcp_server_code=desktop.check_mcp_server_code,
         cowork_vault_dir=staging._cowork_vault_dir,
         quarantine=health.check_quarantine,
+        shared_ids=health.check_shared_ids,
         ingest_capability=health.check_ingest_capability,
         unreadable_registry_row=unreadable_registry_row,
     )

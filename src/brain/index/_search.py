@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from typing import Any
+from collections.abc import Collection
+from typing import Any, Literal
 
 from .. import classification as cls_mod
 from ..frontmatter import normalize_identity, phrase_tokens
@@ -12,6 +13,7 @@ from ..index_stages.search_identity import (
     identity_records,
     title_phrase_candidates,
 )
+from ..retrieval import reader_scope
 from ..retrieval.model_slot import model_slot
 from ..retrieval.rerank import RERANK_TOP_DEFAULT
 from ._settings import EXACT_FULL_CAP, EXACT_PARTIAL_CAP, RRF_K_EXACT
@@ -22,24 +24,28 @@ from .protocols import HostBound
 class SearchService(HostBound):
     """Index ranking retrieval methods."""
 
+    @reader_scope.leg("the word search")
     def _lexical_ranked(self, query: str, n: int) -> list[int]:
         """FTS5 BM25 ranked note rowids, best-first. (`rank` is BM25; lower is
         better, so ``ORDER BY rank`` is best-first.)"""
         c = self._host.conn
+        limit, limit_args = reader_scope.note_clause("rowid")
         try:
             toks = [t for t in query.replace('"', " ").split() if t]
             fts_q = " OR ".join(f'"{t}"' for t in toks) if toks else '""'
             return [
                 int(rowid)
                 for (rowid,) in c.execute(
-                    "SELECT rowid FROM notes_fts WHERE notes_fts MATCH ? "
+                    f"SELECT rowid FROM notes_fts WHERE notes_fts MATCH ? {limit}"  # nosec B608 — placeholders only
                     "ORDER BY rank LIMIT ?",
-                    (fts_q, n),
+                    (fts_q, *limit_args, n),
                 )
             ]
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
+            reader_scope.refuse(exc, "the word search")
             return []
 
+    @reader_scope.leg("the decision search")
     def decision_layer_hits(self, query: str, k: int = 8) -> list["Hit"]:
         """RET-10b: TARGETED lexical probe over the DECISION LAYER — live
         ``type: decision`` notes BM25-ranked against ``query``. Exists so a
@@ -49,6 +55,7 @@ class SearchService(HostBound):
         the notes plainly existed). Decisions are scarce, FTS is indexed —
         this probe is one cheap query."""
         c = self._host.conn
+        limit, limit_args = reader_scope.note_clause("f.rowid")
         try:
             toks = [t for t in query.replace('"', " ").split() if t]
             fts_q = " OR ".join(f'"{t}"' for t in toks) if toks else '""'
@@ -56,10 +63,11 @@ class SearchService(HostBound):
                 int(r) for (r,) in c.execute(
                     "SELECT f.rowid FROM notes_fts f JOIN notes n ON n.rowid = f.rowid "
                     "WHERE f.notes_fts MATCH ? AND n.type = 'decision' "
-                    "AND COALESCE(n.is_latest_version,'') != 'false' "
-                    "ORDER BY f.rank LIMIT ?", (fts_q, k))
+                    f"AND COALESCE(n.is_latest_version,'') != 'false' {limit}"
+                    "ORDER BY f.rank LIMIT ?", (fts_q, *limit_args, k))
             ]
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
+            reader_scope.refuse(exc, "the decision search")
             return []
         date_expr = ("COALESCE(NULLIF(effective_date,''), "
                      "NULLIF(document_date,''), created)")
@@ -97,6 +105,7 @@ class SearchService(HostBound):
             )
         return hits
 
+    @reader_scope.leg("the meaning search")
     def _dense_ranked(
         self, query: str, n: int
     ) -> tuple[list[int], dict[int, str], dict[int, int], dict[int, float]]:
@@ -121,10 +130,17 @@ class SearchService(HostBound):
         matching model (``brain warmup`` then `brain sync`, which self-heals
         via the SAME model-mismatch check `sync()` already applies)."""
         if not self._host.model_matches():
+            if reader_scope.current() is not None:
+                raise reader_scope.ReaderScopeError(
+                    "the reader limit cannot run in the meaning search: the model does not match the index")
             return [], {}, {}, {}
         c = self._host.conn
         qvec = self._host.embedder.embed(query, is_query=True)
-        chunk_hits = self._host.backend.search(c, qvec, n * 4)
+        scope = reader_scope.current()
+        if scope is None:
+            chunk_hits = self._host.backend.search(c, qvec, n * 4)
+        else:
+            chunk_hits = self._host.backend.search(c, qvec, n * 4, rowids=scope.pieces)
         best: dict[int, float] = {}
         best_chunk_text: dict[int, str] = {}
         best_chunk_rowid: dict[int, int] = {}
@@ -261,16 +277,18 @@ class SearchService(HostBound):
         except ValueError:
             return None
 
-    def _diagnose_dense_rank(self, query: str, rowid: int) -> int | None:
+    @reader_scope.leg("the meaning search")
+    def _diagnose_dense_rank(self, query: str, rowid: int) -> int | Literal["beyond"] | None:
         """Return a target's full pooled dense rank without changing production.
 
         ``_dense_ranked`` is called with the total chunk count only after the
-        normal query has returned.  Its backend request is therefore a
-        diagnostic-only full scan; it neither widens nor feeds the production
-        candidate list being explained.
+        normal query has returned.  It is diagnostic-only: it neither widens
+        nor feeds the production candidate list being explained.  A backend
+        with a ``max_k`` sees only the nearest pieces; a note with no piece
+        among those is ``"beyond"``, not without a match.
         """
-        if not self._host.model_matches():
-            return None
+        if not self._host.model_matches() and reader_scope.current() is None:
+            return None  # with a limit, ``_dense_ranked`` below says that it cannot run
         total_chunks = int(self._host.conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] or 0)
         if total_chunks <= 0:
             return None
@@ -279,8 +297,11 @@ class SearchService(HostBound):
         try:
             return ranked.index(rowid) + 1
         except ValueError:
-            return None
+            max_k = getattr(self._host.backend, "max_k", None)
+            # Every indexed note has at least one piece, so a capped scan missed it.
+            return "beyond" if max_k and total_chunks > max_k else None
 
+    @reader_scope.leg("the search for exact names")
     def _diagnose_exact_rank(
         self, query: str, rowid: int, enabled: bool,
     ) -> tuple[int | None, int, bool]:
@@ -289,14 +310,16 @@ class SearchService(HostBound):
         ``enabled`` is the decision the SEARCH made, carried on the trace —
         never re-derived here. Since RET-11 the fusion constant on the trace is
         no longer the ADR-0008 calibration key, so re-deriving it from that
-        would report an exact leg that ran as disabled.
+        would report an exact leg that ran as disabled. With a reader limit it
+        counts permitted notes only, like :meth:`_exact_leg`.
         """
         query_norm = normalize_identity(query)
         if not query_norm:
             return None, 0, False
         owners, _aliases, _titles = identity_owner_rowids(self._host, query_norm)
-        if rowid in owners:
-            records = identity_records(self._host, owners)
+        ranked_owners = set(reader_scope.permitted(owners))
+        if rowid in ranked_owners:
+            records = identity_records(self._host, ranked_owners)
             ordered = sorted(records, key=lambda rid: self._host._exact_tiebreak(records[rid]))
             return ordered.index(rowid) + 1, EXACT_FULL_CAP if enabled else 0, True
 
@@ -309,13 +332,14 @@ class SearchService(HostBound):
             if rid in owners or not self._host._title_phrase_tokens_eligible(qtokens, record["title"]):
                 continue
             partial_records[rid] = record
-        if rowid not in partial_records:
+        ranked_partials = reader_scope.permitted(partial_records)
+        if rowid not in ranked_partials:
             return None, 0, False
-        ordered = sorted(partial_records, key=lambda rid: self._host._exact_tiebreak(partial_records[rid]))
+        ordered = sorted(ranked_partials, key=lambda rid: self._host._exact_tiebreak(partial_records[rid]))
         # Exact lists concatenate the capped full tier before their capped
         # partial tier, so a partial candidate's global exact rank starts after
         # the injected full-owner slots.
-        full_slots = min(len(owners), EXACT_FULL_CAP) if enabled else 0
+        full_slots = min(len(ranked_owners), EXACT_FULL_CAP) if enabled else 0
         return (
             ordered.index(rowid) + 1 + full_slots,
             full_slots + EXACT_PARTIAL_CAP if enabled else 0,
@@ -330,6 +354,7 @@ class SearchService(HostBound):
         max_tier: str,
         trace: _SearchTrace,
         final_rank: int | None,
+        exclude_ids: Collection[str] = (),
     ) -> dict[str, Any]:
         """Explain a target from the completed production-stage trace."""
         from ..index_stages.diagnostics import diagnose_target
@@ -341,6 +366,7 @@ class SearchService(HostBound):
             max_tier=max_tier,
             trace=trace,
             final_rank=final_rank,
+            exclude_ids=exclude_ids,
         )
 
     def freshness(

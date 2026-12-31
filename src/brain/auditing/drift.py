@@ -142,7 +142,7 @@ def mark_legacy_hash_convention(vault: Path) -> str | None:
     except Exception:  # noqa: BLE001 — HostPathUnsafe: nothing safe to stamp
         return None
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(read_regular_text(path))
     except (OSError, ValueError):
         return None
     if isinstance(raw, dict) and raw.get("migrated_hash_convention"):
@@ -190,7 +190,7 @@ def load_drift_dispositions(vault: Path) -> dict[str, dict]:
     except Exception:  # noqa: BLE001 — HostPathUnsafe and anything else
         return {}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(read_regular_text(path))
     except (OSError, ValueError):
         return {}
     records = raw.get("dispositions") if isinstance(raw, dict) else raw
@@ -320,7 +320,7 @@ def rerule_legacy_pins(
         return out
     try:
         path = drift_dispositions_path(vault)
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(read_regular_text(path))
     except Exception:  # noqa: BLE001 — HostPathUnsafe/OSError/ValueError: fail closed
         return out
     stored = raw.get("dispositions") if isinstance(raw, dict) else raw

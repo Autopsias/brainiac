@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -87,7 +88,7 @@ def _admit_nested_item(
     budget["bytes"] += len(data)
     extension = Path(name).suffix.lower()
     safe_stem = files.slugify_stem(Path(name).stem)
-    synthetic_name = f"{parent_slug}-nested-{idx}-{safe_stem}{extension}"
+    synthetic_name = files.slugify_stem(f"{parent_slug}-nested-{idx}-{safe_stem}") + extension
     try:
         if origin is None:
             temp_path = files.unique_destination(drain.processing_dir, synthetic_name)
@@ -135,16 +136,13 @@ def _admit_nested_item(
         return bool(getattr(res, "lineage_complete", True))
     except Exception as exc:
         if common._is_systemic_error(exc):
-            if origin is not None and temp_path.exists():
-                # If this fails too, the stale sweep holds it later.
-                with contextlib.suppress(OSError):
-                    record.held = files.give_back(temp_path, drain.inbox)
-                    drain.report["quarantined"].append(
-                        {"file": name, "reason": "archive_member_interrupted", "parent": parent_slug,
-                         **claims.held_fields(temp_path, record.held)})
-                    receipt_hooks.record_claim_outcome(
-                        record, "failed", reason="archive_member_interrupted",
-                        classification=record.requested_classification)
+            # Our copy goes: the outer file is tried again and makes a new one. Alone, this
+            # copy would come back without the level and the limits of its archive.
+            with contextlib.suppress(OSError):
+                temp_path.unlink()
+                receipt_hooks.record_claim_outcome(
+                    record, "failed", reason="archive_member_interrupted",
+                    classification=parent_tier or None)
             raise
         reason = "nested_processing_error"
         if temp_path.exists():
@@ -217,6 +215,8 @@ def process_nested(
         return False
     all_complete = True
     for idx, item in enumerate(nested):
+        for path in drain.open_containers:  # else another run takes it back after 15 minutes
+            claims.set_time(path, time.time())
         ok = _admit_nested_item(
             idx,
             item,

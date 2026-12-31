@@ -1343,10 +1343,18 @@ entry covers 42 of them: 38 for filelock (fixes in 4.2.1, 4.2.12 or 4.3.0) and
 other 4 are orjson; A-22 covers 3 of them. The first count,
 on 2026-10-28, was 47.
 
+**That count was too small.** The public database (OSV, read on 2026-12-29) lists
+44 known faults for Pillow 12.3.0: 5 critical, 24 high, 15 moderate. 43 of them
+are fixed in 13.0.0. For filelock 4.1.0 it lists 44: 1 high, 16 moderate, 27 low.
+
 **Ruling:** the owner's, 2026-10-28: accept, rather than drop Python 3.10.
 Renewed on 2026-12-28, until 2027-03-31:
 - the filelock and Pillow faults on Python 3.10;
 - Pillow alert 138, for every Python version.
+
+Changed by the owner on 2026-12-29, after the new count: on Python 3.10 Brainiac
+refuses pictures and PowerPoint files. The filelock faults stay accepted until
+2027-03-31, with the count of 44.
 
 **Why 3.10 cannot go.** `uv.lock` resolves Pillow 12.3.0 and filelock 4.1.0
 ONLY under `python_full_version < '3.11'`; every 3.11+ install gets Pillow
@@ -1357,8 +1365,12 @@ can run.
 
 **What bounds it.**
 - `ingest` is not in `cli.VM_ALLOWED`. But the host's Python imports the files
-  that Cowork puts in the shared folder, so a host on Python 3.10 parses them
-  with Pillow 12.3.0. That host case is inside this acceptance.
+  that Cowork puts in the shared folder. On Python 3.10 the host does not give a
+  picture from them to Pillow (`handlers.base.PYTHON_TOO_OLD_FOR_IMAGES`): pictures
+  and PowerPoint files go to quarantine as `python_too_old_for_images`, and scanned
+  PDF pages are not read. Pillow 12.3.0 stays installed there.
+- On every Python version, pictures in an Excel file are not opened. Before
+  2026-12-29, a picture on a sheet without cells was, with every Pillow decoder on.
 - A library that Brainiac uses, `huggingface-hub`, calls filelock. Most of the
   filelock faults need another user, or write access to the lock folder. Some
   do not (alert 121).

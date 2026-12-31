@@ -48,6 +48,7 @@ from typing import Any, Callable, Optional
 
 from .. import atomic_temp
 from .._support.key_support import KeystoreError, refuse_key_files_in
+from .._support.regular_file import read_regular_text
 from . import provision_engine, workspaces
 # Wire 5 moved to `provision_mcp` (its own module: the Desktop config is a
 # third-party file with a third party still writing to it). Re-exported here
@@ -91,7 +92,7 @@ def write_request(vault: str | os.PathLike[str], *, role: str) -> dict[str, Any]
                 "request": str(marker)}
     if result.exists():
         try:
-            prior = json.loads(result.read_text(encoding="utf-8"))
+            prior = json.loads(read_regular_text(result))
         except (OSError, json.JSONDecodeError):
             prior = {}
         if prior.get("ok"):

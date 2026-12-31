@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .._support.regular_file import read_regular_text
 from . import scheduled
 
 WARNING = ("Background care has stopped, so files added since then may not be "
@@ -305,7 +306,7 @@ def _validate_incident_record(key: str, raw: Any) -> dict[str, Any] | None:
 def load_incidents(brainiac_home: Path) -> dict[str, dict[str, Any]]:
     """Read host-private incident state; corrupt/incomplete records are dropped safely."""
     try:
-        data = json.loads(incidents_path(brainiac_home).read_text(encoding="utf-8"))
+        data = json.loads(read_regular_text(incidents_path(brainiac_home)))
     except (OSError, ValueError):
         return {}
     sv = data.get("schema_version") if isinstance(data, dict) else None
@@ -534,7 +535,7 @@ def _read_lookup_file(brainiac_home: Path) -> dict[str, Any] | None:
     if not path.exists():
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_regular_text(path))
     except (OSError, ValueError):
         return {"corrupt": True, "outcome": "lookup_failed", "reason_code": "lookup_malformed"}
     if not isinstance(data, dict) or data.get("schema_version") != 1:
@@ -801,7 +802,7 @@ def _load(path: Path) -> dict[str, Any] | None:
         return None
     if not stat.S_ISREG(mode):
         raise ValueError(f"{path.name} is not a plain file")
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(read_regular_text(path))
     if not isinstance(data, dict):
         raise ValueError(f"{path.name} is not a JSON object")
     return data

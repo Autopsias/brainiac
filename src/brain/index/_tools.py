@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from bisect import bisect_right
+from collections.abc import Collection
+from itertools import accumulate
 from typing import Any, Callable
 
 from .. import classification as cls_mod
@@ -14,6 +17,7 @@ from ..provenance import (
     parse_index_frontmatter,
 )
 from ._settings import (
+    GREP_REGEX_TIMEOUT_S,
     MAX_GREP_PATTERN_LEN,
     GrepPatternError,
     _boilerplate_patterns,
@@ -66,6 +70,28 @@ def _grep_fts_query(pattern: str, terms: list[str], multi: bool, regex: bool) ->
 #: single line; this bounds the whole scan, so a backtracking pattern times
 #: out per call instead of per line across every line of the vault.
 GREP_TOTAL_BUDGET_S = 20.0
+
+
+def _grep_whole_text(
+    text: str, rxs: list[Any], over_budget: Callable[[], None],
+) -> tuple[list[str], int] | None:
+    """(matched lines, patterns that matched) from one pass per pattern over the
+    whole text; None when a pass runs out of time, so the caller reads line by
+    line — a timeout is never "no match". Only for literal patterns without a
+    line break: no match of theirs can cross a line."""
+    found = []
+    for x in rxs:
+        try:
+            found.append([m.start() for m in x.finditer(text, timeout=GREP_REGEX_TIMEOUT_S)])
+        except TimeoutError:
+            return None
+        over_budget()
+    if not any(found):
+        return [], 0
+    starts = list(accumulate(map(len, text.splitlines(keepends=True)), initial=0))
+    lines = text.splitlines()
+    hit = sorted({bisect_right(starts, at) - 1 for ats in found for at in ats})
+    return [lines[i] for i in hit], sum(1 for ats in found if ats)
 
 
 class ToolService(HostBound):
@@ -124,25 +150,34 @@ class ToolService(HostBound):
         return (("…" if start > 0 else "") + s[start:end]
                 + ("…" if end < len(s) else ""))
 
-    def _grep_row_hit(
-        self, r: Any, rxs: list[Any], multi: bool, over_budget: Callable[[], None],
-    ) -> dict[str, Any] | None:
-        """Match one note row's body line by line; the result dict, or None."""
+    def _grep_line_by_line(
+        self, text: str, rxs: list[Any], over_budget: Callable[[], None],
+    ) -> tuple[list[str], int]:
+        """(matched lines, patterns that matched), one bounded search per line."""
         matches = []
-        for ln in (r[5] or "").splitlines():
+        for ln in text.splitlines():
             over_budget()
             if any(self._host._grep_bounded_search(x, ln) for x in rxs):
                 matches.append(ln)
+        return matches, sum(
+            1 for x in rxs if any(self._host._grep_bounded_search(x, ln) for ln in matches))
+
+    def _grep_row_hit(
+        self, r: Any, rxs: list[Any], multi: bool, over_budget: Callable[[], None],
+        whole: bool = False,
+    ) -> dict[str, Any] | None:
+        """Match one note row's body; the result dict, or None. ``whole`` reads
+        the body once; without it, and after a timeout, line by line."""
+        over_budget()
+        text = r[5] or ""
+        found = _grep_whole_text(text, rxs, over_budget) if whole else None
+        matches, distinct = found or self._grep_line_by_line(text, rxs, over_budget)
         if not matches:
             return None
-        distinct = (
-            sum(1 for x in rxs if any(self._host._grep_bounded_search(x, ln) for ln in matches))
-            if multi else 1
-        )
         return {
             "id": r[0], "title": r[1], "classification": r[2],
             "zone": r[3], "path": r[4], "vault_path": self._host._vault_path(r[4]),
-            "match_count": len(matches), "terms_matched": distinct,
+            "match_count": len(matches), "terms_matched": distinct if multi else 1,
             "snippet": self._host._grep_snippet(matches[0], rxs),
             "source": "grep",
             "concealment": stored_verdict(r[6]),
@@ -153,6 +188,7 @@ class ToolService(HostBound):
     def grep(
         self, pattern: str, *, k: int = 20, ignore_case: bool = True,
         regex: bool = False, max_tier: str | None = None, include_retired: bool = False,
+        exclude_ids: Collection[str] = (),
     ) -> list[dict[str, Any]]:
         """Lexical-first exact/regex scan over note bodies — NO embedding.
 
@@ -173,6 +209,8 @@ class ToolService(HostBound):
         ``egress.withheld`` footer is asserted by
         tests/test_egress_per_subcommand.py::test_grep_gates); the MCP broker
         passes its resolved ceiling. Added by closed-stacks S02.
+        ``exclude_ids`` drops, in the same step, the notes that a level conflict
+        hides before the index shows it.
 
         Bounded against ReDoS / resource exhaustion (RET-04 hardening):
         ``pattern`` is length-capped (:data:`MAX_GREP_PATTERN_LEN`) before
@@ -226,7 +264,9 @@ class ToolService(HostBound):
         rows = self._host._grep_rows(include_retired, _grep_fts_query(pattern, terms, multi, regex))
         if max_tier is not None:
             allows = cls_mod.ClassificationFilter(max_tier=max_tier).allows
-            rows = [r for r in rows if allows(r[2])]
+            rows = [r for r in rows if r[0] not in exclude_ids and allows(r[2])]
+        whole = (not regex and pattern.splitlines() == [pattern]  # no "" and no line break
+                 and self._host._grep_has_timeout())
         out: list[dict[str, Any]] = []
         deadline = time.monotonic() + GREP_TOTAL_BUDGET_S
 
@@ -237,10 +277,11 @@ class ToolService(HostBound):
                     "— use a simpler pattern")
 
         for r in rows:
-            hit = self._host._grep_row_hit(r, rxs, multi, _over_budget)
+            hit = self._host._grep_row_hit(r, rxs, multi, _over_budget, whole)
             if hit is not None:
                 out.append(hit)
         out.sort(key=lambda d: (-d.get("terms_matched", 1), -d["match_count"], d["id"]))
+        _over_budget()  # the line step, the snippet and the sort are work too
         return out[:k]
 
     def bases_query(
@@ -347,7 +388,7 @@ class ToolService(HostBound):
     def graph_expand(
         self, seeds: list[str], *, depth: int = 2, k: int = 10, use_ppr: bool = True,
         extra_edges: list[tuple[str, str]] | None = None,
-        max_tier: str | None = None,
+        max_tier: str | None = None, exclude_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """On-demand wikilink-BFS + PPR expansion (RET-03). DISCOVERY-ONLY — the
         derived graph is never authoritative; results carry that flag.
@@ -358,7 +399,7 @@ class ToolService(HostBound):
         from ..graph import graph_expand as _expand
 
         return _expand(self._host.conn, seeds, depth=depth, k=k, use_ppr=use_ppr,
-                        extra_edges=extra_edges, max_tier=max_tier)
+                        extra_edges=extra_edges, max_tier=max_tier, exclude_ids=exclude_ids or ())
 
     def get(self, note_id: str) -> dict[str, Any] | None:
         r = self._host.conn.execute(  # nosec B608 - two module literals only

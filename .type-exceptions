@@ -66,11 +66,6 @@
       "count": 1
     },
     {
-      "file": "src/brain/deliverables/absorb.py",
-      "rule": "invalid-argument-type",
-      "count": 1
-    },
-    {
       "file": "tools/bulk_link_batch.py",
       "rule": "invalid-argument-type",
       "count": 1

@@ -7,6 +7,59 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.30.0] — 2026-12-31
+### Security
+- **`brain maintain` no longer names hidden notes to a reader with a limited level.** Such a reader now gets dates and counts, and no warning lines. A full reader and the hourly job see the same report as before.
+- **The report of an import no longer names hidden files.** This is for `brain ingest`, `sync` and `check`. A reader with a limited level could read the name of a second format, a repaired deliverable, a hidden archive, a replaced note, a draft, a linked note, or the folder of a held file. Such a reader now sees only the parts of the report that have a check, and the report says which parts it leaves out. `brain snapshot` gives such a reader the number of changed notes, not their names.
+- **A file with a copied id no longer takes the place of your note in the search.** Before, a file that somebody put into the vault with the id of a note replaced that note in the index. Now the note stays, and `brain sync` names the other file. A signed file still takes the place of a file that nobody signed.
+- **On Python 3.10, Brainiac no longer imports pictures and PowerPoint files.** The newest image library for Python 3.10 has 44 known faults, and 5 are critical. These files go to `inbox/_quarantine/python_too_old_for_images/`, and a scanned PDF is not read. To import them, reinstall Brainiac with Python 3.11 or later, then move the files back to `inbox/`. Python 3.11 and later are not affected.
+- **A picture in an Excel file is never opened, on every Python version.** Brainiac never used it, but the Excel library gave some of them to the image library.
+- **`brain ingest-transcript` refuses a transcript that hides an instruction.** It now runs the same scan as the inbox and writes nothing.
+- **A huge planted file can no longer fill the memory, and a planted pipe can no longer block `brain exceptions`.** Reads of the shared folder now have a default size limit: 64 Mi characters for text and 200 MB for other files.
+- **The first secret file of a new vault now protects its near copies.** Brainiac compares each new file with the secret notes that it holds. When the vault had no such note at the start of a run, it skipped this check for the whole run. A changed copy of a secret file in the same run could then get the level `Internal`.
+- **The graph search hides a note with a raised level also while the index is behind.** The import updates the index at once, so this closes a second line of protection that did nothing.
+- **`brain supersede` no longer signs a note that you changed by hand.** Before, it signed your change with its own, and nobody had checked it. Now `supersede`, `unsupersede` and the deliverables folder stop, and nothing changes. The message says what to do: check the text, save it with `brain write`, then try again.
+- **A hand change after a failed write is found again.** Before, a failed write made the audit check forget the note, so a later change did not show.
+### Fixed
+- **A reader who may see only some notes now gets a full list from `brain search`.** Before, hidden notes took places in the list first, and few or no results stayed. The reply still counts the hidden notes. It says so when that count is not complete, or when hidden notes can still take places.
+- **A decision question of such a reader now also gets full lists.** Before, hidden notes took places in the decisions and sources of `brain dossier`. When decisions above the level exist, the reply now says so also beside a decision that it found.
+- **`brain diagnose` now explains the list that this reader got.** Before, its ranks also counted hidden notes.
+- After Brainiac raised the level of one note, each decision question said for ever that the index is old. It now says so only when a file changed.
+- **`brain sync` now names a file that is not in the search because another file has its id.** It names both files and says what to change. `brain doctor` gives the number, and the vault check fails when two files declare one id. The file that was in the search first stays there.
+- **The message about a refused change now names each file.** For an id that changed outside Brainiac, it no longer says "classification downgrade", and it says which text and which id the search holds.
+- **An email no longer loses text without a message.** Four cases are repaired. When the plain text part is blank, Brainiac reads the HTML part, and the import report says so. The text of a forwarded email stays with that email. An email that is attached to an email is imported with its full text. Text after an `<embed>` element is kept (for an HTML file, this went wrong only when the main HTML reader failed).
+- **An error in the middle of an email or a ZIP file no longer loses the other files inside it.** Before, Brainiac removed the outer file first, and later called the same file a duplicate. Now the file stays until all its members are done, the report names it, and the next run tries it again. If an earlier version lost members, put the same file into `inbox/` again: Brainiac now imports what is missing. Each file gets at least the level of the email or ZIP file that holds it.
+- **An attachment is no longer lost when an import stops at the wrong moment.** Before, the next run called the email a duplicate and did not look inside. Two different emails with the same text had the same fault: a second attachment with the same name now goes to quarantine, and the report names it.
+- **An email whose plain text holds only invisible characters is read from its HTML part.**
+- **An Excel import says when a sheet does not record its width.** Columns after the first 200 are not read, as before.
+- **One damaged file no longer stops every import.** This was the case for a damaged count of failed attempts, and for a damaged note of a file that waits for a decision on its level.
+- **A file with a very long name is imported.** Before, a file with a name of more than about 170 characters failed three times and then went to quarantine. With about 250 characters it also stopped one run. The note gets a shorter id. A file that goes to quarantine or to the duplicates can get a shorter name there.
+- **A new vault passes its own audit from the first day.** Before, setup signed the four sample notes before it made the signing key. `brain verify-audit` then said that the log could be missing, and later a tamper question came. A vault that has this fault keeps it until you run `brain init --full --apply` again.
+- **Setup no longer says that it worked when the index build did not finish.** This was the case when the build took longer than 10 minutes or could not start.
+- **A command that finds a damaged search index now names the repair.** Before, it showed only "file is not a database". The Chat tab and Cowork still show the old text.
+- **An Excel import now says when a sheet is wider than 200 columns.** Brainiac reads the first 200, as before. The import report names the sheet.
+- **An Excel file is imported also when one sheet holds only a diagram.** Before, the whole file went to quarantine. Now Brainiac reads the other sheets, and the import report names the sheet that it did not read.
+- **You can now confirm or dismiss a level that Brainiac holds for you.** 0.29.1 said so, but no command did it. `brain inbox` now asks one question for each held file: keep the higher level, or go back to the earlier level. It does not offer the way back when the note has a higher level now, or when its file has no signature for its present text.
+- **One answer about a file in quarantine no longer closes the question for later files.** Brainiac asks again when a new file goes there for the same reason.
+- **The answer "discard it" for a file in quarantine now does something.** Before, it only closed the question. Now the next hourly run moves the files of that question to `inbox/_quarantine/_resolved/` and deletes nothing. Brainiac offers this answer only when it knows exactly which files the question is about. The monthly summary no longer counts resolved files.
+- **The warning about a deliverable below the default level now has a known name.** Before, `brain alerts` showed it as not recognised.
+- **One special line character in a query no longer stops `brain eval replay`.** Before, it refused the whole query log.
+- **An exact-word search (`brain grep`) is faster.** It reads each note once, not line by line. The answers are the same. A search with `--regex` works as before.
+- **A list of results looks for one private file once, not once for each result.** This file says which hand changes you accepted. Each answer still checks it again.
+- **`brain diagnose` no longer confirms a hidden note after a conflict between two levels.** Until the next hourly sync, it named the note. Now a hidden note and a missing one get the same reply at once.
+- **A search for an exact name no longer shows that a hidden note has the same name.** After a level conflict, the reply still gave a score and `probable` until the next sync. Now it says `unknown` and gives no score, at once.
+- **Three other replies no longer name a note that a level conflict hides.** They are the old links on the morning page, the receipt of an import, and the list of duplicates after an import.
+- **A note that a level conflict hides no longer takes a place in a `brain grep` list.** Until the next sync, the list came back one note short, so a reader could test the words of the hidden note.
+- **The reply of an import no longer names the note whose level it raised.** The list of level conflicts, and the row of a refused deliverable, gave its name to a reader who may not see the note.
+- **A hidden copy no longer takes the readable copy of a document out of a search.** After a level conflict, the two copies still counted as one until the next sync, and the reply could name the hidden copy.
+- **The graph search shows your own notes again while a container file waits for a decision on its level.** It took each note for a raw source and raised its level, so a reader with a lower limit got none. A graph result now also names the path of the note.
+- **A search for more than 128 results no longer stops with an error.** The meaning search looks at no more than the nearest 4,096 text pieces.
+- **`brain diagnose` no longer stops with an error on a large vault.** For a note outside the nearest 4,096 text pieces, it says so.
+- **A search for a name no longer stays wrong after one failed read of the index.** Before, a long-running Brainiac process kept the empty answer of the failed read and did not find that title until the next sync or restart. Now it reads again.
+- **On Windows, a scheduled job whose program is missing now ends with the code 127.** The hourly job gave 70, which means another fault. The watch job gave 0, which means that all is well.
+### Removed
+- **Two internal tools and some code that nothing used.** No command changes.
+
 ## [0.29.1] — 2026-12-29
 ### Security
 - **A repeated import handles the level of the first copy strictly (TRUST-01).** When you import a file again at a higher level, Brainiac holds the first copy at that level and says so. You can dismiss a level that only the file itself claims, but not a level that you named.
@@ -326,7 +379,7 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [0.22.0] — 2026-11-28
 ### Added
-- **Repeated searches answer in about half a second.** The first read command (`search`, `get`, `recent`, `grep`, `dossier` and the other read verbs) starts a resident engine that keeps the models loaded; the next commands use it. Measured on a real vault: a search without rerank went from 2.45 s to 0.56 s, with rerank from 9.76 s to 5.04 s. The output is byte-identical and the classification filter still applies. The engine holds about 2.8 GB once the reranker loads and stops after 120 idle seconds (`$BRAIN_WARM_ENGINE_IDLE_S`); `BRAIN_WARM_ENGINE=0` turns it off. Changed code on disk, a different `BRAIN_` environment, `--role vm` or Windows run the command in-process as before.
+- **Repeated searches answer in about half a second without the second ranking (rerank).** The first read command (`search`, `get`, `recent`, `grep`, `dossier` and the other read verbs) starts a resident engine that keeps the models loaded; the next commands use it. Measured on a real vault: a search without rerank went from 2.45 s to 0.56 s, with rerank from 9.76 s to 5.04 s. The output is byte-identical and the classification filter still applies. The engine holds about 2.8 GB once the reranker loads and stops after 120 idle seconds (`$BRAIN_WARM_ENGINE_IDLE_S`); `BRAIN_WARM_ENGINE=0` turns it off. Changed code on disk, a different `BRAIN_` environment, `--role vm` or Windows run the command in-process as before.
 
 ### Removed
 - **Completed Chief-of-Staff extraction (`0.22.0`, ADR-0015 Step 5).** Stripped all extracted `src/brain/cos/`, legacy `_optional.cos_available()` fallbacks, COS core mixins, and the 17 top-level `cos`/`cos-*` CLI verbs (`VM_ALLOWED` 23 → 22), while retaining allowlisted `brain.host_hooks` (`HostHookProvider`) dispatch for companion plugins (`brainiac-cos`).

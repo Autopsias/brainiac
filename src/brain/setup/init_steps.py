@@ -368,6 +368,17 @@ def run_full_init(
     steps: list[str] = [f"client detected: {client} (role={role})"]
     seed_report, seed_steps = _seed_step(callbacks, vault, client, seed_vault)
     steps.extend(seed_steps)
+    # Before the key step, which needs the vault folder: with --no-seed-vault only this makes it.
+    overlay_report, validation, overlay_steps = _overlay_step(
+        callbacks,
+        active_overlay_dir,
+        resolved_template_dir,
+        scaffold,
+    )
+    steps.extend(overlay_steps)
+    # Before the index step, which signs the seeded notes: without a key they stay unsigned.
+    key_report, key_steps = _key_step(callbacks, client, apply)
+    steps.extend(key_steps)
     index_report, sign_report, index_steps = _index_step(
         callbacks,
         vault,
@@ -376,15 +387,6 @@ def run_full_init(
         seed_report,
     )
     steps.extend(index_steps)
-    overlay_report, validation, overlay_steps = _overlay_step(
-        callbacks,
-        active_overlay_dir,
-        resolved_template_dir,
-        scaffold,
-    )
-    steps.extend(overlay_steps)
-    key_report, key_steps = _key_step(callbacks, client, apply)
-    steps.extend(key_steps)
     # No usable key stops the install here: re-registering would rewrite and reload
     # the existing job, possibly dropping the only key it still carries.
     key_failed = key_report.get("status") in ("refused", "unavailable")
@@ -421,8 +423,9 @@ def run_full_init(
         isinstance(apply_result, dict)
         and apply_result.get("exit_code") not in (0, None)
     )
-    index_hard_fail = bool(index_report.get("performed")) and not (
-        index_report.get("ok") and index_report.get("ready", {}).get("ok", True))
+    # A skipped build has no "ok"; a build that never ended has ok=False, performed=False.
+    index_hard_fail = not (index_report.get("ok", True)
+                           and index_report.get("ready", {}).get("ok", True))
     backup_hard_fail = backup_report.get("ok") is False
     ok = bool(validation["valid"]) and not (
         task_hard_fail or index_hard_fail or key_failed or backup_hard_fail

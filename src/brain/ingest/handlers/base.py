@@ -12,6 +12,7 @@ import importlib
 import os
 import re
 import struct
+import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -333,9 +334,26 @@ def _point_at_tesseract() -> None:
             return
 
 
+#: Python 3.10 can only have Pillow 12, whose known faults (A-16) a crafted
+#: picture can reach. Pillow 13 has the fixes and needs Python 3.11.
+PYTHON_TOO_OLD_FOR_IMAGES = sys.version_info < (3, 11)
+PYTHON_TOO_OLD_REASON = "python_too_old_for_images"
+
+
+def old_python_gate() -> "ExtractResult | None":
+    """Refuse a file whose reader opens pictures with the old Pillow, or ``None``."""
+    if not PYTHON_TOO_OLD_FOR_IMAGES:
+        return None
+    return ExtractResult.quarantine(PYTHON_TOO_OLD_REASON, warnings=[
+        "on Python 3.10 the image library has known security faults, so Brainiac "
+        "does not open pictures or PowerPoint files; reinstall Brainiac with "
+        "Python 3.11 or later, then move the file back to inbox/"])
+
+
 def ocr_available() -> bool:
-    """True iff the local OCR engine (binding + tesseract binary) answers."""
-    return _HAS_PYTESSERACT and ocr_lang() is not None
+    """True iff the local OCR engine (binding + tesseract binary) answers and
+    pictures may be opened on this Python."""
+    return not PYTHON_TOO_OLD_FOR_IMAGES and _HAS_PYTESSERACT and ocr_lang() is not None
 
 
 def ocr_lang() -> str | None:
@@ -424,6 +442,8 @@ def ocr_image(img: Any, retry_blank: bool = False) -> tuple[str, list[str]]:
     ``retry_blank`` (stand-alone images only): a blank result gets one
     low-contrast retry whose text is flagged. PDF/PPTX callers drop warnings
     and OCR every embedded picture, so they keep the single pass."""
+    if PYTHON_TOO_OLD_FOR_IMAGES:
+        return "", ["ocr_unavailable: needs Python 3.11 or later"]
     if not _HAS_PYTESSERACT:
         return "", ["ocr_unavailable: pytesseract not installed"]
     lang = ocr_lang()

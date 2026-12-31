@@ -187,6 +187,16 @@ repos:
         pass_filenames: false
         files: '\.py$'
 
+      # The same check as the public CI (quality-ratchet.yml), about 1.5 s. It judges
+      # the working tree. It needs `ty` on PATH, in the version that workflow pins, and
+      # the main checkout's .venv for the third-party imports.
+      - id: type-ratchet
+        name: no type error above the recorded baseline
+        entry: bash -c '"$(git rev-parse --git-common-dir)/../.venv/bin/python" tools/check_types.py'
+        language: system
+        pass_filenames: false
+        files: '^(src/.*\.py|pyproject\.toml|\.type-exceptions)$'
+
       # Shell was UNSCANNED until 2026-08-26, and 36 `.sh` files ship in the
       # clean-room export. The semgrep hook below runs `p/python`, `p/secrets`
       # and `p/github-actions` with `--skip-unknown-extensions`, so every shell

@@ -253,32 +253,3 @@ def packaged_skill_catalog(
             "supporting_files": supporting,
         }
     return manifest
-
-
-def verify_skill_bundle(
-    name: str,
-    *,
-    expected_description: str | None = None,
-    expected_supporting_files: dict[str, str] | None = None,
-    vault: Path | str | None = None,
-    package_root: Path | str | None = None,
-    expected_version: str | None = None,
-) -> dict[str, Any]:
-    """Fail closed when a skill is missing, its description is stale, or a supporting file drifts."""
-    catalog = packaged_skill_catalog(
-        vault, package_root=package_root, expected_version=expected_version,
-    )
-    entry = catalog.get(name)
-    if entry is None:
-        raise ValueError(f"stale_skill_target: skill {name!r} is not present in the active release")
-    if expected_description is not None and entry["description"] != expected_description:
-        raise ValueError(
-            f"stale_skill_description: skill {name!r} description does not match the active release"
-        )
-    if expected_supporting_files is not None:
-        actual = entry["supporting_files"]
-        if actual != expected_supporting_files:
-            raise ValueError(
-                f"mismatched_supporting_file: skill {name!r} supporting files do not match the active release"
-            )
-    return entry

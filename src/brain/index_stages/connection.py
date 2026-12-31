@@ -9,6 +9,7 @@ from typing import Any
 
 from .. import config
 from ..retrieval.vectors import SqliteVecBackend
+from ..retrieval.reader_scope import file_id
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +129,9 @@ def open_connection(index: Any) -> sqlite3.Connection:
     if index._conn is not None:
         return index._conn
     if index.read_only:
+        opened = file_id(index.db_path)  # first: a swap during the open then counts
         index._conn = _open_read_only(index)
+        index._opened_file = opened
         return index._conn
     is_file_backed = index.db_path != Path(":memory:")
     if not is_file_backed:
@@ -145,6 +148,7 @@ def open_connection(index: Any) -> sqlite3.Connection:
     with activation_lock(index.db_path):
         reconcile_interrupted_activation_locked(index.db_path)
         index._conn = sqlite3.connect(str(index.db_path))
+        index._opened_file = file_id(index.db_path)  # under the lock: no swap between
         if index.db_path.exists():
             # The index contains bodies up to MNPI; filesystem posture is owner-only.
             config.secure_file_permissions(index.db_path)

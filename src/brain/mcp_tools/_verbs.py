@@ -125,11 +125,12 @@ def dispatch_search(
     notice = gated_read.embedder_notice(core)
     started = time.perf_counter() if querylog.capture_requested(role) else None
     use_rerank = rerank_enabled()
-    hits, trace, fanout, deadline = gated_read.rank(
+    hits, trace, fanout, deadline, warning = gated_read.rank(
         core,
         query,
         _variant_queries(args),
         want_trace=started is not None,
+        max_tier=max_tier,
         k=k,
         rerank=use_rerank,
         rerank_top=RERANK_TOP_DEFAULT,
@@ -137,6 +138,7 @@ def dispatch_search(
     )
     surfaced, report, redacted_ids, freshness = gated_read.gate_search(
         core, query, hits, max_tier=max_tier, gate=_filtered, surface="mcp",
+        warning=warning,
     )
     output: dict[str, Any] = {"results": surfaced, "egress": report}
     if deadline is not None:
@@ -332,7 +334,7 @@ def dispatch_dossier(
         ):
             raise ValueError("compare requires exactly two non-empty note IDs.")
     result = gated_read.collect_dossier(
-        core, query, k=k, variants=variants, compare_ids=compare_ids,
+        core, query, k=k, variants=variants, compare_ids=compare_ids, max_tier=max_tier,
     )
     fanout = result.get("_fanout") if isinstance(result, dict) else None
     variants_summary = (

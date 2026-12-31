@@ -20,6 +20,12 @@ logger = logging.getLogger(__name__)
 
 try:
     import openpyxl
+    from openpyxl.reader import drawings as _drawings
+
+    # read_only skips the pictures of a normal sheet, but NOT those of a sheet
+    # without cells: openpyxl gives them to Pillow with every decoder on. We never
+    # use them, and this is openpyxl's own "no Pillow, drop images" switch.
+    setattr(_drawings, "PILImage", None)  # noqa: B010 — a plain assignment is a type error
     _HAS_OPENPYXL = True
 except ImportError:  # pragma: no cover
     _HAS_OPENPYXL = False
@@ -67,17 +73,21 @@ def _sheet_rows(
     walk: SheetWalk,
 ) -> list[list[object]]:
     rows: list[list[object]] = []
+    # Read one column more than we keep: a file can leave out the width of its sheets.
+    read = MAX_COLS_PER_SHEET + 1
+    too_wide = (values_sheet.max_column or 0) > MAX_COLS_PER_SHEET
     if formulas_sheet is not None:
         row_pairs = zip(
-            values_sheet.iter_rows(max_col=MAX_COLS_PER_SHEET),
-            formulas_sheet.iter_rows(max_col=MAX_COLS_PER_SHEET),
-        )
+            values_sheet.iter_rows(max_col=read), formulas_sheet.iter_rows(max_col=read))
     else:
-        row_pairs = ((row, None) for row in values_sheet.iter_rows(max_col=MAX_COLS_PER_SHEET))
+        row_pairs = ((row, None) for row in values_sheet.iter_rows(max_col=read))
     for row_index, (value_row, formula_row) in enumerate(row_pairs, start=1):
         if row_index > MAX_ROWS_PER_SHEET:
             warnings.append(f"sheet {name!r} truncated at {MAX_ROWS_PER_SHEET} rows")
             break
+        too_wide = too_wide or any(
+            cell.value is not None for cell in value_row[MAX_COLS_PER_SHEET:])
+        value_row = value_row[:MAX_COLS_PER_SHEET]
         shown = [
             _cell_value(cell.value, formula_row, column_index)
             for column_index, cell in enumerate(value_row)
@@ -85,6 +95,12 @@ def _sheet_rows(
         for cell, value in zip(value_row, shown):
             walk.cell(cell, value)
         rows.append(shown)
+    if too_wide:
+        warnings.append(f"sheet {name!r} is wider than {MAX_COLS_PER_SHEET} columns; "
+                        "the columns after that are not read")
+    elif values_sheet.max_column is None:
+        warnings.append(f"sheet {name!r} does not record its width; "
+                        f"columns after {MAX_COLS_PER_SHEET} are not read, if there are any")
     return rows
 
 
@@ -103,6 +119,9 @@ def _render_workbooks(values: Any, formulas: Any | None) -> ExtractResult:
     walk = SheetWalk()
     try:
         for number, name in enumerate(values.sheetnames, start=1):
+            if values[name] not in values.worksheets:  # only a diagram
+                warnings.append(f"sheet {name!r} has no cells, only a diagram; it is not read")
+                continue
             walk.sheet(values[name], number)
             formula_sheet = formulas[name] if formulas is not None else None
             rows = _sheet_rows(values[name], formula_sheet, name, warnings, walk)

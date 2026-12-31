@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import base
 from .base import ExtractResult, Handler, density_gate, ocr_available, ocr_image
 
 logger = logging.getLogger(__name__)
@@ -291,6 +292,8 @@ def _render_pdf(reader: Any) -> ExtractResult:
         why = ("no text layer, and no local OCR engine is installed "
                "(pytesseract + the tesseract binary)") if not can_ocr else (
                "no text layer, and OCR extracted nothing")
+        if base.PYTHON_TOO_OLD_FOR_IMAGES:
+            why = "no text layer, and reading a scan needs Python 3.11 or later"
         return ExtractResult.quarantine(
             "pdf_no_text_layer",
             warnings=[f"{len(scanned_pages)}/{total} pages had no extractable text",

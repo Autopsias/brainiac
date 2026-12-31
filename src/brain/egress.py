@@ -329,16 +329,22 @@ def _mark_drift(items: list[dict]) -> None:
     gate's job is withholding, and this marker must never break a read."""
     core = _drift_source() if _drift_source is not None else None
     marker = getattr(core, "drift_marker", None)
-    if marker is None:
+    if core is None or marker is None:
         return
+    facts = None  # one look for this answer only: the desk server lives long
     for item in items:
         if not isinstance(item, dict) or DRIFT_KEY in item:
             continue
         path = item.get("path")
         if not path or not item.get("zone"):
             continue
+        if facts is None:
+            try:
+                facts = core._drift_marker_facts()
+            except Exception:  # noqa: BLE001 — a marker must never break a read
+                return
         try:
-            verdict = marker(str(path))
+            verdict = marker(str(path), facts)
         except Exception:  # noqa: BLE001 — a marker must never break a read
             continue
         if verdict:

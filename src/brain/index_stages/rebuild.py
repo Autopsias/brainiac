@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -19,6 +21,7 @@ class RebuildPlan:
     notes: list[Any]
     scan_stats: dict[str, int]
     fingerprint: str
+    order: str
     resume_from_batch: int
     start_chunk_rowid: int
     notes_per_batch: int
@@ -176,6 +179,25 @@ def _rebuild_floor_inputs(
     return floor_by_id, floor_by_path, old_path_to_id
 
 
+def _signed_first(scanned: list[Any], vault: Path, guard: dict[str, Any]) -> list[Any]:
+    """Of the files with one id, the first gets it: a signed file, then the one that had it."""
+    from .sync import _bytes_are_audited, _chain_key
+
+    count = Counter(note.id for note in scanned)
+    had = {_chain_key(str(path), vault): note_id
+           for path, note_id in (getattr(guard.get("old_labels"), "path_to_id", None) or {}).items()}
+
+    def order(note: Any) -> tuple[bool, bool]:
+        if count[note.id] < 2:
+            return False, False
+        rel = _chain_key(note.path.as_posix(), vault)
+        audited = _bytes_are_audited(
+            note, rel, signed_hashes=guard.get("signed_hashes"), dispositions=guard.get("dispositions"))
+        return not audited, had.get(rel) != note.id
+
+    return sorted(scanned, key=order)
+
+
 def _plan_rebuild(
     index: Any, vault: Path, resume: Any | None, guard: dict[str, Any],
 ) -> RebuildPlan:
@@ -188,7 +210,7 @@ def _plan_rebuild(
         index._create_schema()
     index._seen_ids = set()
     scan_stats: dict[str, int] = {}
-    scanned = list(scan_vault(vault, stats=scan_stats))
+    scanned = _signed_first(list(scan_vault(vault, stats=scan_stats)), vault, guard)
     notes = [index._plan_note(note, number) for number, note in enumerate(scanned, start=1)]
     on_disk = {note.path.as_posix(): note for note in scanned}
 
@@ -254,10 +276,12 @@ def _plan_rebuild(
     _merge_strictest(next_path, conflict_by_path)
     next_floors = (next_id, next_path)
     fingerprint = index._vault_fingerprint(notes)
+    # The fingerprint sorts its paths, and a signature can change the order (`_signed_first`).
+    order = hashlib.sha256("\0".join(plan.row["path"] for plan in notes).encode()).hexdigest()
     resume_from_batch = 0
     start_chunk_rowid = 1
     if resume is not None:
-        if resume.vault_fingerprint != fingerprint:
+        if resume.vault_fingerprint != fingerprint or index.get_meta("rebuild_order") != order:
             index._create_schema()
             index._seen_ids = set()
         else:
@@ -273,6 +297,7 @@ def _plan_rebuild(
         notes=notes,
         scan_stats=scan_stats,
         fingerprint=fingerprint,
+        order=order,
         resume_from_batch=resume_from_batch,
         start_chunk_rowid=start_chunk_rowid,
         notes_per_batch=notes_per_batch,
@@ -325,6 +350,7 @@ def _commit_rebuild_batch(
         vector_offset += chunk_count
     index._set_meta("committed_batches", str(batch_number + 1))
     index._set_meta("vault_fingerprint", plan.fingerprint)
+    index._set_meta("rebuild_order", plan.order)
     index._set_meta("vault_root", plan.vault_root)
     index._set_meta("index_format_version", str(format_version))
     index._set_meta("notes_per_batch", str(plan.notes_per_batch))
@@ -372,6 +398,7 @@ def _commit_empty_rebuild(index: Any, plan: RebuildPlan, format_version: int) ->
     index.conn.execute("BEGIN IMMEDIATE")
     index._set_meta("committed_batches", "0")
     index._set_meta("vault_fingerprint", plan.fingerprint)
+    index._set_meta("rebuild_order", plan.order)
     index._set_meta("vault_root", plan.vault_root)
     index._set_meta("index_format_version", str(format_version))
     index._set_meta("finished", "true")
@@ -451,6 +478,16 @@ def _write_kept_labels(
     save_classification_floors_ledger(live_db, floor_by_id, floor_by_path)
 
 
+def _refused_file(conn: Any, record: dict) -> dict[str, Any]:
+    """One kept record as the report names it, with the id that is stored now."""
+    row = conn.execute("SELECT id FROM notes WHERE path=?", (record["_db_path"],)).fetchone()
+    return {
+        "path": record["path"], "reason": record["reason"],
+        "stored_id": row[0] if row else None,
+        "classification": _strictest_tier(record["from"], record["to"]),
+    }
+
+
 def rebuild_index(
     index: Any,
     vault: Path,
@@ -478,6 +515,7 @@ def rebuild_index(
     _commit_empty_rebuild(index, plan, format_version)
     _write_kept_labels(index, plan, retry, live_db_path=live_db_path)
     index._seen_ids = None
+    refused_files = [_refused_file(index.conn, record) for record in plan.kept]
     return {
         "indexed": len(plan.notes),
         "excluded_machine_output": plan.scan_stats.get("excluded_machine_output", 0),
@@ -493,4 +531,5 @@ def rebuild_index(
             {k: v for k, v in record.items() if not k.startswith("_")}
             for record in plan.kept
         ],
+        "refused_files": refused_files,
     }

@@ -37,7 +37,8 @@ resistance.
 ```
 [ ] 1. Preflight: ONE interpreter imports pytest+build+twine, tag exists,
        denylist present, [Unreleased] non-empty AND covers every
-       public commit since the last tag, WIP identified
+       public commit since the last tag, WIP identified, security review
+       of the changed code recorded
 [ ] 2. Cut: release.py bump → scoped commit → local tag
 [ ] 3. Verify: pipeline --dry-run (full suite, export, canary, build, CI signal)
 [ ] 4. Decision card: owner approves acts (AskUserQuestion, one card, THREE acts)
@@ -99,6 +100,16 @@ ls ~/brainiac-release-groundtruth.txt    # the denylist
   COS-only commits stay out (ADR 0013). Check again right before the bump:
   another session can merge in between, as one did on 2026-09-26.
 
+- **ALWAYS record a security review of the changed code before the tag.** WHY: 0.29.1 went
+  public with six faults that a review of its changes found the next day. `release.py tag` and
+  the pipeline refuse without the record.
+  1. `$PY tools/release_review.py check` names the code files that no review covers.
+  2. Review that diff (`git diff <base>..HEAD`): 2 to 4 read-only agents, split by folder. A
+     finding counts when it names the file, the input that an attacker controls and the effect.
+     The review of 48 files cost about 540,000 tokens (2026-12-29).
+  3. Repair each confirmed finding. Review the repair commits too, from the reviewed commit on.
+  4. `$PY tools/release_review.py record --base <base> --commit <reviewed commit> --summary
+     "<who reviewed, what was found, what was repaired>"`. NEVER record a review that did not run.
 - **ALWAYS run a new refusing check on the live host before the tag.** WHY: 0.23.0
   and 0.23.1 went public, then `brain keystore migrate` refused on the owner's host
   ("refusing the signing key: the last entry of …/audit_chain.jsonl is malformed or was
@@ -136,7 +147,7 @@ plus any `SKILL_VERSION`-stamped `SKILL.md` the packager rewrote
 `release: <X.Y.Z> — <one line from the CHANGELOG>`, then tag:
 
 ```
-git tag -a v<X.Y.Z> -m "brainiac <X.Y.Z> — <one line>"
+$PY tools/release.py tag -m "brainiac <X.Y.Z> — <one line>"   # refuses without a review record
 git rev-parse --verify refs/tags/v<X.Y.Z>   # target tag exists, before the pipeline dry-run
 ```
 
@@ -182,6 +193,9 @@ builds the exact files and runs `clean_install`, `previous_version_upgrade` and
 `recovery`; put its result in the card. After the owner's yes,
 `$PY tools/release_pilot.py sign v<X.Y.Z> --consent-note "<yes, date, decision>"`
 writes the approval that step 5 needs. NEVER write these scripts by hand.
+ALWAYS run `test`, `sign` and the step 5 publish from the SAME release worktree: each checkout
+keeps its own signed workspace files in `dist/workspace-releases/`, so another checkout builds
+other bytes and the approval is refused (2026-12-29, 0.29.1).
 
 **Name in the card every CVE that the `known vulnerabilities` line of the dry run
 lists, and each alert of its `critical and high GitHub alerts` line.** Say for each whether

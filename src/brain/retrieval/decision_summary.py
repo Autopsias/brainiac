@@ -332,7 +332,7 @@ def _collect_safety_warnings(
     outcome = payload.get("outcome") or {}
     if outcome.get("warning"):
         _append_unique(warnings, seen, str(outcome["warning"]))
-    if outcome.get("status") and outcome["status"] != "supported" and outcome.get("hint"):
+    if outcome.get("hint"):
         _append_unique(warnings, seen, str(outcome["hint"]))
     eg = payload.get("egress") or {}
     if int(eg.get("withheld") or 0) > 0:

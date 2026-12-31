@@ -8,6 +8,7 @@ from ._shared import (
     _contained_in,
     config,
     frontmatter,
+    sha256_text,
     vault_writer_lock,
 )
 from .._support.core_protocols import CoreBound
@@ -132,6 +133,8 @@ class SupersessionJournalService(CoreBound):
         journal exists only for the seconds a supersession is in flight, and
         none was pending anywhere) and cost a signed MNPI-to-Public downgrade,
         so the fallback is deleted rather than hardened."""
+        from ..remediation.folds import _last_signed
+
         path = self._host._supersede_journal_path()
 
         def _unreadable(why: str) -> SupersedeJournalUnreadable:
@@ -162,8 +165,11 @@ class SupersessionJournalService(CoreBound):
                 current = read_regular_text(self._host.vault / rel)
             except (OSError, UnicodeDecodeError):
                 current = None
-            if current == before:
+            if current == before and _last_signed(self._host, rel) in (
+                    None, sha256_text(before)):
                 continue  # this side never moved (or was already restored)
+            # Also when the bytes are back but the newest signature is of the write
+            # that failed: without a new one, each later write would be refused.
             self._host.write_note(
                 rel, before,
                 reason=f"{op}-rollback: {journal.get('old_id')} -> "

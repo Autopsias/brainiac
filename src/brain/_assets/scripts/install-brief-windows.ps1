@@ -737,6 +737,8 @@ function Write-WinFailureReceipt([int]`$exitCode) {
 # Opt in to the unattended engine update here only, as brain-brief.sh does (ADR-0005 Ruling 6):
 # an attested release, with a kept copy of the working engine to switch back to.
 `$env:BRAIN_AUTO_UPDATE = '1'
+# An earlier command (subst.exe) leaves 0 here, and an engine that never starts sets nothing.
+`$global:LASTEXITCODE = `$null
 `$out = $EngineCall maintain --json 2>> `$log
 `$code = `$LASTEXITCODE
 # No exit code means the engine never started (missing, broken or blocked).
@@ -991,7 +993,7 @@ if ((Test-Path -LiteralPath $careEnroll -PathType Leaf) -and (Test-WinNoReparse 
             }
             $sysPyQuoted = $sysPyPath.Replace("'", "''")
             $careScriptQuoted = $careScript.Replace("'", "''")
-            $careBlock = ($careEnvLines -join "`n") + "`n& '$sysPyQuoted' -I '$careScriptQuoted' --trigger scheduled --consume-handoff --json`nexit `$LASTEXITCODE"
+            $careBlock = ($careEnvLines -join "`n") + "`n`$global:LASTEXITCODE = `$null`n& '$sysPyQuoted' -I '$careScriptQuoted' --trigger scheduled --consume-handoff --json`nif (`$null -eq `$LASTEXITCODE) { exit 127 }`nexit `$LASTEXITCODE"
             $careAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NonInteractive -WindowStyle Hidden -Command `"$careBlock`""
             $careTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 15)
             $priorCareXml = $null

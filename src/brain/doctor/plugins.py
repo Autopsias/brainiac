@@ -43,19 +43,6 @@ CHANNEL_PIPX = "pipx"
 CHANNEL_PIP_USER = "pip-user"
 CHANNEL_UNKNOWN = "unknown"
 
-# The command that moves each channel's installed version forward — the
-# PACKAGE name (brainiac-cli), never the bare `uvx <pypi-name>` form (that
-# fails when the console command, `brain`, differs from the distribution
-# name). Editable-checkout has no single command (checkout-path-dependent);
-# `/brainiac-update` resolves it.
-_CHANNEL_UPGRADE_CMD = {
-    CHANNEL_PYPI_UV: "uv tool upgrade brainiac-cli",
-    CHANNEL_PIPX: "pipx upgrade brainiac-cli",
-    CHANNEL_PIP_USER: "python3 -m pip install --user --upgrade 'brainiac-cli[mcp]'",
-    CHANNEL_VENV_WHEEL: "<~/.brainiac/venv>/bin/pip install --upgrade 'brainiac-cli[mcp]' "
-                        "(or the local checkout build); /brainiac-update resolves it",
-    CHANNEL_EDITABLE: "git pull in the checkout, then: pip install --upgrade -e '<checkout>[mcp]'",
-}
 
 
 def detect_install_channel(brain_bin: Optional[Path]) -> str:

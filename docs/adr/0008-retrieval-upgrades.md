@@ -685,6 +685,34 @@ produce probable or unknown, but it cannot turn ambiguity into exists.
   contrary to the narrower initial description, but neither is a per-family
   statistic. The explicit family calculation remains necessary.
 
+## Amendment 2026-12-30: a limited reader takes its places from permitted notes
+
+- For a reader below the top level, the three search legs take a limit
+  (`retrieval/reader_scope.py`): they rank only the notes that this reader may
+  see. Before, hidden notes took the places and the gate then removed them.
+- `gated_read.two_passes` runs the limited search first. It gives the results,
+  the trace, the explanation and the variant summary. A plain search without the
+  second ranking model follows, only to count hidden notes. Its hidden rows go
+  after the permitted ones into the one gate call, which stays the security
+  boundary and is unchanged.
+- The count never costs the results. With less than 10 seconds left, or after an
+  error, there is no plain pass, and `egress.warnings` says that the count of
+  hidden notes is not complete.
+- When the limit cannot run, the reply is that of the search without a limit, and
+  `egress.warnings` says that hidden notes can take places.
+- `diagnose` and a replay use the same two passes. The ranks of a target are its
+  ranks among permitted notes.
+- A decision question (`collect_dossier`) uses them too: the limited sweep, then
+  the hidden decisions and sources of the plain one, for the two counts only. The
+  outcome names the number of hidden decisions also when it is `supported`. A
+  plain sweep counts only the retired versions that the reader may see.
+- Full identity ownership is still calculated from all notes, before the gate. A
+  withheld owner still gives `create_safety=unknown` and removes the score of a
+  visible owner.
+- Word statistics (BM25) still count all notes. Hidden notes can therefore move
+  the ORDER of permitted notes, as before. Only one index for each level would
+  end this.
+
 ## Non-goals
 
 This ADR does not introduce:

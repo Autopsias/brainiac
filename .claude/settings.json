@@ -48,7 +48,7 @@
       "source": {
         "source": "github",
         "repo": "Autopsias/brainiac",
-        "ref": "v0.29.1"
+        "ref": "v0.30.0"
       },
       "autoUpdate": true
     }

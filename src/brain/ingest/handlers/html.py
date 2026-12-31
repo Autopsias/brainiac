@@ -18,7 +18,7 @@ from .base import ExtractResult, Handler, density_gate
 
 MAX_HTML_BYTES = 50 * 1024 * 1024
 
-_SKIP_TAGS = frozenset({"script", "style", "noscript", "svg", "canvas", "iframe", "object", "embed"})
+_SKIP_TAGS = frozenset({"script", "style", "noscript", "svg", "canvas", "iframe", "object"})
 _BLOCK_TAGS = frozenset({
     "div", "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6",
     "li", "dt", "dd", "tr", "td", "th", "section", "article", "header",

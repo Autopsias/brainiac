@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import frontmatter as fm
+from .._support.regular_file import read_regular_bytes, read_regular_text
 from ..supersession import durable_journal
 
 #: Bump when a journal row's shape changes incompatibly. A journal carrying an
@@ -215,7 +216,7 @@ def _preflight_stamp(core: Any, row: dict[str, Any], key: str) -> dict[str, Any]
     path = note_path(core, note_id)
     if path is None:
         raise BatchRefused("row", [f"{key}: no readable note for id {note_id!r}"])
-    before = path.read_text(encoding="utf-8")
+    before = read_regular_text(path)
     reasons = _hash_mismatches(core, row, key, before, path)
     meta, _ = fm.parse_text(before)
     project = str(row.get("project") or "").strip()
@@ -225,13 +226,29 @@ def _preflight_stamp(core: Any, row: dict[str, Any], key: str) -> dict[str, Any]
             f"{key}: the note already carries project {existing!r} and the "
             f"approved row says {project!r} — a retarget is not an additive "
             "stamp, so it is refused rather than applied")
+    after = stamped_text(before, row)
+    reasons.extend(_unchecked_edit(core, key, path, before, after))
     if reasons:
         raise BatchRefused("row", reasons)
-    after = stamped_text(before, row)
     return {"key": key, "action": STAMP, "note_id": note_id,
             "rel": path.relative_to(core.vault).as_posix(),
             "pre": _sha_text(before), "post": _sha_text(after),
             "project": project}
+
+
+def _unchecked_edit(core: Any, key: str, path: Path, before: str,
+                    after: str = "") -> list[str]:
+    """A note that changed after its last signature: the batch would sign that change."""
+    from ..remediation.folds import signature_gap
+
+    rel = path.relative_to(core.vault).as_posix()
+    on_disk = read_regular_bytes(path).decode("utf-8")
+    if on_disk.replace("\r\n", "\n").replace("\r", "\n") != before:
+        return [f"{key}: {rel} changed while it was read — plan the batch again"]
+    if signature_gap(core, rel, on_disk, after) != "changed":
+        return []
+    return [f"{key}: {rel} changed after its last signature — check the text, save it "
+            "with `brain write`, then plan the batch again"]
 
 
 def _hash_mismatches(core: Any, row: dict[str, Any], key: str,
@@ -295,11 +312,12 @@ def _preflight_supersede(core: Any, row: dict[str, Any], key: str) -> dict[str, 
             continue
         paths[side] = path
         want = str(row.get(f"{side}_sha256") or "")
-        if want and want != _sha_text(path.read_text(encoding="utf-8")):
+        if want and want != _sha_text(read_regular_text(path)):
             reasons.append(f"{key}: {side} note changed since it was approved")
+        reasons.extend(_unchecked_edit(core, key, path, read_regular_text(path)))
     if reasons:
         raise BatchRefused("row", reasons)
-    old_meta, _ = fm.parse_text(paths["old"].read_text(encoding="utf-8"))
+    old_meta, _ = fm.parse_text(read_regular_text(paths["old"]))
     already = str(old_meta.get("superseded_by") or "").strip()
     if already and already != new_id:
         raise BatchRefused("row", [
@@ -310,7 +328,7 @@ def _preflight_supersede(core: Any, row: dict[str, Any], key: str) -> dict[str, 
               for side in ("old", "new") if row.get(f"{side}_sha256")}
     return {"key": key, "action": SUPERSEDE, "old_id": old_id, "new_id": new_id,
             "expect": expect,
-            "pre": _sha_text(paths["old"].read_text(encoding="utf-8")),
+            "pre": _sha_text(read_regular_text(paths["old"])),
             "rel": paths["old"].relative_to(core.vault).as_posix()}
 
 
@@ -429,7 +447,7 @@ def _apply_row(core: Any, entry: dict[str, Any], reason: str) -> dict[str, Any]:
     whose bytes are neither the recorded pre-image nor the expected post-image
     was changed by something outside this batch."""
     path = Path(core.vault) / entry["rel"]
-    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    text = read_regular_text(path) if path.is_file() else ""
     current = _sha_text(text) if text else ""
     if entry["action"] == STAMP and current == entry["post"]:
         return {**_result(entry), "skipped": "already stamped"}

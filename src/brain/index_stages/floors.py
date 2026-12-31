@@ -15,6 +15,21 @@ _FLOOR_TABLE_DDL = (
 )
 
 
+def _chain_key(path: str, vault: Path) -> str:
+    """The audit chain's vault-RELATIVE spelling of an on-disk path key.
+
+    The chain and the drift dispositions record paths relative to the vault;
+    sync's on_disk keys and the index's ``notes.path`` are scanner-resolved
+    absolute paths — and "resolved" can differ between the two legs on a
+    symlinked prefix (macOS ``/var`` vs ``/private/var``). Both sides resolved,
+    one subtraction: the identity the triage flow (verify-audit, dispositions)
+    already uses."""
+    try:
+        return Path(path).resolve().relative_to(Path(vault).resolve()).as_posix()
+    except (ValueError, OSError):
+        return path
+
+
 def _strictest_tier(tiers: Iterable[str | None]) -> str | None:
     """Highest-ranked normalized classification across ``tiers``, independent of order."""
     from ..classification import normalize, rank
@@ -30,6 +45,21 @@ def _strictest_tier(tiers: Iterable[str | None]) -> str | None:
             best = norm
             best_rank = tier_rank
     return best
+
+
+def raw_note_conflict_tiers(vault: Any, note_id: str) -> list[str]:
+    """The level that an active tier conflict sets for one raw/ note, else ``[]``.
+    The index can lack it until the next sync; an unreadable store denies."""
+    from ..classification import DEFAULT_DENY_TIER
+    from ..runtime._tier_conflict_reconcile import TierConflictStoreError
+    from ..runtime.tier_conflicts import effective_conflict_policy, floor_for_note
+
+    try:
+        policy = effective_conflict_policy(Path(vault))
+    except (OSError, ValueError, TierConflictStoreError):
+        return [DEFAULT_DENY_TIER]
+    floor = floor_for_note(note_id, f"raw/{note_id}.md", "raw", *policy)
+    return [floor] if floor else []
 
 
 def load_classification_floors(conn: Any) -> tuple[dict[str, str], dict[str, str]]:

@@ -107,10 +107,15 @@ postcondition.
 
 4. **Create the annotated tag — LOCAL ONLY, on this commit.**
    ```
-   git tag -a v<X.Y.Z> -m "$(sed -n '/^## \[<X.Y.Z>\]/,/^## \[/p' CHANGELOG.md | sed '$d')"
+   python3 tools/release.py tag -m "brainiac <X.Y.Z> — <one line>"
    ```
-   (Or simpler: pass a message summarizing the CHANGELOG section by hand.)
-   The tag is created with plain `git tag`; it is **never pushed**. Confirm
+   The command refuses until security reviews of all code changed since v0.29.1,
+   where the rule starts, are recorded. Each review can start at the last one. `python3 tools/release_review.py check` names what is not
+   covered, and `record` stores a finished review as a Git note on the reviewed
+   commit. The preflight of §7.10 checks the same, so a tag made by hand does not
+   pass. The rule skips `tests/`, `docs/`, Markdown files for people, and files where only the
+   version changed. In `skills-manifest.json` it also skips SHA-256 values.
+   The tag is local; it is **never pushed** by this step. Confirm
    with `git ls-remote --tags disabled-public-DO-NOT-PUSH` that nothing
    remote changed (the command itself will fail/no-op since the push URL is
    disabled — that failure is expected and correct).

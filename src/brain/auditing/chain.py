@@ -31,6 +31,33 @@ from .primitives import _write_entry
 logger = logging.getLogger("brain.audit")
 
 
+def fold_signed_state(
+    state: dict[str, str], prior: dict[str, str | None], row: dict,
+) -> None:
+    """Apply one audit entry to ``state`` (path -> signed hash, ``""`` when the
+    entry holds none). THE one rule for "what did the chain sign at this path".
+
+    A ``write_failed`` undoes only the write it answers, so a note with an earlier
+    signature stays watched. When the failed write did reach the disk, the note reads
+    as changed until the write is repeated: nobody confirmed those bytes."""
+    path, verb = row.get("path"), row.get("verb")
+    if not isinstance(path, str):
+        return
+    if verb in ("write", "ingest", "bind"):
+        prior[path] = state.get(path)
+        csha = row.get("content_sha256")
+        state[path] = csha if isinstance(csha, str) else state.get(path, "")
+    elif verb == "delete":
+        state.pop(path, None)
+        prior.pop(path, None)
+    elif verb == "write_failed" and path in prior:
+        before = prior.pop(path)
+        if before is None:
+            state.pop(path, None)
+        else:
+            state[path] = before
+
+
 # --------------------------------------------------------------------------
 # chain
 # --------------------------------------------------------------------------
@@ -245,18 +272,10 @@ class AuditChain:
 
         return errors, checked
 
-    def latest_signed_hashes(self) -> dict[str, str]:
-        """Path -> newest ``content_sha256`` the chain signed for it.
-
-        ``write``/``ingest``/``bind`` verbs set it (``bind`` records a content
-        hash for a path an older entry wrote WITHOUT one, on the evidence of
-        the note's own capture-time ``sha256:`` field — the bytes are
-        unchanged, only the chain's knowledge of them is new); a later
-        ``delete``/``write_failed`` drops the path. Entries with no
-        ``content_sha256`` (legacy) are skipped: the chain never bound their
-        bytes, so it cannot speak for them. Shared by ``content_drift`` and
-        the sync-side downgrade guard (VULN-3387)."""
-        latest: dict[str, str] = {}
+    def _signed_state(self) -> dict[str, str]:
+        """Path -> newest signed hash, ``""`` for a path signed without one."""
+        state: dict[str, str] = {}
+        prior: dict[str, str | None] = {}
         for s in self._lines():
             if not self._is_entry(s):
                 continue
@@ -264,16 +283,22 @@ class AuditChain:
                 obj = json.loads(s)
             except (json.JSONDecodeError, ValueError):
                 continue
-            csha = obj.get("content_sha256")
-            verb = obj.get("verb")
-            path = obj.get("path")
-            if not isinstance(path, str):
-                continue
-            if verb in ("write", "ingest", "bind") and isinstance(csha, str):
-                latest[path] = csha
-            elif verb in ("delete", "write_failed"):
-                latest.pop(path, None)
-        return latest
+            fold_signed_state(state, prior, obj)
+        return state
+
+    def latest_signed_hashes(self) -> dict[str, str]:
+        """Path -> newest ``content_sha256`` the chain signed for it.
+
+        ``write``/``ingest``/``bind`` verbs set it (``bind`` records a content
+        hash for a path an older entry wrote WITHOUT one, on the evidence of
+        the note's own capture-time ``sha256:`` field — the bytes are
+        unchanged, only the chain's knowledge of them is new); a later
+        ``delete`` drops the path and a ``write_failed`` gives back the hash
+        before the failed write (:func:`fold_signed_state`). Entries with no
+        ``content_sha256`` (legacy) are skipped: the chain never bound their
+        bytes, so it cannot speak for them. Shared by ``content_drift`` and
+        the sync-side downgrade guard (VULN-3387)."""
+        return {path: csha for path, csha in self._signed_state().items() if csha}
 
     def content_drift(self, vault: Path, *, dispositions: dict | None = None) -> list[dict]:
         """Notes whose CURRENT bytes differ from the last `content_sha256` the
@@ -330,27 +355,10 @@ class AuditChain:
 
         Deliberately no backfill: signing today's bytes as the baseline would
         bless every edit already made to those paths."""
-        live: set[str] = set()
-        covered: set[str] = set()
-        for s in self._lines():
-            if not self._is_entry(s):
-                continue
-            try:
-                obj = json.loads(s)
-            except (json.JSONDecodeError, ValueError):
-                continue
-            path, verb = obj.get("path"), obj.get("verb")
-            if not isinstance(path, str):
-                continue
-            if verb in ("write", "ingest", "bind"):
-                live.add(path)
-                if isinstance(obj.get("content_sha256"), str):
-                    covered.add(path)
-            elif verb in ("delete", "write_failed"):
-                live.discard(path)
-                covered.discard(path)
-        return {"paths": len(live), "covered": len(covered),
-                "uncovered": len(live) - len(covered)}
+        state = self._signed_state()
+        covered = sum(1 for csha in state.values() if csha)
+        return {"paths": len(state), "covered": covered,
+                "uncovered": len(state) - covered}
 
 
 # --------------------------------------------------------------------------

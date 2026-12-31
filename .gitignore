@@ -88,6 +88,7 @@ _plans/*/run_state.json
 _plans/*/HALT_NOTICE.txt
 _archive/
 .claude/eval-gates.json
+.claude/eval-gates.json.bak*
 # /repo-health's generated dashboard: machine output, regenerated per run, and
 # it bakes the operator's absolute home path into HEALTH.html + scorecard.json
 # — which the clean-room export test correctly refuses to ship. It was

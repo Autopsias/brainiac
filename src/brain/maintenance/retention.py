@@ -178,10 +178,11 @@ def _prune_due_duplicates(vault: Path, dup_dir: Path, cutoff_ts: float,
     and one swapped in later cannot redirect a read or a delete."""
     from ..ingest.pipeline import _load_manifest as _load_ingest_manifest
     from ..ingest.pipeline_files import pinned_parent
+    from ..ingest.pipeline_move_rescue import list_pinned
 
     manifest = _load_ingest_manifest(vault)
     with pinned_parent(dup_dir / "entry", 2, create=False) as (_, dir_fd):
-        for name in _list_pinned(dup_dir, dir_fd):
+        for name in list_pinned(dup_dir, dir_fd):
             if name.endswith(_DUPLICATE_SIDECAR_SUFFIX):
                 continue  # sidecars are handled alongside their primary file
             p = dup_dir / name if dir_fd is None else Path(name)
@@ -203,17 +204,6 @@ def _prune_due_duplicates(vault: Path, dup_dir: Path, cutoff_ts: float,
                 _prune_duplicate(p, vault, manifest, dir_fd, dry_run, report)
 
 
-def _list_pinned(folder: Path, dir_fd: int | None) -> list[str]:
-    """Sorted names in the pinned folder; ``dir_fd`` is search-only, so reopen it to read."""
-    if dir_fd is None:
-        return sorted(os.listdir(folder))
-    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=dir_fd)
-    try:
-        return sorted(os.listdir(fd))
-    finally:
-        os.close(fd)
-
-
 def _prune_expired_mcp_tasks(vault: Path, *, dry_run: bool = False) -> int:
     """Prune expired host-private MCP task records (JOBS-01) under ``index_dir/mcp-tasks``."""
     from .. import config
@@ -225,7 +215,7 @@ def _prune_expired_mcp_tasks(vault: Path, *, dry_run: bool = False) -> int:
     removed = 0
     for path in list(state_dir.glob("tsk_*.json")):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(read_regular_text(path))
         except (OSError, ValueError):
             continue
         if not isinstance(data, dict):
@@ -300,7 +290,7 @@ def retention_fold(vault: Path, today: datetime.date, *, dry_run: bool = False) 
 #: `remediation` can read it without importing this module. Same object.
 from .._support.quarantine_remedy import _QUARANTINE_REMEDY  # noqa: E402,F401
 
-#: Reasons whose file can NEVER be read on this host, with the words the
+#: Reasons whose file can NEVER be read on this host as it is, with the words the
 #: finding uses. Kept OUT of `_QUARANTINE_REMEDY` on purpose (2026-09-27): a
 #: test pins that table's keys EQUAL to
 #: `remediation.ALLOWED_MECHANICAL_QUARANTINE_REASONS`, the extract_retry
@@ -313,6 +303,10 @@ _QUARANTINE_TERMINAL = {
         "came from. Nothing to retry: save an unlocked copy into `inbox/` only "
         "if its text should be in the vault, else move the file to "
         "`_quarantine/_resolved/`",
+    "python_too_old_for_images":
+        "Brainiac does not open pictures or PowerPoint files on Python 3.10, because "
+        "its image library has known security faults there. Reinstall Brainiac with "
+        "Python 3.11 or later, then move the file back to `inbox/` and run `brain sync`",
 }
 
 
@@ -506,7 +500,7 @@ def deliverable_declassification_findings(
         # Same channel as the quarantine banner: without a notify_key this stays
         # in the maintain result and never reaches `brain alerts`. Keyed per
         # TIER so it dedups once a day, not once per file.
-        item["notify_key"] = f"deliverable-declassified:{tier}"
+        item["notify_key"] = f"deliverable-declassified:{tier.lower()}"  # an alert key has no capitals
         findings.append(item)
     return findings
 
@@ -534,7 +528,8 @@ def quarantine_triage_summary(vault: Path, today: datetime.date | None = None) -
     result: dict[str, Any] = {
         "total": 0, "by_reason": {}, "oldest_age_days": None, "total_bytes": 0,
     }
-    reason_dirs = sorted(p for p in qdir.iterdir() if p.is_dir()) if qdir.is_dir() else []
+    reason_dirs = sorted(p for p in qdir.iterdir() if p.is_dir() and p.name != "_resolved"
+                         ) if qdir.is_dir() else []
     reason_dirs += [held] if held.is_dir() else []
 
     now_ts = time.mktime(today.timetuple()) if today else time.time()

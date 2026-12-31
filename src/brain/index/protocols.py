@@ -7,7 +7,8 @@ through. Annotation-only imports keep this module out of import cycles.
 from __future__ import annotations
 
 import weakref
-from typing import TYPE_CHECKING, Any, Callable, Protocol
+from collections.abc import Collection
+from typing import Any, Callable, Literal, Protocol, TYPE_CHECKING
 
 if TYPE_CHECKING:
     import concurrent.futures
@@ -213,13 +214,17 @@ class IdentityProtocol(Protocol):
     @staticmethod
     def _create_safety_from_evidence(evidence: str, owner_count: int) -> str: ...
 
-    def identity_egress_redacted_ids(self, query: str, max_tier: str) -> set[str]: ...
+    def identity_egress_redacted_ids(
+        self, query: str, max_tier: str, *, exclude_ids: Collection[str] = (),
+    ) -> set[str]: ...
 
     def annotate_create_safety(
         self,
         query: str,
         surfaced: list[dict[str, Any]],
         max_tier: str,
+        *,
+        exclude_ids: Collection[str] = (),
     ) -> set[str]: ...
 
     def _normalize_collision_slots(self, hits: list[Hit], collision_order: list[int]) -> list[Hit]: ...
@@ -296,7 +301,7 @@ class SearchProtocol(Protocol):
 
     def _diagnose_lexical_rank(self, query: str, rowid: int) -> int | None: ...
 
-    def _diagnose_dense_rank(self, query: str, rowid: int) -> int | None: ...
+    def _diagnose_dense_rank(self, query: str, rowid: int) -> int | Literal["beyond"] | None: ...
 
     def _diagnose_exact_rank(
         self,
@@ -313,6 +318,7 @@ class SearchProtocol(Protocol):
         max_tier: str,
         trace: _SearchTrace,
         final_rank: int | None,
+        exclude_ids: Collection[str] = (),
     ) -> dict[str, Any]: ...
 
     def freshness(
@@ -386,6 +392,7 @@ class ToolProtocol(Protocol):
         rxs: list[Any],
         multi: bool,
         over_budget: Callable[[], None],
+        whole: bool = ...,
     ) -> dict[str, Any] | None: ...
 
     def grep(
@@ -397,6 +404,7 @@ class ToolProtocol(Protocol):
         regex: bool = ...,
         max_tier: str | None = ...,
         include_retired: bool = ...,
+        exclude_ids: Collection[str] = ...,
     ) -> list[dict[str, Any]]: ...
 
     def bases_query(
@@ -418,6 +426,7 @@ class ToolProtocol(Protocol):
         use_ppr: bool = ...,
         extra_edges: list[tuple[str, str]] | None = ...,
         max_tier: str | None = ...,
+        exclude_ids: list[str] | None = ...,
     ) -> dict[str, Any]: ...
 
     def get(self, note_id: str) -> dict[str, Any] | None: ...

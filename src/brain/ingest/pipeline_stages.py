@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import os
-from typing import Callable
+from pathlib import Path
+from typing import Any, Callable
 
 from . import deliverable_claims as claims
 from . import handlers as H
@@ -236,7 +237,6 @@ def _record_deliverable_refusal_conflict(
         existing_id,
         floors=[(req, "deliverable_lane")],
         index=index,
-        admit_unseen=False,
     )
     if res.conflicts and hasattr(record.drain, "report"):
         record.drain.report.setdefault("tier_conflicts", []).extend(res.conflicts)
@@ -261,14 +261,9 @@ def _manifest_gate(record: ClaimRecord) -> tuple[ClaimRecord | None, str | None]
         return refused, None
 
     floors = pipeline_conflicts.applicable_incoming_floors(record)
+    counted = dict(record.budget)
     res = pipeline_conflicts.apply_duplicate_tier_conflicts(
-        record,
-        existing_id,
-        floors=floors,
-        index=index,
-        admit_unseen=True,
-        admit_fn=process_verified_claim,
-    )
+        record, existing_id, floors=floors, index=index)
     if res.propagation_error is not None:
         if res.primary_conflict is not None:
             res.primary_conflict["nested_propagation_error"] = res.propagation_error
@@ -282,18 +277,53 @@ def _manifest_gate(record: ClaimRecord) -> tuple[ClaimRecord | None, str | None]
         extras = [c for c in res.conflicts if c is not res.primary_conflict]
         if extras and hasattr(record.drain, "report"):
             record.drain.report.setdefault("tier_conflicts", []).extend(extras)
-        if res.primary_conflict is not None:
-            return record_duplicate(record, existing_id, conflict=res.primary_conflict), None
-        return record_duplicate(record, existing_id), None
+        _finish_container(record, existing_id, [level for level, _ in floors], counted)
+        return record_duplicate(record, existing_id, conflict=res.primary_conflict), None
     # SEC-07: the new note is never signed below the level of the one it tries again.
     record.tier_floor = max(
         getattr(record, "tier_floor", "") or "Public",
-        tier_conflicts.effective_tier_for(
-            record.drain.vault, note_id=existing_id, rel_path=f"raw/{existing_id}.md", zone="raw",
-            base_tier=cls.normalize(
-                files.existing_note_classification(record.drain.vault, existing_id))),
-        key=cls.rank)
+        _stored_level(record.drain.vault, existing_id), key=cls.rank)
     return None, existing_id
+
+
+def _finish_container(
+    record: ClaimRecord, existing_id: str, floors: list[str], counted: dict[str, int],
+) -> None:
+    """Import the members of a known email or archive that has no record of a complete import.
+
+    Each member goes through the normal import, so it gets at least the level of its own container.
+    ``counted`` is the budget before the level check looked inside: the import counts the members."""
+    from .. import classification as cls
+    from . import tier_conflicts
+
+    assert record.claimed is not None and record.original_bytes is not None
+    handler, vault = H.handler_for(record.claimed), record.drain.vault
+    if handler not in pipeline_conflicts.CONTAINER_HANDLERS or tier_conflicts.is_container_lineage_complete(
+            vault, existing_id, record.original_sha):
+        return
+    result = files.extract_verified_buffer(handler, record.original_bytes, record.claimed.suffix, vault)
+    if not result.ok:
+        return
+    record.handler, record.result, record.slug = handler, result, existing_id
+    record.provenance = _member_provenance(record)
+    record.classification = max([_stored_level(vault, existing_id), *floors], key=cls.rank)
+    record.budget.update(counted)
+    _expand_nested(record)
+
+
+def _member_provenance(record: ClaimRecord) -> dict[str, Any] | None:
+    metadata = record.result.metadata
+    parsed = metadata.get("provenance") if isinstance(metadata, dict) else None
+    return {**parsed, "verified": True} if isinstance(parsed, dict) and parsed else record.provenance
+
+
+def _stored_level(vault: Path, note_id: str) -> str:
+    from .. import classification as cls
+    from . import tier_conflicts
+
+    return tier_conflicts.effective_tier_for(
+        vault, note_id=note_id, rel_path=f"raw/{note_id}.md", zone="raw",
+        base_tier=cls.normalize(files.existing_note_classification(vault, note_id)))
 
 
 def extraction_handler_stage(record: ClaimRecord) -> ClaimRecord:
@@ -374,15 +404,7 @@ def tierguard_stage(record: ClaimRecord) -> ClaimRecord:
         title=record.orig_name,
         vault=record.drain.vault,
     )
-    parsed = (
-        record.result.metadata.get("provenance")
-        if isinstance(record.result.metadata, dict)
-        else None
-    )
-    provenance = record.provenance
-    if isinstance(parsed, dict) and parsed:
-        provenance = {**parsed, "verified": True}
-    record.provenance = provenance
+    provenance = record.provenance = _member_provenance(record)
     record.meta = common._meta(
         record.slug,
         record.drain.today,
@@ -501,7 +523,8 @@ def signed_note_write_stage(record: ClaimRecord) -> ClaimRecord:
                 record.terminal = True
                 return record
             note_rel, note_path = f"raw/{record.slug}.md", retarget
-        else:  # same id, same bytes: the document is already in the vault
+        else:  # same id, same text: the document is already in the vault, its members perhaps not
+            _finish_container(record, record.slug, [record.classification], dict(record.budget))
             return pipeline_duplicates.record_existing_note(record, existing_meta)
     content = common._build_frontmatter(record.meta, record.linked_markdown)
     record.drain.core.write_note(
@@ -522,7 +545,6 @@ def signed_note_write_stage(record: ClaimRecord) -> ClaimRecord:
         tier_conflicts.record_parent_child_link(
             record.drain.vault, str(record.parent), record.slug,
         )
-    record.claimed.unlink(missing_ok=True)
     record.drain.guard.admit(
         record.slug,
         record.linked_markdown,
@@ -555,6 +577,7 @@ def signed_note_write_stage(record: ClaimRecord) -> ClaimRecord:
     )
     record.append("processed", entry)
     _expand_nested(record)
+    record.claimed.unlink(missing_ok=True)  # last: after an error the file is still there to try again
     record.terminal = True
     return record
 
@@ -586,19 +609,24 @@ def _expand_nested(record: ClaimRecord) -> None:
     )
     is_container = record.handler in pipeline_conflicts.CONTAINER_HANDLERS
     if nested:
-        complete = pipeline_nested.process_nested(
-            nested,
-            parent_slug=record.slug,
-            depth=record.depth,
-            budget=record.budget,
-            drain=record.drain,
-            provenance=record.provenance,
-            parent_tier=record.classification,
-            parent_tier_authority=record.tier_floor_authority,
-            parent_receipt_id=record.receipt_id,
-            origin=claims.origin_of(record.claimed) if record.claimed else None,
-            admit=process_verified_claim,
-        )
+        assert record.claimed is not None
+        record.drain.open_containers.append(record.claimed)
+        try:
+            complete = pipeline_nested.process_nested(
+                nested,
+                parent_slug=record.slug,
+                depth=record.depth,
+                budget=record.budget,
+                drain=record.drain,
+                provenance=record.provenance,
+                parent_tier=record.classification,
+                parent_tier_authority=record.tier_floor_authority,
+                parent_receipt_id=record.receipt_id,
+                origin=claims.origin_of(record.claimed),
+                admit=process_verified_claim,
+            )
+        finally:
+            record.drain.open_containers.pop()
         if complete and is_container and record.original_sha:
             from . import tier_conflicts
 

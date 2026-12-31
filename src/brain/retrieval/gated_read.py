@@ -13,13 +13,15 @@ neither surface.
 from __future__ import annotations
 
 import os
+import sqlite3
 import time
 from typing import Any, Callable, NamedTuple
 
 from .. import classification as cls
-from . import search_deadline
+from . import reader_scope, search_deadline
 from .decision_support import _embedder_problem, finalize_dossier
 from .decision_summary import json_bytes
+from .fold_level import folding_for
 
 Rows = list[dict[str, Any]]
 Gate = Callable[[Rows, str], tuple[Rows, dict[str, Any]]]
@@ -30,6 +32,12 @@ EMBEDDER_NOTICE = (
     "results) until the real model is applied to this index; run "
     "`brain warmup` then `brain sync`."
 )
+
+#: The plain pass cannot be stopped once it runs, so it starts only with this much time left.
+COUNT_PASS_MIN_SECONDS = 10.0
+COUNT_INCOMPLETE = "the count of hidden notes is not complete"
+SHARED_PLACES = "hidden notes can take places in this list"
+_UNCOUNTED = ("The count of hidden notes did not finish, so a decision can exist above your level. ")
 
 # One signal, worded for each surface: a hint must name verbs its reader has.
 _FRESHNESS_HINTS = {
@@ -57,28 +65,127 @@ class Ranked(NamedTuple):
     trace: Any | None
     fanout: dict[str, Any] | None
     deadline: dict[str, Any] | None
+    warning: str | None = None  # for ``gate_search``: what the list or its count lacks
+
+
+def _within_limit(core: Any, max_tier: str, search: Callable[[], Any]) -> tuple[Any, Any] | None:
+    """``(what search gave, the limit)`` inside the limit of the reader, or None if it cannot run.
+
+    A running server keeps the old file open after a rebuild: open the new one, once."""
+    for attempt in (1, 2):
+        try:
+            with reader_scope.limited(core, max_tier):
+                scope = reader_scope.current()
+                found = search()
+            return found, scope
+        except reader_scope.IndexRebuiltError:
+            if attempt == 2 or not reader_scope.reopen(core.index):
+                return None
+        except (reader_scope.ReaderScopeError, sqlite3.Error):
+            return None
+    return None
+
+
+def two_passes(
+    core: Any, max_tier: str | None, search: Callable[[], Any], count: Callable[[], tuple[Any, bool]],
+) -> tuple[Any, Any, str | None]:
+    """``(what search gave, what count gave, warning)`` for a reader of ``max_tier``.
+
+    ``search`` runs inside the limit, so hidden notes take no place in its answer.
+    ``count`` runs after it without the limit, only to say what is hidden, and
+    returns ``(value, complete)``; it can never cost the answer. A full reader, or a
+    limit that cannot run, gets ``search`` without a limit and no count."""
+    limited = None if max_tier in (None, cls.TIERS[-1]) else _within_limit(core, str(max_tier), search)
+    if limited is None:
+        with folding_for(max_tier):
+            return search(), None, None if max_tier in (None, cls.TIERS[-1]) else SHARED_PLACES
+    reader_scope.forget(core.index)  # the count and the exact-name check read the names again
+    left = search_deadline.remaining()
+    if left is not None and left < COUNT_PASS_MIN_SECONDS:
+        return limited[0], None, COUNT_INCOMPLETE
+    try:
+        with folding_for(max_tier):
+            counted, complete = count()
+    except Exception:  # noqa: BLE001 — a failed count must never cost the results; the reply says so
+        counted, complete = None, False
+    if not reader_scope.still_holds(limited[1]):  # a note can have a higher level now
+        if reader_scope.rebuilt(core.index):  # the open file is the old one
+            reader_scope.reopen(core.index)
+        with folding_for(max_tier):
+            return search(), None, SHARED_PLACES
+    return limited[0], counted, None if complete else COUNT_INCOMPLETE
+
+
+def _one_pass(
+    core: Any, query: str, queries: list[str], *, want_trace: bool,
+    rerank_fused: bool | None, **ranking: Any,
+) -> tuple[Rows, Any | None, dict[str, Any] | None]:
+    trace = fanout = None
+    if len(queries) > 1:
+        found, fanout = core.search_multi(
+            queries, rerank_fused=rerank_fused, return_trace=True, **ranking,
+        )
+    elif want_trace:
+        found, trace = core.hybrid_search_with_trace(query, **ranking)
+    else:
+        found = core.hybrid_search(query, **ranking)
+    return [hit.to_dict() for hit in found], trace, fanout
+
+
+def _permitted(core: Any, rows: Rows, max_tier: str | None) -> list[bool]:
+    """For each row: may the reader see it? With the levels that the gate will use."""
+    if max_tier is None:
+        return [True] * len(rows)
+    allowed = cls.ClassificationFilter(max_tier=max_tier)
+    raised = core._core_retrieval_svc._raise_row_tiers(rows)
+    return [allowed.allows(row.get("classification")) for row in raised]
+
+
+def _hidden_rows(
+    core: Any, query: str, queries: list[str], max_tier: str | None, **ranking: Any,
+) -> tuple[Rows, bool]:
+    """The hidden rows of today's search, without the second ranking model."""
+    rows, _trace, fanout = _one_pass(
+        core, query, queries, want_trace=False, rerank_fused=False, **{**ranking, "rerank": False})
+    hidden = [row for row, seen in zip(rows, _permitted(core, rows, max_tier)) if not seen]
+    return hidden[:ranking.get("k", 10)], not (fanout or {}).get("dropped", {}).get("deadline")
+
+
+def rank_passes(
+    core: Any, query: str, queries: list[str], *, want_trace: bool, max_tier: str | None,
+    rerank_fused: bool | None = None, deadline: Any = None, **ranking: Any,
+) -> Ranked:
+    """``rank`` without a deadline of its own, for a replay.
+
+    A limited reader gets the rows of the limited search and, after them, the hidden
+    rows of the plain one: the caller's gate removes and counts these."""
+    def search() -> Ranked:
+        found = _one_pass(
+            core, query, queries, want_trace=want_trace, rerank_fused=rerank_fused, **ranking)
+        return Ranked(*found, search_deadline.hit_report(deadline))  # before the count can hit it
+
+    k = ranking.get("k", 10)
+    ranked, hidden, warning = two_passes(
+        core, max_tier, search, lambda: _hidden_rows(core, query, queries, max_tier, **ranking))
+    if hidden is not None:  # a level can rise after the check: then say so, and count at most k
+        lost = _permitted(core, ranked.hits, max_tier).count(False)
+        if lost:
+            hidden, warning = hidden[:max(0, k - lost)], SHARED_PLACES
+    return ranked._replace(hits=ranked.hits + (hidden or []), warning=warning)
 
 
 def rank(
-    core: Any, query: str, queries: list[str], *, want_trace: bool,
+    core: Any, query: str, queries: list[str], *, want_trace: bool, max_tier: str | None,
     rerank_fused: bool | None = None, **ranking: Any,
 ) -> Ranked:
     """Run one search, or the fan-out when there are 2+ ``queries``, under one deadline.
 
     RET-05: a caller's original query is variant 0; identity and create-safety
     guarantees stay anchored to it."""
-    trace = fanout = None
     with search_deadline.started() as deadline:
-        if len(queries) > 1:
-            found, fanout = core.search_multi(
-                queries, rerank_fused=rerank_fused, return_trace=True, **ranking,
-            )
-        elif want_trace:
-            found, trace = core.hybrid_search_with_trace(query, **ranking)
-        else:
-            found = core.hybrid_search(query, **ranking)
-    hits = [hit.to_dict() for hit in found]
-    return Ranked(hits, trace, fanout, search_deadline.hit_report(deadline))
+        return rank_passes(
+            core, query, queries, want_trace=want_trace, max_tier=max_tier,
+            rerank_fused=rerank_fused, deadline=deadline, **ranking)
 
 
 def embedder_notice(core: Any) -> str | None:
@@ -107,14 +214,25 @@ def freshness_block(
     return fresh or None
 
 
+def _gated(
+    hits: Rows, max_tier: str, gate: Gate, warning: str | None,
+) -> tuple[Rows, dict[str, Any]]:
+    """The one gate call of a search, with the warning of ``two_passes`` in its report."""
+    rows, report = gate(hits, max_tier)
+    if warning:
+        report["warnings"] = [*report.get("warnings", []), warning]
+    return rows, report
+
+
 def gate_search(
     core: Any, query: str, hits: Rows, *, max_tier: str, gate: Gate, surface: str,
+    warning: str | None = None,
 ) -> tuple[Rows, dict[str, Any], set[str], dict[str, Any] | None]:
     """Return ``(rows, egress report, redacted ids, freshness)`` for ranked hits.
 
     ADR-0008: the create/no-create conclusion is finalized after the gate, so a
     withheld collision can only yield the conservative ``unknown``."""
-    rows, report = gate(hits, max_tier)
+    rows, report = _gated(hits, max_tier, gate, warning)
     redacted_ids = core.annotate_create_safety(query, rows, max_tier)
     return rows, report, redacted_ids, freshness_block(core, rows, max_tier, surface)
 
@@ -186,16 +304,46 @@ def capture_search(
     )
 
 
+def _hidden_layers(
+    core: Any, query: str, k: int, variants: list[str] | None, max_tier: str,
+) -> tuple[dict[str, Rows], bool]:
+    """The hidden rows of today's sweep, without the second ranking model and the tensions."""
+    decisions, sources, _retired, fanout = core._core_retrieval_svc._dossier_layers(
+        query, k=k, variants=variants, rerank_fused=False)
+    hidden = {
+        layer: [row for row, seen in zip(rows, _permitted(core, rows, max_tier)) if not seen]
+        for layer, rows in (("decisions", decisions), ("sources", sources))
+    }
+    return hidden, not (fanout or {}).get("dropped", {}).get("deadline")
+
+
 def collect_dossier(
-    core: Any, query: str, *, k: int, variants: list[str] | None, compare_ids: Any,
+    core: Any, query: str, *, k: int, variants: list[str] | None, compare_ids: Any, max_tier: str,
 ) -> dict[str, Any]:
-    """The UNGATED dossier sweep; ``answer_dossier`` gates it."""
-    try:
-        return core.dossier(
-            query, k=k, grade_support=False, variants=variants or None, compare_ids=compare_ids,
-        )
-    except TypeError:
-        return core.dossier(query, k=k)
+    """The UNGATED dossier sweep; ``answer_dossier`` gates it.
+
+    A limited reader gets the rows of the limited sweep and, after them, the hidden
+    rows of the plain one: the gate removes and counts these."""
+    def sweep() -> dict[str, Any]:
+        try:
+            return core.dossier(
+                query, k=k, grade_support=False, variants=variants or None, compare_ids=compare_ids,
+            )
+        except TypeError:
+            if max_tier != cls.TIERS[-1]:
+                raise
+            return core.dossier(query, k=k)
+
+    raw, hidden, warning = two_passes(
+        core, max_tier, sweep, lambda: _hidden_layers(core, query, k, variants, max_tier))
+    if hidden is not None:
+        if all(all(_permitted(core, raw[layer], max_tier)) for layer in hidden):
+            raw = {**raw, **{layer: raw[layer] + rows for layer, rows in hidden.items()}}
+        else:  # a level rose after the check
+            with folding_for(max_tier):
+                raw, warning = sweep(), SHARED_PLACES
+    note = {"_count_note": _UNCOUNTED} if warning == COUNT_INCOMPLETE else {}
+    return {**raw, "_egress_warning": warning, **note} if warning else raw
 
 
 def answer_dossier(
@@ -268,16 +416,31 @@ def diagnose(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Trace one target through the production search: ``(diagnosis, reply)``.
 
-    The search runs unchanged first; the target is inspected only afterwards.
+    The search runs unchanged first; the target is inspected only afterwards, inside
+    the same limit, so its ranks are those of the list that this reader got.
     A withheld target's reply holds the sentinel and the aggregate gate count,
     never the query."""
-    trace_hits, trace = core.hybrid_search_with_trace(query, **ranking)
-    rows, report = gate([hit.to_dict() for hit in trace_hits], max_tier)
-    core.annotate_create_safety(query, rows, max_tier)
-    final_ranks = {row["id"]: rank_ for rank_, row in enumerate(rows, start=1)}
-    diagnosis = core.diagnose_target(
-        query, target, max_tier=max_tier, trace=trace, final_rank=final_ranks.get(target),
-    )
+    def search() -> tuple[Rows, dict[str, Any], Any]:
+        rows, trace, _fanout = _one_pass(
+            core, query, [query], want_trace=True, rerank_fused=None, **ranking)
+        seen = [row["id"] for row, may in zip(rows, _permitted(core, rows, max_tier)) if may]
+        final_rank = seen.index(target) + 1 if target in seen else None
+        return rows, core.diagnose_target(
+            query, target, max_tier=max_tier, trace=trace, final_rank=final_rank), trace
+
+    floored = core._core_retrieval_svc._floored_ids
+    for _attempt in (1, 2):  # a level can rise while the hidden notes are counted
+        (rows, diagnosis, trace), hidden, warning = two_passes(
+            core, max_tier, search, lambda: _hidden_rows(core, query, [query], max_tier, **ranking))
+        lost = 0 if hidden is None else _permitted(core, rows, max_tier).count(False)
+        if not lost and (hidden is None or target not in floored(max_tier)):
+            break
+    if lost:  # again: say so, and count at most k
+        hidden, warning = hidden[:max(0, ranking.get("k", 10) - lost)], SHARED_PLACES
+    _rows, report = _gated(rows + (hidden or []), max_tier, gate, warning)
+    # Last, whatever ran before: a target raised in between is answered as any hidden note.
+    if diagnosis.get("verdict") != "withheld" and target in floored(max_tier):
+        diagnosis = core.diagnose_target(query, target, max_tier=max_tier, trace=trace, final_rank=None)
     reply = {**diagnosis, "egress": report}
     if diagnosis.get("verdict") != "withheld":
         reply = {"query": query, **reply}

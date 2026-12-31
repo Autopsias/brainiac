@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import config
+from ..notes import sha256_file
 from ..runtime import backup as _backup
 from ..runtime import backup_enrollment as _state
 from . import backup as _sched
@@ -122,7 +123,7 @@ def _vault_snapshot(vault: Path, audit_log: Path | None) -> dict[str, str]:
         for path in sorted(root.rglob("*.md")):
             if path.is_file() and not path.is_symlink():
                 rel = path.relative_to(vault).as_posix()
-                snap[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+                snap[rel] = sha256_file(path)
     if audit_log is not None and Path(audit_log).is_file():
         snap["__audit_log__"] = hashlib.sha256(Path(audit_log).read_bytes()).hexdigest()
     return snap
@@ -263,7 +264,7 @@ def verify_restore_drill(
         sample_sha = hashlib.sha256(sample_bytes).hexdigest()
         source_sample = vault / sample_rel
         matches_source = (
-            hashlib.sha256(source_sample.read_bytes()).hexdigest() == sample_sha
+            sha256_file(source_sample) == sample_sha
             if source_sample.is_file()
             else None
         )

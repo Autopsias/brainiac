@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Callable
 
 
@@ -81,6 +82,28 @@ def _supersession_groups(rows: dict[int, dict[str, Any]]) -> list[list[int]]:
     return list(groups.values())
 
 
+def _raise_hidden_copies(index: Any, rows: dict[int, dict[str, Any]]) -> None:
+    """Give each row that a tier conflict hides from this reader its raised level,
+    which the index can lack until the next sync: a hidden copy must not fold with a
+    readable one. No other row changes, so a reader of both copies keeps the fold. The
+    store sits beside the host index; a VM snapshot has none and is already raised."""
+    from .. import classification as cls
+    from ..retrieval import fold_level
+    from ..runtime.tier_conflicts import effective_conflict_policy_from_dir, floor_for_note
+
+    level = fold_level.current()
+    if level is None or level == cls.TIERS[-1]:
+        return
+    policy = effective_conflict_policy_from_dir(Path(index.db_path).parent)
+    if not any(policy):
+        return
+    allowed = cls.ClassificationFilter(max_tier=level)
+    for row in rows.values():
+        floor = floor_for_note(row["id"], index._vault_path(row["path"]), row["zone"], *policy)
+        if floor and not allowed.allows(floor) and cls.rank(floor) > cls.rank(row["cls"]):
+            row["cls"] = floor
+
+
 def _metadata_allows_collapse(meta: list[dict[str, Any]], min_body: int) -> bool:
     """Apply the ENF-01 floor before every other family predicate."""
     if min(row["len"] for row in meta) < min_body:
@@ -138,6 +161,19 @@ def _record_identity_groups(
     return collapsed
 
 
+def _readable_groups(groups: list[list[int]], rows: dict[int, dict[str, Any]]) -> list[list[int]]:
+    """A copy the limited reader may not see is no member: it is not folded and not counted."""
+    from .. import classification as cls
+    from ..retrieval import fold_level
+
+    level = fold_level.current()
+    if level is None:
+        return groups
+    allows = cls.ClassificationFilter(max_tier=level).allows
+    seen = [[rid for rid in members if allows(rows[rid]["cls"])] for members in groups]
+    return [members for members in seen if len(members) > 1]
+
+
 def collapse_duplicate_families(
     index: Any,
     lexical: list[int],
@@ -154,9 +190,11 @@ def collapse_duplicate_families(
     if not candidates or not enabled:
         return output
     rows = _linked_candidate_rows(index, candidates)
-    for members in _supersession_groups(rows):
-        if len(members) < 2:
-            continue
+    groups = [members for members in _supersession_groups(rows) if len(members) > 1]
+    if groups:
+        _raise_hidden_copies(index, rows)
+        groups = _readable_groups(groups, rows)
+    for members in groups:
         meta = [rows[rid] for rid in members]
         if not _metadata_allows_collapse(meta, min_body):
             output.declined += 1

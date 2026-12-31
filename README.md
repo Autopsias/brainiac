@@ -60,7 +60,7 @@ Run it, then the `brain init` line above:
 # macOS / Linux
 (
   d="$(mktemp -d)" && trap 'rm -rf "$d"' EXIT &&
-  curl -fsSL https://raw.githubusercontent.com/Autopsias/brainiac/v0.29.1/install.sh -o "$d/install.sh" &&
+  curl -fsSL https://raw.githubusercontent.com/Autopsias/brainiac/v0.30.0/install.sh -o "$d/install.sh" &&
   printf '%s  %s\n' '74347af8ea8684fd49d44688a6bd9d12103e43a61c6bacb60c9a7608254374f2' "$d/install.sh" | (if command -v shasum >/dev/null 2>&1; then shasum -a 256 -c -; else sha256sum -c -; fi) &&
   bash "$d/install.sh"
 )
@@ -72,7 +72,7 @@ $d = Join-Path ([System.IO.Path]::GetTempPath()) ("brainiac-" + [System.Guid]::N
 New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null
 try {
   $f = Join-Path $d 'install.ps1'
-  irm https://raw.githubusercontent.com/Autopsias/brainiac/v0.29.1/install.ps1 -OutFile $f -ErrorAction Stop
+  irm https://raw.githubusercontent.com/Autopsias/brainiac/v0.30.0/install.ps1 -OutFile $f -ErrorAction Stop
   if ((Get-FileHash -Path $f -Algorithm SHA256).Hash.ToLower() -ne '9ea18511c763f58529e6a8fc561fd1d803a413178a3413ad06470f683c00b2ea') { throw 'Checksum mismatch' }
   powershell -ExecutionPolicy Bypass -File $f
   if ($LASTEXITCODE -ne 0) { throw "Installer failed ($LASTEXITCODE)" }
@@ -150,7 +150,7 @@ Every assistant calls the `brain` CLI through its normal shell. No MCP server
 is required. `brain connect --client <name>` wires one client (`claude-code`,
 `claude-desktop`, `codex` or `gemini`), shows the diff and asks before it
 touches a config file. `AGENTS.md` is the conventions file every assistant
-reads; `CLAUDE.md` imports its short core.
+reads; `CLAUDE.md` imports the whole file.
 
 The one exception is the Claude Desktop **Chat tab**, which cannot run a
 command. For that surface, install the `brainiac.mcpb` extension from the

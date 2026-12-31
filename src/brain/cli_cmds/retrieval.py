@@ -120,11 +120,12 @@ def _run_search(args, ctx) -> int:
     core = ctx.core
     notice = gated_read.embedder_notice(core)
     started = time.perf_counter() if querylog.capture_requested(ctx.role) else None
-    hits, trace, fanout, deadline = gated_read.rank(
+    hits, trace, fanout, deadline, warning = gated_read.rank(
         core,
         args.query,
         [args.query] + list(getattr(args, "variant", None) or []),
         want_trace=args.explain or started is not None,
+        max_tier=args.max_tier,
         rerank_fused=args.rerank_fused,
         k=args.k,
         rerank=args.rerank,
@@ -135,6 +136,7 @@ def _run_search(args, ctx) -> int:
     )
     surfaced, report, redacted_ids, freshness = gated_read.gate_search(
         core, args.query, hits, max_tier=args.max_tier, gate=_filter_dicts, surface="cli",
+        warning=warning,
     )
     _annotate_explain(args, trace, surfaced, redacted_ids)
     payload = _search_payload(args, trace, fanout, surfaced, report)
@@ -273,6 +275,8 @@ def _render_outcome(lines: list[str], outcome: dict) -> None:
         lines.append(f"== outcome: {outcome['status']} ({outcome.get('reason', '')}) ==")
         if outcome.get("hint"):
             lines.append(f"  {outcome['hint']}")
+    elif outcome.get("hint"):
+        lines.append(f"-- {outcome['hint']}")
 
 
 def _render_dossier(
@@ -344,6 +348,7 @@ def _run_dossier(args, ctx) -> int:
     try:
         res = gated_read.collect_dossier(
             core, args.query, k=args.k, variants=variants, compare_ids=compare_ids,
+            max_tier=args.max_tier,
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)

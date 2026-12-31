@@ -198,7 +198,8 @@ class ReportingFoldsService(CoreBound):
                 # cross-tier batch stages one proposal from. Both come from
                 # THIS run's `corpus_invariants` metrics — a run without them
                 # converts nothing and the findings banner, unchanged.
-                subjects=remediation_questions.subjects_from_results(run.results),
+                subjects=remediation_questions.subjects_from_results(
+                    run.results, run.date.isoformat()),
                 pairs=remediation_questions.pairs_from_results(run.results))
         except Exception:  # noqa: BLE001 — no router means everything banners
             router = None

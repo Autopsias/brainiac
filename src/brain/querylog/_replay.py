@@ -9,6 +9,7 @@ from typing import Any
 
 from .. import classification as cls
 from .. import config, egress
+from ..retrieval.gated_read import collect_dossier, rank_passes
 from ..retrieval.rerank import RERANK_TOP_DEFAULT
 from . import _status as _querylog_status
 from ._common import (
@@ -43,7 +44,7 @@ def _read_records(path: Path) -> list[dict[str, Any]]:
             finally:
                 if fcntl is not None:
                     fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        lines = raw.decode("utf-8").splitlines()
+        lines = raw.decode("utf-8").split("\n")
     except (OSError, UnicodeDecodeError) as exc:
         raise ReplayDataError(f"cannot read capture log: {type(exc).__name__}") from exc
     records: list[dict[str, Any]] = []
@@ -71,16 +72,16 @@ def _gated_hybrid(core: Any, record: dict[str, Any]) -> tuple[list[dict[str, Any
     # Replay uses the same production trace path as host capture.  The trace
     # remains pre-egress until `projection_from_gated` receives the filtered
     # rows below, so a replay digest cannot resurrect a withheld candidate.
-    trace_hits, trace = core.hybrid_search_with_trace(
-        record["query"], k=record["k"], rerank=bool(rerank.get("requested")),
+    max_tier = str(record.get("max_tier", cls.DEFAULT_MAX_TIER))
+    ranked = rank_passes(
+        core, record["query"], [record["query"]], want_trace=True, max_tier=max_tier,
+        k=record["k"], rerank=bool(rerank.get("requested")),
         rerank_top=top_n or RERANK_TOP_DEFAULT, rrf_k=record["rrf_k"],
     )
-    hits = [hit.to_dict() for hit in trace_hits]
-    max_tier = record.get("max_tier", cls.DEFAULT_MAX_TIER)
-    surfaced, _report = egress.apply_gate(hits, str(max_tier))
-    redacted_ids = core.annotate_create_safety(record["query"], surfaced, str(max_tier))
+    surfaced, _report = egress.apply_gate(ranked.hits, max_tier)
+    redacted_ids = core.annotate_create_safety(record["query"], surfaced, max_tier)
     _top, digest = projection_from_gated(
-        surfaced, trace=trace, redacted_ids=redacted_ids,
+        surfaced, trace=ranked.trace, redacted_ids=redacted_ids,
     )
     return surfaced, digest
 
@@ -88,8 +89,9 @@ def _gated_hybrid(core: Any, record: dict[str, Any]) -> tuple[list[dict[str, Any
 def _gated_dossier(core: Any, record: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     from ..retrieval.decision_support import finalize_dossier
 
-    result = core.dossier(record["query"], k=record["k"], grade_support=False)
     max_tier = str(record.get("max_tier", cls.DEFAULT_MAX_TIER))
+    result = collect_dossier(
+        core, record["query"], k=record["k"], variants=None, compare_ids=None, max_tier=max_tier)
     payload = finalize_dossier(
         core,
         record["query"],

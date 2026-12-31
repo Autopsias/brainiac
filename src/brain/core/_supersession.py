@@ -10,7 +10,7 @@ from ._shared import (
     vault_writer_lock,
 )
 from .._support.core_protocols import CoreBound
-from .._support.regular_file import read_regular_text
+from .._support.regular_file import read_regular_bytes, read_regular_text
 
 
 class SupersessionTransactionService(CoreBound):
@@ -155,6 +155,22 @@ class SupersessionTransactionService(CoreBound):
                     f"supersede {old_id} -> {new_id}: precondition {key!r} "
                     f"drifted (expected {want!r}, found {got!r}) — the pair "
                     "changed after the decision was made; nothing was written")
+    def _sign_reason(self, path: Path, before: str, new: str, reason: str) -> str:
+        """``folds.sign_reason`` for one side of a link: the audit reason, or a
+        refusal when the note changed after its last signature. Both sides are
+        asked before the journal, so a refusal writes nothing."""
+        from ..remediation.folds import sign_reason
+
+        # Bytes, not `read_regular_text`: the chain hashes the file's own line ends.
+        on_disk = read_regular_bytes(path).decode("utf-8")
+        rel = path.relative_to(self._host.vault).as_posix()
+        if on_disk.replace("\r\n", "\n").replace("\r", "\n") != before:
+            raise SupersedePreconditionFailed(
+                f"{rel} changed while it was read — nothing was written, try again")
+        try:
+            return sign_reason(self._host, rel, on_disk, new, reason)
+        except ValueError as exc:
+            raise SupersedePreconditionFailed(str(exc)) from exc
     def _supersede_locked(self, old_id: str, new_id: str, *, reason: str = "",
                           expect: dict[str, Any] | None = None,
                           reindex: bool = True) -> dict[str, Any]:
@@ -221,27 +237,26 @@ class SupersessionTransactionService(CoreBound):
         old_rel = old_path.relative_to(self._host.vault).as_posix()
         new_rel = new_path.relative_to(self._host.vault).as_posix()
 
-        self._host._write_supersede_journal({
-            "op": "supersede", "old_id": old_id, "new_id": new_id,
-            "old_rel": old_rel, "new_rel": new_rel,
-            "old_before": old_before, "new_before": new_before,
-        })
-
         old_after = frontmatter.set_keys(old_before, {
             "superseded_by": new_id, "superseded_date": today, "is_latest_version": False,
         })
         new_after = frontmatter.set_keys(new_before, {
             "previous_version": old_id, "is_latest_version": True,
         })
+        old_reason = self._sign_reason(
+            old_path, old_before, old_after,
+            reason or f"supersede: {old_id} -> {new_id} (retiring {old_id})")
+        new_reason = self._sign_reason(
+            new_path, new_before, new_after,
+            reason or f"supersede: {old_id} -> {new_id} (new head {new_id})")
 
-        old_write = self._host.write_note(
-            old_rel, old_after,
-            reason=reason or f"supersede: {old_id} -> {new_id} (retiring {old_id})",
-        )
-        new_write = self._host.write_note(
-            new_rel, new_after,
-            reason=reason or f"supersede: {old_id} -> {new_id} (new head {new_id})",
-        )
+        self._host._write_supersede_journal({
+            "op": "supersede", "old_id": old_id, "new_id": new_id,
+            "old_rel": old_rel, "new_rel": new_rel,
+            "old_before": old_before, "new_before": new_before,
+        })
+        old_write = self._host.write_note(old_rel, old_after, reason=old_reason)
+        new_write = self._host.write_note(new_rel, new_after, reason=new_reason)
         self._host._clear_supersede_journal()
 
         # reindex=False skips the per-pair full-vault scan for a bulk caller
@@ -353,21 +368,22 @@ class SupersessionTransactionService(CoreBound):
         old_rel = old_path.relative_to(self._host.vault).as_posix()
         new_rel = new_path.relative_to(self._host.vault).as_posix()
 
+        old_after = frontmatter.drop_keys(old_before, self._host.SUPERSESSION_KEYS_OLD)
+        new_after = frontmatter.drop_keys(new_before, back_keys)
+        why = reason or f"unsupersede: broke the {old_id} -> {new_id} link"
+        old_reason = self._sign_reason(old_path, old_before, old_after, f"{why} (restoring {old_id})")
+        new_reason = (self._sign_reason(new_path, new_before, new_after,
+                                        f"{why} (clearing {new_id})")
+                      if reciprocal else "")
+
         self._host._write_supersede_journal({
             "op": "unsupersede", "old_id": old_id, "new_id": new_id,
             "old_rel": old_rel, "new_rel": new_rel,
             "old_before": old_before, "new_before": new_before,
         })
-
-        old_after = frontmatter.drop_keys(old_before, self._host.SUPERSESSION_KEYS_OLD)
-
-        why = reason or f"unsupersede: broke the {old_id} -> {new_id} link"
-        old_write = self._host.write_note(old_rel, old_after, reason=f"{why} (restoring {old_id})")
-        new_write = None
-        if reciprocal:
-            new_write = self._host.write_note(
-                new_rel, frontmatter.drop_keys(new_before, back_keys),
-                reason=f"{why} (clearing {new_id})")
+        old_write = self._host.write_note(old_rel, old_after, reason=old_reason)
+        new_write = (self._host.write_note(new_rel, new_after, reason=new_reason)
+                     if reciprocal else None)
         self._host._clear_supersede_journal()
 
         # reindex=False skips the per-pair full-vault scan for a bulk caller

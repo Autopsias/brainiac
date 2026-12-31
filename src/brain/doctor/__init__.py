@@ -339,6 +339,7 @@ from .health import (  # noqa: E402,F401  (facade re-export)
     check_ingest_capability as check_ingest_capability,
     check_quarantine as check_quarantine,
     check_query_capture as check_query_capture,
+    check_shared_ids as check_shared_ids,
     check_vm_maintain_heartbeat as check_vm_maintain_heartbeat,
 )
 from .plugins import (  # noqa: E402,F401  (facade re-export)
@@ -352,7 +353,6 @@ from .plugins import (  # noqa: E402,F401  (facade re-export)
     OLD_TO_NEW_PLUGIN_NAMES as OLD_TO_NEW_PLUGIN_NAMES,
     PLUGIN_NAMES as PLUGIN_NAMES,
     STALE_NAME_RECOVERY as STALE_NAME_RECOVERY,
-    _CHANNEL_UPGRADE_CMD as _CHANNEL_UPGRADE_CMD,
     _running_engine_version as _running_engine_version,
     _version_tuple as _version_tuple,
     check_dist_compat as check_dist_compat,

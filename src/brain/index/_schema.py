@@ -4,6 +4,7 @@ from __future__ import annotations
 import sqlite3
 
 from .. import config
+from ..retrieval import reader_scope
 from ..retrieval.embed import EmbedderUnavailable
 from ._settings import SCHEMA_VERSION
 from .protocols import HostBound
@@ -153,7 +154,8 @@ class SchemaService(HostBound):
         pre-migration index that predates the write."""
         if not self._host._vault_root_meta_loaded:
             self._host._vault_root_meta = self._host.get_meta("vault_root")
-            self._host._vault_root_meta_loaded = True
+            # None can be a failed read: do not keep it.
+            self._host._vault_root_meta_loaded = self._host._vault_root_meta is not None
         return self._host._vault_root_meta
 
     def _vault_path(self, abs_path: str | None) -> str:
@@ -221,7 +223,8 @@ class SchemaService(HostBound):
     def get_meta(self, k: str) -> str | None:
         try:
             r = self._host.conn.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
+            reader_scope.refuse(exc, "the read of the index settings")
             return None
         return r[0] if r else None
 

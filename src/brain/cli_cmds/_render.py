@@ -11,6 +11,8 @@ def _egress_footer(report: dict) -> str:
     )
     if report.get("hint"):
         line += f"\n-- {report['hint']}"
+    for warning in report.get("warnings") or []:
+        line += f"\n-- {warning}"
     return line
 
 
@@ -239,8 +241,11 @@ def _render_diagnose(diag: dict, report: dict) -> str:
     trace = diag.get("trace", {})
     lines = [f"target: {diag.get('target')}"]
     for name, stage in trace.get("stages", {}).items():
+        rank = stage.get("rank")
+        if stage.get("beyond_nearest"):
+            rank = f"beyond the nearest {stage['beyond_nearest']:,} pieces"
         lines.append(
-            f"  {name}: candidate={stage.get('candidate')} rank={stage.get('rank')} "
+            f"  {name}: candidate={stage.get('candidate')} rank={rank} "
             f"matched={stage.get('matched')} cutoff={stage.get('cutoff')}"
         )
     if trace.get("first_missed_cutoff"):

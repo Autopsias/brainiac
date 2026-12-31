@@ -20,6 +20,7 @@ from .. import config
 from .. import egress
 from .._support.regular_file import read_regular_text
 from ..notes import MACHINE_OUTPUT_DIRS, _scan_exclusion, load_note, sha256_text
+from ..provenance import TRUNCATED_KEY, parse_index_frontmatter
 from . import embed as embed_mod
 from . import rerank as rerank_mod
 from .note_hashes import NoteHashes
@@ -431,7 +432,7 @@ def _vm_snapshot_is_stale(vault_path: Path) -> bool:
         return False
 
 
-def _disk_notes_differ(vault_path: Path, rows: list[tuple[Any, Any]]) -> bool:
+def _disk_notes_differ(vault_path: Path, rows: list[tuple[Any, Any]], kept: dict[str, Any] | None = None) -> bool:
     try:
         disk_paths = _walk_vault_notes(vault_path)
     except OSError:
@@ -456,9 +457,14 @@ def _disk_notes_differ(vault_path: Path, rows: list[tuple[Any, Any]]) -> bool:
         on_disk[rel_key] = p
     if set(indexed_rel) - set(on_disk):
         return True
+    kept_rel = {rel_of.get(p) or _vault_rel_key(p, vault_resolved): r for p, r in (kept or {}).items()}
     hashes = NoteHashes(vault_path, sha256_text)
     try:
         for rel_key, path in on_disk.items():
+            if not indexed_rel.get(rel_key):
+                if _kept_row_differs(vault_path, path, kept_rel.get(rel_key)):
+                    return True
+                continue
             try:
                 digest = hashes.hash(path)
             except OSError:
@@ -468,6 +474,23 @@ def _disk_notes_differ(vault_path: Path, rows: list[tuple[Any, Any]]) -> bool:
         return False
     finally:
         hashes.save({str(p) for p in on_disk.values()})
+
+
+def _kept_row_differs(vault_path: Path, path: Path, row: dict[str, Any] | None) -> bool:
+    """A row with no hash is one where Brainiac kept a stricter level or an older id:
+    compare what the index holds with what the file says now, level, id and hash aside.
+    A change no column shows (a frontmatter comment) is not stale: same content."""
+    try:
+        note = load_note(path, vault_path)
+        if row is None or note is None:
+            return True
+        now = note.to_row()
+        if parse_index_frontmatter(now["frontmatter"]).get(TRUNCATED_KEY):
+            return True
+        skip = {"id", "classification", "content_hash", "path", "zone"}
+        return any(row.get(col) != val for col, val in now.items() if col not in skip)
+    except Exception:  # noqa: BLE001 — a row that cannot be compared counts as changed
+        return True
 
 
 def _index_is_stale(core: Any) -> bool:
@@ -487,9 +510,14 @@ def _index_is_stale(core: Any) -> bool:
         return False
     try:
         rows = conn.execute("SELECT path, content_hash FROM notes").fetchall()
+        kept: dict[str, dict[str, Any]] = {}
+        if any(not h for _, h in rows):
+            cur = conn.execute("SELECT * FROM notes WHERE content_hash = ''")
+            names = [d[0] for d in cur.description]
+            kept = {r["path"]: r for r in (dict(zip(names, v)) for v in cur.fetchall())}
     except Exception:  # noqa: BLE001 — an unreadable index gives no staleness claim
         return False
-    return _disk_notes_differ(vault_path, rows)
+    return _disk_notes_differ(vault_path, rows, kept)
 
 
 def _embedder_problem(core: Any) -> bool:
@@ -521,6 +549,7 @@ def build_dossier_outcome(
     max_tier: str,
     suppress_elevation_hint: bool = False,
     surface: str = "cli",
+    count_note: str = "",
 ) -> dict[str, Any]:
     """Classify the post-egress dossier outcome without naming hidden notes."""
     base: dict[str, Any] = {
@@ -561,30 +590,25 @@ def build_dossier_outcome(
             ),
         }
 
-    if decisions:
-        return {
-            **base,
-            "status": "supported",
-            "reason": "supported_decision_found",
-        }
-
-    if decision_withheld > 0:
-        return {
-            **base,
-            "status": "restricted_access",
-            "reason": "withheld_above_max_tier",
-            "hint": _withheld_decisions_hint(
-                decision_withheld, max_tier,
-                suppress_elevation=suppress_elevation_hint, surface=surface,
-            ),
-        }
+    if decisions or decision_withheld > 0:
+        found = (
+            {"status": "supported", "reason": "supported_decision_found"} if decisions
+            else {"status": "restricted_access", "reason": "withheld_above_max_tier"}
+        )
+        if decision_withheld > 0:  # a found decision does not say that this is the last one
+            found["hint"] = _withheld_decisions_hint(
+                decision_withheld, max_tier, suppress_elevation=suppress_elevation_hint, surface=surface,
+            )
+        elif count_note:
+            found["hint"] = count_note.rstrip()
+        return {**base, **found}
 
     return {
         **base,
         "status": "insufficient_evidence",
         "reason": "no_supported_decision" if unconfirmed else "no_visible_decision",
         "hint": (
-            "No recorded decision clearly answers this question. "
+            f"{count_note}No recorded decision clearly answers this question. "
             "Check unconfirmed_decisions or sources for exploratory leads."
         ),
     }
@@ -597,6 +621,7 @@ def merge_dossier_egress(
     include_hint: bool = False,
     suppress_elevation_hint: bool = False,
     include_casing_warnings: bool = True,
+    warning: str | None = None,
 ) -> dict[str, Any]:
     """Merge egress gate reports across decisions, unconfirmed decisions, and sources."""
     merged: dict[str, Any] = {
@@ -605,11 +630,7 @@ def merge_dossier_egress(
     }
     merged["max_tier"] = reports[0]["max_tier"] if reports else max_tier
     if include_casing_warnings:
-        casing = sorted({
-            warn
-            for r in reports
-            for warn in (r.get("casing_mismatch_warnings") or [])
-        })
+        casing = sorted({w for r in reports for w in (r.get("casing_mismatch_warnings") or [])})
         if casing:
             merged["casing_mismatch_warnings"] = casing
     if (
@@ -622,12 +643,14 @@ def merge_dossier_egress(
             f"{merged['withheld']} note(s) withheld above the "
             f"{max_tier} cap — re-run with a higher --max-tier."
         )
+    if warning:
+        merged["warnings"] = [warning]
     return merged
 
 
 def _surface_reserve(
     payload: dict[str, Any], reports: list[dict[str, Any]], *, max_tier: str,
-    outcome_hint: str,
+    outcome_hint: str, warning: str | None,
 ) -> int:
     """Bytes from this surface's reply to the widest wording of either surface.
 
@@ -635,15 +658,18 @@ def _surface_reserve(
     and measured, never searched for: caller text may hold the same words. It is
     built from this reply alone, so measuring reads no note. The freshness hint is
     left out, because it leaves with its block."""
-    widest = {"egress": merge_dossier_egress(reports, max_tier=max_tier, include_hint=True)}
+    widest = {"egress": merge_dossier_egress(
+        reports, max_tier=max_tier, include_hint=True, warning=warning)}
     variants = payload.get("variants")
     if variants is not None:
         used = variants["used"]
         widest["variants"] = {**variants, "issued": used, "fanout": len(used) > 1}
     outcome = payload.get("outcome") or {}
-    if outcome.get("status") == "restricted_access" and outcome["hint"] != outcome_hint:
+    status = outcome.get("status")
+    if status in {"restricted_access", "supported"} and outcome.get("hint", outcome_hint) != outcome_hint and outcome_hint[:2] != "0 ":
         widest["outcome"] = {**outcome, "hint": outcome_hint}
-        # The summary repeats this hint: as one whole warning and as the next action.
+        # The summary repeats this hint: as one whole warning and, with no decision to
+        # read, as the next action.
         summary = payload["decision_summary"]
         widest["decision_summary"] = {
             **summary,
@@ -651,7 +677,7 @@ def _surface_reserve(
                 outcome_hint if warning == outcome["hint"] else warning
                 for warning in summary["safety_warnings"]
             ],
-            "next_action": outcome_hint,
+            "next_action": outcome_hint if status == "restricted_access" else summary["next_action"],
         }
     return sum(_json_bytes(part) - _json_bytes(payload[key]) for key, part in widest.items())
 
@@ -716,6 +742,7 @@ def finalize_dossier(
         include_hint=include_egress_hint,
         suppress_elevation_hint=suppress_elevation_hint,
         include_casing_warnings=(surface == "mcp"),
+        warning=raw.get("_egress_warning"),
     )
     payload: dict[str, Any] = {
         "query": raw["query"],
@@ -736,6 +763,7 @@ def finalize_dossier(
             max_tier=max_tier,
             suppress_elevation_hint=suppress_elevation_hint,
             surface=surface,
+            count_note=raw.get("_count_note", ""),
         )
     if variants_summary is not None:
         payload["variants"] = variants_summary
@@ -759,7 +787,7 @@ def finalize_dossier(
         _enforce_compact_limit(
             payload, compact_limit_bytes,
             reserve=_surface_reserve(
-                payload, reports, max_tier=max_tier,
+                payload, reports, max_tier=max_tier, warning=raw.get("_egress_warning"),
                 # "cli" words this hint the longest: ``--max-tier``, not ``max_tier``.
                 outcome_hint=_withheld_decisions_hint(
                     decision_withheld, max_tier,

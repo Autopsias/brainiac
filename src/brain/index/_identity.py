@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as _dt
 import os
 import re
+from collections.abc import Collection
 from typing import Any
 
 from .. import classification as cls_mod
@@ -13,6 +14,7 @@ from ..index_stages.search_identity import (
     identity_records,
     title_phrase_candidates,
 )
+from ..retrieval import reader_scope
 from ._settings import (
     EXACT_FULL_CAP,
     EXACT_PARTIAL_CAP,
@@ -141,12 +143,17 @@ class IdentityService(HostBound):
         pattern = self._host._literal_keyword_pattern(query)
         return bool(pattern and self._host._literal_keyword_match_pattern(pattern, title, body))
 
+    @reader_scope.leg("the search for exact names")
     def _exact_leg(self, query: str, rrf_k: int) -> _ExactLeg:
         """Build the bounded alias/title/phrase third RRF list.
 
         Full identity owners are indexed projections; partial title phrases are
         deliberately verified against title token sequences rather than FTS's
         token-OR candidate behavior.
+
+        With a reader limit (``retrieval.reader_scope``) hidden notes leave both
+        lists before the cap. ``owner_rowids`` and the caches stay complete:
+        ADR-0008 needs a hidden owner for ``create_safety: unknown``.
         """
         empty = _ExactLeg([], {}, set(), set(), set(), set(), set(), None, [])
         query_norm = normalize_identity(query)
@@ -166,25 +173,30 @@ class IdentityService(HostBound):
             )
         owner_records = identity_records(self._host, owner_rowids)
         full_sorted = sorted(owner_records, key=lambda rid: self._host._exact_tiebreak(owner_records[rid]))
-        full_ranked = full_sorted[:EXACT_FULL_CAP]
+        full_ranked = reader_scope.permitted(full_sorted)[:EXACT_FULL_CAP]
 
         tiers: dict[int, str] = {}
         for rid in full_ranked:
             # Alias evidence wins over a same-note title match by contract.
             tiers[rid] = "full_alias" if rid in alias_rowids else "full_title"
 
-        partial_records = self._host._title_phrase_match_cache.get(query_norm)
-        if partial_records is None:
-            partial_records = {}
+        phrase_records = self._host._title_phrase_match_cache.get(query_norm)
+        if phrase_records is None:
+            phrase_records = {}
             qtokens = phrase_tokens(query_norm)
             if len(qtokens) >= 2:
                 for record in title_phrase_candidates(self._host, qtokens):
                     rid = int(record["rowid"])
-                    if (rid in owner_rowids
-                            or not self._host._title_phrase_tokens_eligible(qtokens, record["title"])):
-                        continue
-                    partial_records[rid] = record
-            self._host._title_phrase_match_cache[query_norm] = partial_records
+                    if self._host._title_phrase_tokens_eligible(qtokens, record["title"]):
+                        phrase_records[rid] = record
+            # No projection means that its read failed: do not keep the empty answer.
+            if len(qtokens) < 2 or self._host._title_phrase_records_cache is not None:
+                self._host._title_phrase_match_cache[query_norm] = phrase_records
+        # After the cache: a failed owner read or a reader limit must not reach it.
+        partial_records = {
+            rid: phrase_records[rid] for rid in reader_scope.permitted(phrase_records)
+            if rid not in owner_rowids
+        }
         partial_ranked = sorted(
             partial_records, key=lambda rid: self._host._exact_tiebreak(partial_records[rid])
         )[:EXACT_PARTIAL_CAP]
@@ -237,7 +249,22 @@ class IdentityService(HostBound):
             return "probable"
         return "unknown"
 
-    def identity_egress_redacted_ids(self, query: str, max_tier: str) -> set[str]:
+    @staticmethod
+    def _split_owners(
+        records: dict[int, dict[str, Any]], max_tier: str, exclude_ids: Collection[str],
+    ) -> tuple[set[str], bool]:
+        """``(readable owner ids, is any owner hidden)``. ``exclude_ids`` are hidden
+        by a level conflict that the index does not show yet."""
+        allowed = cls_mod.ClassificationFilter(max_tier=max_tier)
+        readable = {
+            record["id"] for record in records.values()
+            if record["id"] not in exclude_ids and allowed.allows(record["classification"])
+        }
+        return readable, any(record["id"] not in readable for record in records.values())
+
+    def identity_egress_redacted_ids(
+        self, query: str, max_tier: str, *, exclude_ids: Collection[str] = (),
+    ) -> set[str]:
         """Return visible full-identity owners whose detail must be redacted.
 
         Exact identity ownership is intentionally calculated before egress.  If
@@ -253,21 +280,12 @@ class IdentityService(HostBound):
         if not owner_rowids:
             return set()
         records = identity_records(self._host, owner_rowids)
-        allowed = cls_mod.ClassificationFilter(max_tier=max_tier)
-        hidden_owner = any(
-            not allowed.allows(record.get("classification", ""))
-            for record in records.values()
-        )
-        if not hidden_owner:
-            return set()
-        return {
-            str(record["id"])
-            for record in records.values()
-            if allowed.allows(record.get("classification", ""))
-        }
+        readable, hidden_owner = self._split_owners(records, max_tier, exclude_ids)
+        return readable if hidden_owner else set()
 
     def annotate_create_safety(
-        self, query: str, surfaced: list[dict[str, Any]], max_tier: str
+        self, query: str, surfaced: list[dict[str, Any]], max_tier: str,
+        *, exclude_ids: Collection[str] = (),
     ) -> set[str]:
         """Apply the post-egress half of ADR-0008 create safety in place.
 
@@ -283,21 +301,10 @@ class IdentityService(HostBound):
         if not owner_rowids:
             return set()
         records = identity_records(self._host, owner_rowids)
-        allowed = cls_mod.ClassificationFilter(max_tier=max_tier)
         owner_by_id = {record["id"]: record for record in records.values()}
-        hidden_owner = any(
-            not allowed.allows(record.get("classification", ""))
-            for record in records.values()
-        )
+        readable, hidden_owner = self._split_owners(records, max_tier, exclude_ids)
         owner_count = len(records)
-        redacted_ids = (
-            {
-                str(record["id"])
-                for record in records.values()
-                if allowed.allows(record.get("classification", ""))
-            }
-            if hidden_owner else set()
-        )
+        redacted_ids = readable if hidden_owner else set()
         for hit in surfaced:
             # Any withheld full owner makes the complete create/no-create
             # conclusion unknowable; do not leak why or how many are hidden.

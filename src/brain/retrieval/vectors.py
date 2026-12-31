@@ -19,10 +19,13 @@ otherwise — the caller's retrieval code is identical either way.
 """
 from __future__ import annotations
 
+import json
 import math
 import sqlite3
 import struct
-from typing import Protocol, Sequence, runtime_checkable
+from typing import Collection, Protocol, Sequence, runtime_checkable
+
+from .reader_scope import ReaderScopeError
 
 
 def pack_vector(vec: Sequence[float]) -> bytes:
@@ -70,9 +73,10 @@ class VectorBackend(Protocol):
     def delete(self, conn: sqlite3.Connection, rowid: int) -> None: ...
     def delete_all(self, conn: sqlite3.Connection) -> None: ...
     def search(
-        self, conn: sqlite3.Connection, query: Sequence[float], k: int
+        self, conn: sqlite3.Connection, query: Sequence[float], k: int,
+        rowids: Collection[int] | None = None,
     ) -> list[tuple[int, float]]:
-        """Return [(rowid, similarity 0..1)] best-first."""
+        """Return [(rowid, similarity 0..1)] best-first; with ``rowids``, only from these."""
 
     def get_vectors(
         self, conn: sqlite3.Connection, rowids: Sequence[int]
@@ -85,6 +89,10 @@ class VectorBackend(Protocol):
 
 class SqliteVecBackend:
     name = "sqlite-vec"
+    #: vec0 refuses a KNN query with a larger ``k`` (sqlite-vec issue 157).
+    max_k = 4096
+    #: An older SQLite runs a KNN query with a rowid limit and gives no rows and no error.
+    min_sqlite_for_rowids = (3, 38, 0)
 
     def __init__(self) -> None:
         import sqlite_vec  # noqa: F401  (import-time check; raises if absent)
@@ -146,7 +154,16 @@ class SqliteVecBackend:
     def delete_all(self, conn: sqlite3.Connection) -> None:
         conn.execute("DELETE FROM vec_index")
 
-    def search(self, conn, query, k):
+    def search(self, conn, query, k, rowids=None):
+        limit, limit_args = "", ()
+        if rowids is not None:
+            if sqlite3.sqlite_version_info < self.min_sqlite_for_rowids:
+                raise ReaderScopeError(
+                    "the reader limit cannot run in the meaning search: it needs SQLite 3.38 "
+                    f"or later, and this is {sqlite3.sqlite_version}"
+                )
+            limit = "AND rowid IN (SELECT value FROM json_each(?)) "
+            limit_args = (json.dumps(list(rowids)),)
         # Express k as an ``AND k = ?`` MATCH constraint, NOT a bound ``LIMIT ?``.
         # Newer sqlite (>=~3.41) pushes a parameterised LIMIT into vec0's query
         # planner so ``ORDER BY distance LIMIT ?`` works, but older builds (e.g.
@@ -155,8 +172,8 @@ class SqliteVecBackend:
         # ``k = ?`` form is sqlite-vec's canonical KNN API and is version-robust.
         rows = conn.execute(
             "SELECT rowid, distance FROM vec_index "
-            "WHERE embedding MATCH ? AND k = ? ORDER BY distance",
-            (pack_vector(query), k),
+            f"WHERE embedding MATCH ? AND k = ? {limit}ORDER BY distance",  # nosec B608 — placeholders only
+            (pack_vector(query), min(k, self.max_k), *limit_args),
         ).fetchall()
         # vec0 default metric is L2; convert to a 0..1 similarity for a uniform
         # contract with the brute-force backend.
@@ -203,10 +220,12 @@ class BruteForceBackend:
     def delete_all(self, conn: sqlite3.Connection) -> None:
         conn.execute("DELETE FROM vec_blob")
 
-    def search(self, conn, query, k):
+    def search(self, conn, query, k, rowids=None):
+        allowed = None if rowids is None else frozenset(rowids)
         scored = [
             (int(rowid), cosine(query, unpack_vector(blob)))
             for rowid, blob in conn.execute("SELECT rowid, embedding FROM vec_blob")
+            if allowed is None or int(rowid) in allowed
         ]
         scored.sort(key=lambda t: t[1], reverse=True)
         return scored[:k]

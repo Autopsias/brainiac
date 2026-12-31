@@ -27,17 +27,6 @@ from . import pipeline_common as common
 
 RECEIPT_SCHEMA_VERSION = 1
 RECEIPT_ID_PREFIX = "rcpt_"
-
-RECEIPT_STATUSES: tuple[str, ...] = (
-    "received",
-    "processing",
-    "indexed",
-    "duplicate",
-    "quarantined",
-    "awaiting_review",
-    "skipped",
-    "failed",
-)
 TERMINAL_STATUSES: frozenset[str] = frozenset({
     "indexed",
     "duplicate",
@@ -339,7 +328,7 @@ def store_lock(vault: Path) -> Generator[Path]:
 def _load_raw(sdir: Path) -> dict[str, dict[str, Any]]:
     path = sdir / _STORE_FILENAME
     try:
-        raw_text = path.read_text(encoding="utf-8")
+        raw_text = read_regular_text(path)
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeDecodeError) as exc:
@@ -655,7 +644,7 @@ def _tiers_from_live_index(vault: Path, note_id: str, *, core: Any = None) -> li
 
 def _live_note_classification(vault: Path, note_id: str, *, core: Any = None) -> str | None:
     from .. import frontmatter as fm
-
+    from ..index_stages.floors import raw_note_conflict_tiers
     candidates: list[str] = []
     note_path = Path(vault) / "raw" / f"{note_id}.md"
     if note_path.is_file():
@@ -670,10 +659,9 @@ def _live_note_classification(vault: Path, note_id: str, *, core: Any = None) ->
     idx_tiers = _tiers_from_live_index(vault, note_id, core=core)
     if idx_tiers is None:
         return None
-    candidates.extend(idx_tiers)
-    if not candidates:
-        return None
-    return max(candidates, key=cls.rank)
+    if candidates := candidates + idx_tiers:
+        candidates += raw_note_conflict_tiers(vault, note_id)
+    return max(candidates, key=cls.rank, default=None)
 
 
 def is_receipt_accessible(

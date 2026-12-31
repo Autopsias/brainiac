@@ -493,5 +493,5 @@ def publish_summary(vault: Path, workspace: Path | None = None) -> None:
             continue
         dest = dest_dir / filename
         tmp = atomic_temp_path(dest)
-        tmp.write_bytes(src.read_bytes())
+        tmp.write_bytes(read_regular_bytes(src))
         os.replace(tmp, dest)

@@ -60,7 +60,7 @@ def _load_template() -> str:
     if root is not None:
         path = root / "assets" / "graph-explorer-template.html"
         if path.is_file():
-            return path.read_text(encoding="utf-8")
+            return read_regular_text(path)
     raise FileNotFoundError(
         "graph-explorer-template.html not found in the packaged assets or repo checkout"
     )

@@ -1,9 +1,12 @@
 """Liveness and invariant doctor checks (embedder, heartbeat, drift, capture)."""
 from __future__ import annotations
 
+import contextlib
+import sqlite3
 from pathlib import Path
 from typing import Any, Optional
 
+from .. import config as _config
 from ._common import (
     CURRENT as CURRENT,
     NOT_DETECTABLE as NOT_DETECTABLE,
@@ -287,6 +290,7 @@ _RECOVERABLE_BUCKETS = {
     "office_encrypted": "encrypted Office file — the vault cannot read it; "
                         "keep the original where it came from (save an "
                         "unlocked copy to ingest it)",
+    "python_too_old_for_images": "needs Brainiac on Python 3.11 or later",
 }
 
 
@@ -298,7 +302,7 @@ def check_ingest_capability() -> dict:
     row makes the capability visible BEFORE anything is dropped, on a new
     vault as much as an old one."""
     from ..ingest.handlers import capability_report
-    from ..ingest.handlers.base import ocr_lang
+    from ..ingest.handlers.base import PYTHON_TOO_OLD_FOR_IMAGES, ocr_lang
 
     surface = "Ingestion capability (handlers + local OCR)"
     try:
@@ -314,6 +318,11 @@ def check_ingest_capability() -> dict:
                     "files of those types will be quarantined, not ingested",
                     remediation=f"pip install {' '.join(missing)}  # into the engine's venv",
                     raw=raw)
+    if PYTHON_TOO_OLD_FOR_IMAGES:  # not gating, for the reason given below
+        return _row(surface, UNMANAGED,
+                    "Python 3.10: pictures, PowerPoint files and scanned PDFs are refused, "
+                    "because the image library has known security faults there",
+                    remediation="reinstall Brainiac with Python 3.11 or later", raw=raw)
     if lang is None:
         # Reported on every run, never silent — but NOT gating. OCR is an
         # optional LOCAL engine, so a host without it is unconfigured, not
@@ -392,6 +401,27 @@ def check_quarantine(vault: Path) -> dict:
                 f"{total} dropped file(s) never reached the vault — {parts}",
                 remediation="; ".join([*hints, *fixes]) + "; confirm with `brain doctor`",
                 raw=raw)
+
+
+def check_shared_ids(vault: Path) -> dict | None:
+    """Files that the last ``sync`` left out of the search because another file
+    has their id. The index holds only their number; no row when it is 0 or the
+    index cannot be read (other rows report a broken index)."""
+    from ..index_stages.shared_ids import COUNT_KEY
+
+    try:
+        uri = _config.index_path(vault).resolve().as_uri() + "?mode=ro"
+        with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
+            found = conn.execute("SELECT v FROM meta WHERE k=?", (COUNT_KEY,)).fetchone()
+        count = int(found[0]) if found else 0
+    except (OSError, ValueError, sqlite3.Error):
+        return None
+    if not count:
+        return None
+    return _row("Files with a shared id", WARN,
+                f"{count} file(s) are not in the search, because another file has "
+                "the same id. `brain sync` names the files",
+                remediation="brain sync   # names the files and says what to change")
 
 
 def check_query_capture(vault: Path) -> dict:

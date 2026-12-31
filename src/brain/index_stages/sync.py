@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from ..notes import Note, scan_vault
 from ..runtime.progress import ProgressReporter
+from .live_rows import _LiveRows
+from .shared_ids import report_unlisted
 
 if TYPE_CHECKING:
     from ..index.protocols import IndexHost
@@ -260,21 +262,6 @@ def _delete_stale_notes(
     return deleted
 
 
-def _chain_key(path: str, vault: Path) -> str:
-    """The audit chain's vault-RELATIVE spelling of an on-disk path key.
-
-    The chain and the drift dispositions record paths relative to the vault;
-    sync's on_disk keys and the index's ``notes.path`` are scanner-resolved
-    absolute paths — and "resolved" can differ between the two legs on a
-    symlinked prefix (macOS ``/var`` vs ``/private/var``). Both sides resolved,
-    one subtraction: the identity the triage flow (verify-audit, dispositions)
-    already uses."""
-    try:
-        return Path(path).resolve().relative_to(Path(vault).resolve()).as_posix()
-    except (ValueError, OSError):
-        return path
-
-
 def _refused_downgrade(
     path: str,
     note: Note,
@@ -386,90 +373,9 @@ def _refusal_record(
     }
 
 
-class _LiveRows:
-    """Live rowid <-> (path, id, normalized tier) view kept in sync during upsert."""
-
-    def __init__(self, index: IndexHost) -> None:
-        from ..classification import normalize
-
-        self._index = index
-        self.rowid_to_id: dict[int, str] = {}
-        self.rowid_to_path: dict[int, str] = {}
-        self.rowid_to_tier: dict[int, str] = {}
-        self.id_to_rowids: dict[str, set[int]] = {}
-        self.path_to_rowid: dict[str, int] = {}
-        self.path_to_id: dict[str, str] = {}
-        max_rowid = 0
-        for row in index.conn.execute(
-            "SELECT rowid, id, path, classification FROM notes"
-        ).fetchall():
-            rid = int(row[0])
-            nid = str(row[1] or "")
-            path = str(row[2] or "")
-            tier = normalize(row[3] or "")
-            if rid > max_rowid:
-                max_rowid = rid
-            self.rowid_to_id[rid] = nid
-            self.rowid_to_path[rid] = path
-            self.rowid_to_tier[rid] = tier
-            self.id_to_rowids.setdefault(nid, set()).add(rid)
-            if path:
-                self.path_to_rowid[path] = rid
-                self.path_to_id[path] = nid
-        self._next_rowid = max(max_rowid + 1, int(index._next_rowid("notes")))
-
-    def alloc_rowid(self) -> int:
-        rid = self._next_rowid
-        self._next_rowid += 1
-        return rid
-
-    def drop_rowid(self, rid: int) -> None:
-        if rid not in self.rowid_to_id:
-            return
-        self._index._delete_note(rid)
-        old_id = self.rowid_to_id.pop(rid)
-        old_path = self.rowid_to_path.pop(rid, "")
-        self.rowid_to_tier.pop(rid, None)
-        if old_path and self.path_to_rowid.get(old_path) == rid:
-            del self.path_to_rowid[old_path]
-        bucket = self.id_to_rowids.get(old_id)
-        if bucket is not None:
-            bucket.discard(rid)
-            if not bucket:
-                del self.id_to_rowids[old_id]
-
-    def drop_path(self, path: str) -> int | None:
-        rid = self.path_to_rowid.get(path)
-        if rid is None:
-            return None
-        self.drop_rowid(rid)
-        return rid
-
-    def drop_id(self, note_id: str) -> None:
-        for rid in list(self.id_to_rowids.get(note_id, ())):
-            self.drop_rowid(rid)
-
-    def record(self, rid: int, path: str, note_id: str, tier: str) -> None:
-        from ..classification import normalize
-
-        self.rowid_to_id[rid] = note_id
-        self.rowid_to_path[rid] = path
-        self.rowid_to_tier[rid] = normalize(tier)
-        self.path_to_rowid[path] = rid
-        self.id_to_rowids.setdefault(note_id, set()).add(rid)
-
-    def has_floor(self, note_id: str, floor_tier: str) -> bool:
-        from ..classification import rank
-
-        floor_rank = rank(floor_tier)
-        return any(
-            rank(self.rowid_to_tier.get(rid, "")) >= floor_rank
-            for rid in self.id_to_rowids.get(note_id, ())
-        )
-
-
 from .floors import (  # noqa: F401
     _FLOOR_TABLE_DDL,
+    _chain_key,
     _strictest_tier,
     classification_floors_ledger_path,
     load_classification_floors,
@@ -668,13 +574,9 @@ def _upsert_notes(
     floor_by_path: dict[str, str] | None = None,
     old_path_to_id: dict[str, str] | None = None,
 ) -> tuple[int, int, int, list[dict]]:
-    if floor_by_id is None or floor_by_path is None:
-        loaded_id, loaded_path = load_classification_floors(index.conn)
-        floor_by_id = dict(loaded_id) if floor_by_id is None else dict(floor_by_id)
-        floor_by_path = dict(loaded_path) if floor_by_path is None else dict(floor_by_path)
-    else:
-        floor_by_id = dict(floor_by_id)
-        floor_by_path = dict(floor_by_path)
+    loaded = load_classification_floors(index.conn) if None in (floor_by_id, floor_by_path) else ({}, {})
+    floor_by_id = dict(loaded[0] if floor_by_id is None else floor_by_id)
+    floor_by_path = dict(loaded[1] if floor_by_path is None else floor_by_path)
     seeded_path_to_id = _seed_floors_from_notes(index, vault, floor_by_id, floor_by_path)
     if old_path_to_id is None:
         old_path_to_id = seeded_path_to_id
@@ -694,7 +596,10 @@ def _upsert_notes(
         signed_hashes=signed_hashes, dispositions=dispositions,
     )
 
-    live = _LiveRows(index)
+    live, changed = _LiveRows(index), {path for path, _note in candidates}
+    def audited(path: str, note: Note) -> bool:
+        return _bytes_are_audited(
+            note, _chain_key(path, vault), signed_hashes=signed_hashes, dispositions=dispositions)
     reporter = ProgressReporter("sync", len(on_disk), json_mode=json_mode)
     chunk_rowid = index._next_rowid("chunks")
     added = updated = unchanged = 0
@@ -708,7 +613,9 @@ def _upsert_notes(
             refused.append({k: v for k, v in rec.items() if not k.startswith("_")})
             reporter.update(number)
             continue
-        if path not in local_indexed:
+        if path in changed and live.id_is_held(path, note, on_disk, audited):
+            live.drop_path(path)  # its old id is gone from the file; `report_unlisted` names it
+        elif path not in local_indexed:
             live.drop_id(note.id)
             note_rowid = live.alloc_rowid()
             chunk_rowid = index._insert_note(note, note_rowid, chunk_rowid)
@@ -856,7 +763,7 @@ def _do_sync(
     vault: Path,
     signed_hashes: dict[str, str] | None = None,
     dispositions: dict[str, dict] | None = None,
-) -> tuple[dict[str, int], list[dict]]:
+) -> tuple[dict[str, int], list[dict], dict[str, list[dict]]]:
     """Run every mutation stage inside one CC-01 transaction."""
     from ..runtime.tier_conflicts import recover_conflict_journal
 
@@ -884,13 +791,14 @@ def _do_sync(
         floor_by_id=floor_by_id, floor_by_path=floor_by_path,
         old_path_to_id=old_path_to_id,
     )
+    unlisted = report_unlisted(index, on_disk, refused, vault=vault)
     _project_concealment(index, on_disk)
     _commit_vault_fingerprint(index, vault)
     index.conn.commit()
     save_classification_floors_ledger(
         index.db_path, *load_classification_floors(index.conn)
     )
-    return counts.as_dict(), refused
+    return counts.as_dict(), refused, unlisted
 
 
 def sync_index(
@@ -912,13 +820,13 @@ def sync_index(
         return fallback
     on_disk, indexed, scan_stats = _scan_sync_inputs(index, vault)
 
-    def reconcile() -> tuple[dict[str, int], list[dict]]:
+    def reconcile() -> tuple[dict[str, int], list[dict], dict[str, list[dict]]]:
         return _do_sync(
             index, on_disk, indexed, json_mode=json_mode, vault=vault,
             signed_hashes=signed_hashes, dispositions=dispositions,
         )
 
-    counts, refused = retry(reconcile, conn=index.conn)
+    counts, refused, unlisted = retry(reconcile, conn=index.conn)
     total_chunks = int(index.conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0])
     return {
         "mode": "incremental",
@@ -936,4 +844,5 @@ def sync_index(
         # VULN-3387: out-of-band classification downgrades the audit chain
         # (and no disposition) does not explain — refused, index unchanged.
         "refused_downgrades": refused,
+        **unlisted,  # TRUE-02: the files that are not in the search, by name
     }

@@ -355,8 +355,9 @@ def _hold_low_twin(core: Any, existing: str, row: dict[str, Any]) -> dict[str, A
         data = archived[0]
     drain = SimpleNamespace(vault=vault, manifest=files.load_manifest(vault))
     held = apply_duplicate_tier_conflicts(
-        SimpleNamespace(drain=drain, claimed=source, orig_name=row["name"], original_sha=row["sha"], original_bytes=data),
-        existing, floors=floors, index=core.index, admit_unseen=False)
+        SimpleNamespace(  # ty: ignore[invalid-argument-type]  # only the fields of a ClaimRecord that the hold reads
+            drain=drain, claimed=source, orig_name=row["name"], original_sha=row["sha"], original_bytes=data),
+        existing, floors=floors, index=core.index)
     return {**out, "nested_propagation_error": held.propagation_error} if held.propagation_error else out
 
 

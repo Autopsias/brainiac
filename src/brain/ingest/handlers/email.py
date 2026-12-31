@@ -14,9 +14,10 @@ import email.policy
 import email.utils
 import html.parser
 import re
+import unicodedata
 from email.message import EmailMessage, Message
 from pathlib import Path
-from typing import Any, Optional, cast
+from typing import Any, Iterator, Optional, cast
 
 from ...security import concealment
 from .base import ExtractResult, Handler, density_gate, strip_control_chars
@@ -28,6 +29,8 @@ MAX_ATTACHMENTS = 50
 MAX_ATTACHMENT_TOTAL_BYTES = 200 * 1024 * 1024  # matches pipeline.MAX_INGEST_BYTES
 
 _EM_DASH = "—"
+_EMAIL_TYPES = ("message/rfc822", "message/global")
+_AS_WRITTEN = email.policy.default.clone(refold_source="none")
 
 
 class _HtmlStripper(html.parser.HTMLParser):
@@ -38,11 +41,11 @@ class _HtmlStripper(html.parser.HTMLParser):
               "blockquote", "pre", "hr"}
     # Only skip tags that ALWAYS emit a closing tag. A tag that can go unclosed
     # latches `_skip` at >0 and swallows the rest of the message:
-    #   * VOID elements (meta, link, br, hr, img) never fire handle_endtag at all
+    #   * VOID elements (meta, link, br, hr, img, embed) never fire handle_endtag at all
     #     — `<meta charset>` mail used to extract to the empty string;
     #   * `head` has an OPTIONAL end tag, so `<head><meta><body>` swallowed it too.
     # This is the set handlers/html.py already proved out; keep the two in step.
-    _SKIP = {"script", "style", "noscript", "svg", "canvas", "iframe", "object", "embed"}
+    _SKIP = {"script", "style", "noscript", "svg", "canvas", "iframe", "object"}
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -127,6 +130,12 @@ def _conversation_id(msg: "email.message.Message") -> Optional[str]:
     return strip_control_chars(mid) if mid else None
 
 
+def _has_visible(text: str) -> bool:
+    """A letter, number, sign or symbol. ``str.strip`` keeps U+200B and the blank letters."""
+    return any(unicodedata.category(ch)[0] in "LNPS" and ch not in "\u115f\u1160\u2800\u3164\uffa0"
+               for ch in text)
+
+
 def _extract_body(
     msg: EmailMessage, seen: Any = None,
 ) -> tuple[str, list[str], list[dict[str, Any]] | None, str]:
@@ -156,33 +165,21 @@ def _extract_body(
     # stamped `unknown` rather than `full` (V9, 2026-09-02).
     concealed: list[dict[str, Any]] | None = None
     text_part = html_part = None
-    for part in msg.walk():
-        if part.is_multipart() or part.get_content_disposition() == "attachment":
-            continue
+    for part in _body_parts(msg):
         ctype = part.get_content_type()
         if ctype == "text/plain" and text_part is None:
             text_part = part
         elif ctype == "text/html" and html_part is None:
             html_part = part
 
-    if text_part is not None:
-        try:
-            return (text_part.get_content().strip(), warnings, concealed,
-                    "email:body_plain")
-        except Exception:  # coverage-audit: the same part, decoded by hand; email:body_plain is uncovered regardless  # noqa: BLE001 — decodes the same part by hand
-            payload = cast(bytes, text_part.get_payload(decode=True) or b"")
-            charset = text_part.get_content_charset() or "utf-8"
-            return (payload.decode(charset, errors="replace").strip(),
-                    warnings, concealed, "email:body_plain")
+    plain = _part_text(text_part).strip() if text_part is not None else ""
+    if text_part is not None and (_has_visible(plain) or html_part is None):
+        return plain, warnings, concealed, "email:body_plain"
 
     if html_part is not None:
-        try:
-            raw_html = html_part.get_content()
-        except Exception:  # coverage-audit: the same bytes, decoded by hand, and the walk below reads that same string  # noqa: BLE001 — decodes the same part by hand
-            payload = cast(bytes, html_part.get_payload(decode=True) or b"")
-            charset = html_part.get_content_charset() or "utf-8"
-            raw_html = payload.decode(charset, errors="replace")
-        warnings.append("html_only_fallback: no text/plain part, stripped HTML")
+        raw_html = _part_text(html_part)
+        why = "no text/plain part" if text_part is None else "the text/plain part is blank"
+        warnings.append(f"html_only_fallback: {why}, stripped HTML")
         # `_HtmlStripper` below sees text only. This is the last point that
         # can still see colour, size, position and display state (M-3).
         # The walk REPORTS what it read into the ledger's sink, and the
@@ -195,6 +192,25 @@ def _extract_body(
 
     warnings.append("no_body_part: neither text/plain nor text/html present")
     return "", warnings, concealed, ""
+
+
+def _body_parts(msg: Message) -> Iterator[Message]:
+    """The parts that can hold the body. An attached email is not one: its text is its own."""
+    if not msg.is_multipart():
+        if msg.get_content_disposition() != "attachment":
+            yield msg
+        return
+    for part in cast(list[Message], msg.get_payload()):
+        if part.get_content_maintype() != "message":
+            yield from _body_parts(part)
+
+
+def _part_text(part: Message) -> str:
+    try:
+        return cast(EmailMessage, part).get_content()
+    except Exception:  # coverage-audit: the same part, decoded by hand; the caller names its source and walks this same string  # noqa: BLE001 — decodes the same part by hand
+        payload = cast(bytes, part.get_payload(decode=True) or b"")
+        return payload.decode(part.get_content_charset() or "utf-8", errors="replace")
 
 
 def _read_message(path: Path) -> EmailMessage | ExtractResult:
@@ -241,7 +257,11 @@ def _attachment_payloads(
     metadata: list[tuple[str, str, int]] = []
     total_bytes = 0
     for index, part in enumerate(attachments, start=1):
-        name = strip_control_chars(part.get_filename() or f"attachment_{index}.bin")
+        is_email = part.get_content_type() in _EMAIL_TYPES
+        name = strip_control_chars(
+            part.get_filename() or f"attachment_{index}{'.eml' if is_email else '.bin'}")
+        if is_email and not name.lower().endswith(".eml"):
+            name += ".eml"  # the name picks the handler, and a mail program names it by its subject
         data = _decode_attachment(part, name, warnings)
         if data is None:
             continue
@@ -256,6 +276,8 @@ def _attachment_payloads(
 
 def _decode_attachment(part: EmailMessage, name: str, warnings: list[str]) -> bytes | None:
     try:
+        if part.get_content_type() in _EMAIL_TYPES:
+            return cast(Message, part.get_payload(0)).as_bytes(policy=_AS_WRITTEN)
         return cast(bytes, part.get_payload(decode=True) or b"")
     except Exception as exc:  # coverage-audit: warns; the manifest line is admitted and checked like any other  # noqa: BLE001 — warns attachment_decode_failed and returns None
         warnings.append(f"attachment_decode_failed:{name}:{type(exc).__name__}")

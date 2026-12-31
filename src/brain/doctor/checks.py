@@ -64,6 +64,7 @@ class DoctorChecks:
     mcp_server_code: DoctorCheck
     cowork_vault_dir: DoctorCheck
     quarantine: DoctorCheck
+    shared_ids: Callable[[Path], dict | None]
     ingest_capability: DoctorCheck
     unreadable_registry_row: DoctorCheck
 
@@ -187,6 +188,7 @@ def _capture_rows(
         # 2026-08-17: a document dropped in and refused is invisible from
         # every other surface until the month turns. Per vault, and gating.
         rows.append(checks.quarantine(capture_vault))
+        rows.extend(row for row in [checks.shared_ids(capture_vault)] if row)
         try:
             from ..config_hostpaths import collect_private_state_warnings
 

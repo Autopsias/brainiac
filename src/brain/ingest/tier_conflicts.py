@@ -32,7 +32,6 @@ from ..runtime.tier_conflicts import (  # noqa: F401
     read_raw_note_origin_suffix,
     record_container_lineage,
     record_parent_child_link,
-    record_tier_conflict,
     record_tier_conflict_batch,
     recover_conflict_journal,
     resolve_tier_conflict,

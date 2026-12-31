@@ -49,6 +49,8 @@ from .. import inbox as _inbox
 from .. import remediation as _rem
 from . import answers as _ranswers
 from . import exceptions as _rex
+from . import level_conflicts as _level_conflicts
+from . import quarantine_discard as _discard
 from . import questions as _rq
 from . import state as _rs
 from .state import ESCALATED, NEVER_RUN, THRASH_NIGHTS
@@ -186,7 +188,7 @@ def route(
     same run."""
     out: dict[str, Any] = {"banner": [], "log": [], "suppressed": [], "owner": [],
                            "batch": [], "non_convergence": {}, "bound": {},
-                           "reasons": {}}
+                           "reasons": {}, "files": {}}
     seen: set[str] = set()
     for key, text in findings:
         if key in seen:
@@ -229,8 +231,10 @@ def _route_one(
             out["batch"].append((key, text))
             out["reasons"][key] = "owner-batch"
             return
-        out["owner"].append(owner_question(
-            key, text, targets.get(key) or subjects.get(key)))
+        question = owner_question(key, text, targets.get(key) or subjects.get(key))
+        out["owner"].append(question)
+        # Beside the question, never in it: the question goes to the mount.
+        out["files"][question["key"]] = (subjects.get(key) or {}).get("files") or []
         out["reasons"][key] = "owner"
         return
     if remedy.disposition == _rem.AUTO:
@@ -336,15 +340,20 @@ def apply_routing(
         core._append_hot_once(
             f"{HOT_KEY_PREFIX}{today.isoformat()}",
             render_hot_entry(routing["suppressed"], routing["log"], today))
-    deferred = _ask_owner_questions(core, vault, routing["owner"], today)
+    done, deferred = _discard.carry_out(core, today)
+    deferred += _ask_owner_questions(
+        core, vault, [q for q in routing["owner"] if not _discard.is_outdated(q, done)], today,
+        routing.get("files") or {})
     deferred += _rex.apply_batches(
         core, list(routing.get("batch") or []), pairs or {}, today)
+    deferred += _level_conflicts.ask(core, today)
     _persist_non_convergence(vault, routing, today)
     return deferred
 
 
 def _ask_owner_questions(
     core: Any, vault: Path, questions: list[dict[str, Any]], today: datetime.date,
+    files: Mapping[str, list[str]],
 ) -> list[tuple[str, str]]:
     if not questions:
         return []
@@ -354,9 +363,10 @@ def _ask_owner_questions(
     holds = _ranswers.deferred_holds(decisions, today)
     cap = owner_cap()
     try:
-        open_now = len(_inbox.open_questions(core._read_inbox()))
+        asked = {q.get("key") for q in _inbox.open_questions(core._read_inbox())}
+        open_now = len(asked)
     except Exception:  # noqa: BLE001 — an unreadable queue is a full queue
-        open_now = cap
+        asked, open_now = set(), cap
     deferred: list[tuple[str, str]] = []
     for question in questions:
         finding = question.get("finding") or (question["key"], question["question"])
@@ -388,7 +398,10 @@ def _ask_owner_questions(
         if open_now >= cap:
             deferred.append(finding)
             continue
+        if question["key"] in asked:
+            continue
         try:
+            _discard.prepare(vault, question, files.get(question["key"]) or [], today)
             if core.enqueue_question(question, source=question.get("source", ""),
                                      today=today):
                 open_now += 1

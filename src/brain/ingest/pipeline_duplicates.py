@@ -142,7 +142,6 @@ def record_existing_note(
             record.slug,
             floors=[(incoming_tier, authority)],
             index=getattr(getattr(record.drain, "core", None), "index", None),
-            admit_unseen=False,
         )
         if res.propagation_error is not None:
             if res.primary_conflict is not None:
@@ -196,7 +195,8 @@ def record_duplicate(
 ) -> "ClaimRecord":
     """Move the claimed file aside as a duplicate of an already-ingested note."""
     assert record.claimed is not None
-    files.move_path(record.claimed, record.drain.duplicate_dir / record.claimed.name, 2)
+    kept_name = files.fit_name(record.claimed.name)
+    files.move_path(record.claimed, record.drain.duplicate_dir / kept_name, 2)
     existing_tier = files.existing_note_classification(record.drain.vault, existing_id)
     sidecar = f"identical content already ingested as raw/{existing_id}.md\n"
     if conflict is not None:
@@ -208,7 +208,7 @@ def record_duplicate(
         if getattr(record, "parent", None):
             sidecar += f"parent={record.parent}\n"
     files.write_sidecar(
-        record.drain.duplicate_dir / f"{record.claimed.name}.duplicate-of.txt",
+        record.drain.duplicate_dir / f"{kept_name}.duplicate-of.txt",
         sidecar,
         2,
     )

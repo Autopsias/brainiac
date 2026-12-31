@@ -484,8 +484,8 @@ class BrainCore:
     def _sync_guard_facts(self) -> dict[str, Any]:
         return self._core_audit_svc._sync_guard_facts()
 
-    def drift_marker(self, path: str) -> str | None:
-        return self._core_audit_svc.drift_marker(path)
+    def drift_marker(self, path: str, facts: dict[str, Any] | None = None) -> str | None:
+        return self._core_audit_svc.drift_marker(path, facts)
 
     def _drift_marker_facts(self) -> dict[str, Any]:
         return self._core_audit_svc._drift_marker_facts()

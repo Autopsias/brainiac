@@ -27,6 +27,7 @@ from typing import Any
 
 from . import pipeline as _pipeline
 from .handlers.base import density_gate
+from ..security import injection_scan
 from .pipeline_conflicts import hold_existing
 from ..notes import read_note_text, safe_slug
 
@@ -191,6 +192,12 @@ def ingest_transcript(
     if isinstance(loaded, dict):
         return loaded
     raw_bytes, text = loaded
+    # SEC-05, as in the drop zone: refused before anything is written.
+    verdict = injection_scan.scan(text)
+    if injection_scan.should_quarantine(verdict):
+        markers = ", ".join(sorted({str(m.get("marker")) for m in verdict["concealment"]}))
+        return {"ok": False, "reason": injection_scan.QUARANTINE_REASON,
+                "detail": f"the file hides an instruction from a reader ({markers}); review it by hand"}
     original_sha = hashlib.sha256(raw_bytes).hexdigest()
     from .import_record import ensure_import_record, waiting_floor
 
@@ -248,7 +255,7 @@ def ingest_transcript(
     meta = _transcript_meta(
         slug=slug, today=today, origin=origin, body_sha=body_sha,
         classification=classification, language=lang, document_date=document_date,
-    )
+    ) | injection_scan.assessment_meta(verdict)
     note_rel = f"raw/{slug}.md"
     note_path = vault / note_rel
     existing = _existing_note_result(

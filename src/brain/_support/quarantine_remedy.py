@@ -23,7 +23,8 @@ _QUARANTINE_REMEDY = {
         "this PDF is a SCAN. Install the local OCR engine "
         "(`brew install tesseract tesseract-lang` + `pip install pytesseract` "
         "into the engine's venv), then move the file back to `inbox/` and run "
-        "`brain sync` — the ingest OCRs scanned pages once OCR is available",
+        "`brain sync` — the ingest OCRs scanned pages once OCR is available. "
+        "This needs Python 3.11 or later",
     "empty_or_low_text_density":
         "extraction returned almost no text. Check the file opens, then move it "
         "back to `inbox/` and run `brain sync`",

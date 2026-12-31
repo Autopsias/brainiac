@@ -107,7 +107,7 @@ def empty_state() -> dict[str, Any]:
 
 def _load(p: Path) -> dict[str, Any]:
     try:
-        d = json.loads(p.read_text(encoding="utf-8"))
+        d = json.loads(read_regular_text(p))
     except (OSError, ValueError):
         return empty_state()
     if not isinstance(d, dict) or d.get("schema") != SCHEMA:

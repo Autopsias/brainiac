@@ -34,6 +34,8 @@ class DrainRecord:
     principal: dict[str, Any] | None = None
     operation: str = "ingest_dropzone"
     transfer_limits: Any = None
+    #: The emails and archives whose members this run imports now, the outermost first.
+    open_containers: list[Path] = field(default_factory=list)
 
 
 @dataclass

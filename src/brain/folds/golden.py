@@ -155,7 +155,7 @@ class GoldenFoldsService(CoreBound):
             except BaseException:
                 tmp.unlink(missing_ok=True)
                 raise
-        elif pin.read_bytes() != live:
+        elif read_regular_bytes(pin) != live:
             run.results["golden"] = {
                 "score": None,
                 "runner": None,

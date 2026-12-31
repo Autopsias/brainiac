@@ -165,8 +165,8 @@ class CrossTierGuard:
 
     # -- corpus table -----------------------------------------------------
     def _table(self) -> list[tuple[str, int, frozenset[int]]] | None:
-        """``[(id, tier_rank, sketch)]`` for every comparable indexed note, or
-        ``None`` when there is no corpus to compare against."""
+        """``[(id, tier_rank, sketch)]`` for every comparable note (empty in a new vault), or
+        ``None`` with ``_error`` set when the notes cannot be read."""
         if self._docs is not None:
             return self._docs
         if self._error:
@@ -186,12 +186,9 @@ class CrossTierGuard:
         except Exception as exc:  # noqa: BLE001 — a missing/!built index is not a crash
             self._error = f"{type(exc).__name__}: {exc}"
             return None
-        docs = self._build_docs([*rows, *self._not_indexed({str(r[3]) for r in rows})], floor)
-        if not docs:
-            self._error = _NO_CORPUS_ERROR
-            return None
-        self._docs = docs
-        return docs
+        # An empty list is kept too: the notes that this run admits next are added to it.
+        self._docs = self._build_docs([*rows, *self._not_indexed({str(r[3]) for r in rows})], floor)
+        return self._docs
 
     def _not_indexed(self, known: set[str]) -> list[tuple]:
         """The raw notes that an earlier run wrote and no sync has indexed yet, as corpus rows. Without
@@ -339,19 +336,19 @@ class CrossTierGuard:
             return Verdict(tier=base, status=SUBFLOOR, reason=reason), tokens, None
         docs = self._table()
         if docs is None:
-            if self._error == _NO_CORPUS_ERROR:
-                self.counts.no_corpus += 1
-                return Verdict(
-                    tier=base, status=NO_CORPUS,
-                    reason=("the corpus holds no comparable document to check "
-                            "against — nothing could outrank this source, so it "
-                            "is admitted at the declared tier")), tokens, None
             self.counts.unavailable += 1
             reason = (
                 f"no cross-tier check was made: {self._error} — "
                 "admitted at the declared tier"
             )
             return Verdict(tier=base, status=UNAVAILABLE, reason=reason), tokens, None
+        if not docs:
+            self.counts.no_corpus += 1
+            return Verdict(
+                tier=base, status=NO_CORPUS,
+                reason=("the corpus holds no comparable document to check "
+                        "against — nothing could outrank this source, so it "
+                        "is admitted at the declared tier")), tokens, None
         self.counts.judged += 1
         return None, tokens, docs
 

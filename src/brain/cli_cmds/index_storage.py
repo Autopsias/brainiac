@@ -6,11 +6,12 @@ import os
 import sys
 
 from .. import classification as cls
+from ..index_stages.shared_ids import apply_reader_level, message_lines
 from . import _common as shared
 
 _emit = shared._emit
+_emit_failure = shared._emit_failure
 _excluded_note = shared._excluded_note
-_filter_dicts = shared._filter_dicts
 
 
 def _run_draft_capture(args, ctx) -> int:
@@ -51,16 +52,14 @@ def _run_rebuild(args, ctx) -> int:
             args.json,
         )
         return 3
+    apply_reader_level(res, cls.DEFAULT_MAX_TIER)
     _emit(
         res
         if args.json
         else f"indexed {res['indexed']} notes ({res['chunks']} chunks) via "
         f"{res['backend']} [{res['embed_model']} d={res['embed_dim']}] -> {res['db']}"
         + _excluded_note(res)
-        + (f"\nKEPT the old label on {len(res['refused_downgrades'])} note(s) "
-           "lowered outside the audit chain (triage via `brain verify-audit "
-           "--check-content` or rewrite through `brain write`)"
-           if res.get("refused_downgrades") else ""),
+        + "".join(f"\n{line}" for line in message_lines(res)),
         args.json,
     )
     return 0
@@ -104,47 +103,13 @@ def _run_sync(args, ctx) -> int:
             drain=not args.no_drain, publish=args.publish, json_mode=args.json
         )
     except Exception as exc:  # H-4  # noqa: BLE001 — prints the sync error and returns 3
-        _emit(
-            {"error": type(exc).__name__, "detail": str(exc)}
-            if args.json
-            else f"sync failed ({type(exc).__name__}): {exc}",
-            args.json,
-        )
+        _emit_failure(exc, args.json, f"sync failed ({type(exc).__name__}): {exc}", core.vault)
         return 3
-    # C8: sync's "ingest" sub-report carries the identical promoted-note
-    # list (with real classifications) that `brain ingest --json` already
-    # routes through the egress gate — sync --json printed it RAW, a
-    # second content-returning surface bypassing the single chokepoint.
-    ingest_res = res.get("ingest") or {}
-    if ingest_res.get("processed"):
-        surfaced, egress_report = _filter_dicts(
-            ingest_res["processed"], cls.DEFAULT_MAX_TIER
-        )
-        ingest_res["processed"] = surfaced
-        ingest_res["egress"] = egress_report
-    # E4: "duplicates" carries `existing_id` — a real note id (of a note
-    # that may sit above the max tier) — so it is exactly as much a
-    # content-returning surface as "processed" and must go through the
-    # same gate, not leak raw.
-    if ingest_res.get("duplicates"):
-        from .ingest_storage import _protected_existing_classification
+    # sync's "ingest" sub-report names notes as `brain ingest --json` does: same gate.
+    from ._import_report import gate_sync_ingest_report
 
-        gated_dups = [
-            {
-                **entry,
-                "classification": _protected_existing_classification(
-                    core,
-                    str(entry.get("existing_id") or ""),
-                    claimed_tier=entry.get("classification"),
-                ),
-            }
-            for entry in ingest_res["duplicates"]
-        ]
-        dup_surfaced, dup_egress = _filter_dicts(
-            gated_dups, cls.DEFAULT_MAX_TIER
-        )
-        ingest_res["duplicates"] = dup_surfaced
-        ingest_res["duplicates_egress"] = dup_egress
+    gate_sync_ingest_report(res, core, cls.DEFAULT_MAX_TIER)
+    apply_reader_level(res, cls.DEFAULT_MAX_TIER)
     if args.json:
         _emit(res, True)
     else:
@@ -155,13 +120,6 @@ def _run_sync(args, ctx) -> int:
         reb_note = (
             f"; vault root changed — rebased {reb} path(s), no re-embed" if reb else ""
         )
-        refused = res.get("refused_downgrades") or []
-        refused_note = (
-            f"\nREFUSED {len(refused)} unexplained classification downgrade(s) "
-            "(index unchanged; triage via `brain verify-audit --check-content` "
-            "or rewrite through `brain write`)"
-            if refused else ""
-        )
         _emit(
             None,
             False,
@@ -169,7 +127,7 @@ def _run_sync(args, ctx) -> int:
             f"-{res.get('deleted', 0)} ={res.get('unchanged', 0)} "
             f"({res['chunks']} chunks); drained {d.get('promoted', 0)} "
             f"(skipped {d.get('skipped', 0)})" + reb_note + tail + _excluded_note(res)
-            + refused_note,
+            + "".join(f"\n{line}" for line in message_lines(res)),
         )
     return 0
 
@@ -179,13 +137,11 @@ def _run_snapshot(args, ctx) -> int:
     try:
         res = core.publish_snapshot(args.dest)
     except Exception as exc:  # H-4  # noqa: BLE001 — prints the snapshot error and returns 3
-        _emit(
-            {"error": type(exc).__name__, "detail": str(exc)}
-            if args.json
-            else f"snapshot failed ({type(exc).__name__}): {exc}",
-            args.json,
-        )
+        _emit_failure(exc, args.json, f"snapshot failed ({type(exc).__name__}): {exc}", core.vault)
         return 3
+    from ._import_report import limit_sync_report
+
+    limit_sync_report(res, cls.DEFAULT_MAX_TIER)
     _emit(
         res
         if args.json

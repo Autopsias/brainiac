@@ -89,6 +89,17 @@ def _rename_or_copy(src: Path, name: Path, dir_fd: int, failure: OSError) -> Non
         raise failure
 
 
+def list_pinned(folder: Path, dir_fd: int | None) -> list[str]:
+    """Sorted names in the pinned folder; ``dir_fd`` is search-only, so reopen it to read."""
+    if dir_fd is None:
+        return sorted(os.listdir(folder))
+    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=dir_fd)
+    try:
+        return sorted(os.listdir(fd))
+    finally:
+        os.close(fd)
+
+
 def finish_failed_rename(src: Path, name: Path, dir_fd: int, failure: OSError) -> None:
     """What ``shutil.move`` did after ``os.rename(src, name)`` failed, written to ``dir_fd``.
 

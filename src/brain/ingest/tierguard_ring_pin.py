@@ -61,7 +61,7 @@ PIN_MAX_CHARS = 200_000  # total characters: a count cap alone lets a few thousa
 
 
 class RingCheck(NamedTuple):
-    """``top_tier_term``'s answer, read through the pin: the term and the errors
+    """The top-tier ring term of a text, read through the pin: the term and the errors
     are independent, so a caller never loses one to the other."""
 
     term: str | None          # a top-tier term (live or pinned) the text carries
@@ -107,7 +107,9 @@ def _match(text: str, terms: set[str]) -> str | None:
 def pinned_top_tier_term(
     text: str, vault: Any, explicit: Any = None,
 ) -> RingCheck:
-    """``overlay_keywords.top_tier_term`` through the pin (see module doc)."""
+    """The ring term of the TOP tier that ``text`` carries, through the pin (see module
+    doc). Only a top-tier row may move a source that is not mail, and only up (owner
+    ruling 2026-09-11): with each row, 648 of 1,019 Internal sources entered at Restricted."""
     errors: list[str] = []
     pin_errors: list[str] = []
     live = {t for t, tier in resolve_keyword_tiers(vault, explicit, errors).items()

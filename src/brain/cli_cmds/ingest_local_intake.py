@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from .. import classification as cls
-from ._common import _emit, _filter_dicts
+from ._common import _emit
+from ._import_report import _apply_intake_egress_filters
 
 
 def _local_intake_mode_error(args) -> tuple[str, str] | None:
@@ -22,28 +23,6 @@ def _local_intake_mode_error(args) -> tuple[str, str] | None:
             "cannot combine --intake-dir/--submit with --file, --receipt, --reconcile-receipts, or --expire-receipts",
         )
     return None
-
-
-def _apply_intake_egress_filters(res: dict, core, caller_max_tier: str, *, protect_fn) -> None:
-    if res.get("processed"):
-        surfaced, egress_report = _filter_dicts(res["processed"], caller_max_tier)
-        res["processed"] = surfaced
-        res["egress"] = egress_report
-    if res.get("duplicates"):
-        gated_dups = [
-            {
-                **entry,
-                "classification": protect_fn(
-                    core,
-                    str(entry.get("existing_id") or ""),
-                    claimed_tier=entry.get("classification"),
-                ),
-            }
-            for entry in res["duplicates"]
-        ]
-        dup_surfaced, dup_egress = _filter_dicts(gated_dups, caller_max_tier)
-        res["duplicates"] = dup_surfaced
-        res["duplicates_egress"] = dup_egress
 
 
 def run_local_intake(

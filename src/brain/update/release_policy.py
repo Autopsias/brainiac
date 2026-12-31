@@ -166,15 +166,6 @@ def enroll_pilot(
     return record
 
 
-def unenroll_pilot(brainiac_home: Path) -> bool:
-    """Remove local pilot enrollment cleanly (host-local only)."""
-    path = pilot_enrollment_path(brainiac_home)
-    if not path.exists() and not path.is_symlink():
-        return False
-    path.unlink(missing_ok=True)
-    return True
-
-
 def read_pilot_enrollment(brainiac_home: Path) -> dict[str, Any] | None:
     """Read and validate local pilot enrollment, or return ``None`` if not enrolled."""
     path = pilot_enrollment_path(brainiac_home)

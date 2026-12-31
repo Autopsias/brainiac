@@ -292,6 +292,7 @@ def graph_expand(
     use_ppr: bool = True,
     extra_edges: Iterable[tuple[str, str]] | None = None,
     max_tier: str | None = None,
+    exclude_ids: Iterable[str] = (),
 ) -> dict[str, Any]:
     """On-demand multi-hop expansion for multi-entity / multi-hop queries.
 
@@ -315,16 +316,19 @@ def graph_expand(
     which omits the node AND every edge incident on it — also stops a hidden
     note bridging two visible ones and moving the PPR ordering.
 
+    ``exclude_ids`` names more notes to drop in the same way: a tier conflict
+    withholds them, but the index still holds their old tier.
+
     ``None`` (the default) preserves the historical behaviour the CLI relies
     on: it gates AFTER the fact and reports a truthful ``withheld`` count."""
-    hidden: set[str] = set()
+    hidden = set(exclude_ids)
     all_rows = conn.execute(
         "SELECT id, title, path, classification FROM notes").fetchall()
     if max_tier is not None:
         from ..classification import ClassificationFilter
 
         allows = ClassificationFilter(max_tier=max_tier).allows
-        hidden = {str(r[0]) for r in all_rows if not allows(r[3])}
+        hidden |= {str(r[0]) for r in all_rows if not allows(r[3])}
     g = build_graph(conn, extra_edges=extra_edges, exclude_ids=hidden)
     seed_list = list(dict.fromkeys(seeds))
     resolver = _build_resolver(
@@ -352,14 +356,15 @@ def graph_expand(
     # filter graph candidates so the discovery surface cannot leak the existence
     # of a withheld note).
     meta = {
-        r[0]: (r[1], r[2])
-        for r in conn.execute("SELECT id, title, classification FROM notes").fetchall()
+        r[0]: (r[1], r[3], r[2]) for r in all_rows
     }
     results = [
         {
             "id": nid,
             "title": meta.get(nid, (nid, ""))[0],
             "classification": meta.get(nid, (nid, ""))[1],
+            # the tier-conflict rule tells brain/ from raw/ by the path
+            "path": meta.get(nid, (nid, "", ""))[2],
             "hops": bfs_hops.get(nid),
             "ppr": round(ppr_scores.get(nid, 0.0), 6),
             "authoritative": False,

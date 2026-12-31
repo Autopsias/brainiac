@@ -20,6 +20,7 @@ from typing import Any
 
 from .. import config
 from .._support.isolated_boot import module_argv
+from .._support.regular_file import read_regular_bytes
 
 
 def _build_index(vault: str | os.PathLike[str] | None) -> dict[str, Any]:
@@ -93,7 +94,7 @@ def _sign_seeded_notes(
         relpath = f"brain/{rel}"
         target = Path(config.vault_root(vault, allow_missing=True)) / relpath
         try:
-            body = target.read_bytes()
+            body = read_regular_bytes(target)
         except OSError as exc:
             failed.append({"path": relpath, "reason": f"{type(exc).__name__}: {exc}"})
             continue

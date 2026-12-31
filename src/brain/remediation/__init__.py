@@ -340,6 +340,12 @@ _EXACT: dict[str, Remedy] = {
     "exceptions:stale": Remedy(
         BANNER, note="EXC-03: the exceptions summary predates the same "
                      "staleness window `maintain:stale` uses"),
+    "tier-conflict:waiting": Remedy(
+        BANNER, note="level conflicts that are not in the owner queue "
+                     "(full, put off, or unreadable): one count, no ids"),
+    "quarantine-discard:blocked": Remedy(
+        BANNER, note="the owner said \"discard it\" and the file could not be "
+                     "moved: one count, no names"),
     "exceptions:unasked": Remedy(
         BANNER, note="EXC-01: cross-tier exceptions staged but not in the "
                      "owner queue. The cap is a PUSH RATE, so the store keeps "
@@ -377,6 +383,9 @@ _PREFIXES: tuple[tuple[str, Remedy], ...] = (
              "text, carved OUT of extract_retry's own target set so one "
              "unreadable file can never escalate the whole branch (s01-review "
              "finding: quarantine:pdf_encrypted could not converge)")),
+    ("deliverable-declassified:", Remedy(
+        BANNER, note="a control file lowered the level of a deliverable; the "
+                     "finding names the one owner step")),
     ("trend:", Remedy(
         BANNER, note="a latency/quality regression no branch can heal and no "
                      "owner can answer as a question — it stays visible")),

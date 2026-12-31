@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import logging
 import os
+import warnings
 from pathlib import Path
 from typing import Any
 
+from .. import classification as cls
 from .. import maintenance as maint
+from ..index_stages.shared_ids import apply_reader_level_nested
 from . import _common as shared
 
 _emit = shared._emit
@@ -15,20 +21,30 @@ _filter_dicts = shared._filter_dicts
 
 def _run_check(args, ctx) -> int:
     core = ctx.core
+    from ._import_report import gate_sync_ingest_report
+
     res = core.check(dry_run=args.dry_run)
+    gate_sync_ingest_report(res.get("sync"), core, cls.DEFAULT_MAX_TIER)
+    if cls.DEFAULT_MAX_TIER != cls.TIERS[-1]:  # an outcome names its draft
+        counts = res["outcomes"].get("counts", {})
+        res["outcomes"] = {"counts": counts}
+        res["details_withheld"] = (
+            f"counts={counts}\nNames are not shown at the {cls.DEFAULT_MAX_TIER} level. "
+            "A higher $BRAIN_DEFAULT_MAX_TIER shows the full report.")
+    apply_reader_level_nested(res, cls.DEFAULT_MAX_TIER)
     if args.json:
         _emit(res, True)
     else:
         head = f"check [dry_run={res['dry_run']}]"
-        _emit(
-            None, False, head + "\n" + maint.render_outcomes_markdown(res["outcomes"])
-        )
+        body = res.get("details_withheld") or maint.render_outcomes_markdown(res["outcomes"])
+        _emit(None, False, f"{head}\n{body}")
     return 0
 
 
 def _run_health(args, ctx) -> int:
     core = ctx.core
     res = core.health()
+    apply_reader_level_nested(res, cls.DEFAULT_MAX_TIER)
     if args.json:
         _emit(res, True)
     else:
@@ -46,6 +62,7 @@ def _run_health(args, ctx) -> int:
 def _run_curate(args, ctx) -> int:
     core = ctx.core
     res = core.curate(dry_run=args.dry_run, k=args.k)
+    apply_reader_level_nested(res, args.max_tier)
     surfaced, report = _filter_dicts(res["unclassified_notes"], args.max_tier)
     action_required = [
         maint.action_required_item(
@@ -372,12 +389,55 @@ def _render_maintain(res: dict, maint: Any) -> str:
     the case it had something to report — measured 2026-08-18 against a lock
     held by a dead pid. The --json path was unaffected, which is why the
     nightly never surfaced it."""
-    if res.get("skipped"):
+    if res.get("skipped") or "weekday" not in res:  # a writer-busy run has no weekday
         return (f"maintain [dry_run={res['dry_run']}] {res['date']} "
-                f"skipped ({res['skipped']}): {res.get('note', '')}")
+                f"skipped ({res.get('skipped') or res.get('status')}): {res.get('note', res.get('details_withheld', ''))}")
     head = (f"maintain [dry_run={res['dry_run']}] {res['date']} ({res['weekday']}) "
             f"branches_due={res['branches_due']}")
+    if "details_withheld" in res:
+        return f"{head}\ncounts={res['outcomes']['counts']}\n{res['details_withheld']}"
     return head + "\n" + maint.render_outcomes_markdown(res["outcomes"])
+
+
+def _for_reader(res: dict, max_tier: str) -> dict:
+    """A limited reader of ``maintain`` gets counts and no name.
+
+    Every branch of the run can name a note, so one filter for each branch would
+    miss the next one. Only fixed words and numbers are copied."""
+    if max_tier == cls.TIERS[-1]:
+        return res
+    keys = ("dry_run", "date", "weekday", "branches_due", "skipped", "status", "consecutive_skips")
+    out = {key: res[key] for key in keys if key in res}
+    results = res.get("results") or {}
+    # The scheduled runners read these two to record a success (scripts/brain-brief.sh).
+    out["results"] = {key: results[key] for key in ("indexing", "awake_clock") if key in results}
+    if "outcomes" in res:
+        out["outcomes"] = {"counts": res["outcomes"].get("counts", {})}
+    out["details_withheld"] = (
+        f"Names are not shown at the {max_tier} level. "
+        "A higher $BRAIN_DEFAULT_MAX_TIER shows the full report.")
+    return out
+
+
+def _maintain_for_reader(core, max_tier: str, **kwargs) -> dict:
+    """Run ``maintain``; for a limited reader, also without its warning lines.
+
+    The run warns and logs with note paths, so nothing that it writes on the way
+    goes out: only the report, cut to counts. A failure says its kind only."""
+    if max_tier == cls.TIERS[-1]:
+        return core.maintain(**kwargs)
+    before = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        with contextlib.redirect_stderr(io.StringIO()), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return _for_reader(core.maintain(**kwargs), max_tier)
+    except Exception as exc:  # noqa: BLE001 — the message can name a note
+        raise RuntimeError(
+            f"maintain failed ({type(exc).__name__}); details are not shown at the {max_tier} level"
+        ) from None
+    finally:
+        logging.disable(before)
 
 
 def _run_maintain(args, ctx) -> int:
@@ -416,8 +476,8 @@ def _run_maintain(args, ctx) -> int:
                 f"date-gate exercise on a throwaway vault.",
             )
             return 2
-    res = core.maintain(
-        dry_run=args.dry_run, today=parsed_date, min_score=args.min_score
+    res = _maintain_for_reader(
+        core, cls.DEFAULT_MAX_TIER, dry_run=args.dry_run, today=parsed_date, min_score=args.min_score
     )
     if args.json:
         _emit(res, True)

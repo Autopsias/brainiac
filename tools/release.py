@@ -30,6 +30,7 @@ Usage:
     python3 tools/release.py bump major
     python3 tools/release.py set 0.9.0
     python3 tools/release.py bump patch --dry-run
+    python3 tools/release.py tag -m "<one line>"   # refuses without a recorded review
 """
 from __future__ import annotations
 
@@ -239,6 +240,22 @@ def apply_release(new_version: str, *, dry_run: bool) -> None:
     run_packager(dry_run=dry_run)
 
 
+def create_tag(message: str) -> None:
+    """The LOCAL annotated tag on HEAD, for the version that is committed there."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import release_review
+
+    committed = subprocess.run(["git", "show", "HEAD:pyproject.toml"], cwd=REPO_ROOT,
+                               check=True, capture_output=True, text=True).stdout
+    tag = f"v{read_version(committed)}"
+    try:
+        print(f"  {release_review.check('HEAD', cwd=REPO_ROOT)}")
+    except release_review.ReviewMissing as exc:
+        raise ReleaseError(f"{tag} is not made: {exc}") from exc
+    subprocess.run(["git", "tag", "-a", tag, "-m", message], cwd=REPO_ROOT, check=True)
+    print(f"  tagged {tag} (local only)")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -251,9 +268,15 @@ def main() -> int:
     p_set.add_argument("version", help="target version, e.g. 0.9.0")
     p_set.add_argument("--dry-run", action="store_true", help="print the plan, write nothing")
 
+    p_tag = sub.add_parser("tag", help="tag HEAD, only when a security review is recorded")
+    p_tag.add_argument("-m", "--message", required=True)
+
     args = parser.parse_args()
 
     try:
+        if args.cmd == "tag":
+            create_tag(args.message)
+            return 0
         if args.cmd == "bump":
             current = read_version(PYPROJECT_PATH.read_text(encoding="utf-8"))
             new_version = bump_semver(current, args.part)
@@ -266,7 +289,7 @@ def main() -> int:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
     except subprocess.CalledProcessError as exc:
-        print(f"FAIL: tools/package_clients.py exited {exc.returncode}", file=sys.stderr)
+        print(f"FAIL: {' '.join(map(str, exc.cmd))} exited {exc.returncode}", file=sys.stderr)
         return 1
 
     return 0

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .base import NO_TEXT_MARKER, ExtractResult, Handler, density_gate
 from .base import ocr_image as _ocr
-from .base import IMAGE_FORMATS, too_many_pixels
+from .base import IMAGE_FORMATS, old_python_gate, too_many_pixels
 
 try:
     from PIL import Image
@@ -36,6 +36,8 @@ class ImageHandler(Handler):
     def extract(cls, path: Path) -> ExtractResult:
         if not _HAS_PIL:
             return ExtractResult.quarantine("missing_dependency:Pillow")
+        if (refused := old_python_gate()) is not None:
+            return refused
         try:
             size = path.stat().st_size
         except OSError:

@@ -334,16 +334,20 @@ class MaintenanceStateService(CoreBound):
         self._host._require_host("answer an owner question")
         d = today or _dt.date.today()
         with _INBOX_THREAD_LOCK, vault_writer_lock(self._host.vault, verb="inbox"):
+            entries = self._host._read_inbox()
+            # An older answered row can hold the same key, so take the open ones now.
+            asked = [e for e in entries if e.get("key") == key and e.get("status", "open") == "open"]
             entries, matched = ibx.record_answer(
-                self._host._read_inbox(), key, answer, answered=d.isoformat(),
-                answered_at=answered_at)
+                entries, key, answer, answered=d.isoformat(), answered_at=answered_at)
             if matched:
-                answered_row = next(
-                    (e for e in entries if e.get("key") == key), {"key": key})
+                answered_row = asked[-1]
+                texts = {(str(e.get("question", "")), str(e.get("context", ""))) for e in asked}
+                question, context = texts.pop() if len(texts) == 1 else ("", "")
                 recorded = _remstate.record_owner_answer(self._host.vault, {
                     "key": key, "answer": answer, "answered": d.isoformat(),
                     "answered_at": answered_row.get("answered_at"),
-                    "question": answered_row.get("question", ""),
+                    # Two texts under one key: nobody can say which one was answered.
+                    "question": question, "context": context,
                     "source": answered_row.get("source", ""),
                 })
                 if not recorded:

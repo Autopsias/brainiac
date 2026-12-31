@@ -56,8 +56,8 @@ class ChainProvenance:
       belong at the path they are sitting at now, which is why
       :func:`plan_sign_repair` binds the path as well.
     * ``latest_by_path`` — ``{path: the content_sha256 of its most recent
-      surviving write}``, with ``delete``/``write_failed`` popping the path
-      exactly as ``AuditChain.content_drift`` does. This is what says "this
+      surviving write}``, by the rule of ``AuditChain.content_drift``
+      (``fold_signed_state``). This is what says "this
       file has not been edited since the host signed it"."""
 
     by_hash: dict[str, str]
@@ -71,16 +71,16 @@ class ChainProvenance:
 def chain_provenance(chain_path: Path) -> ChainProvenance:
     """Read both provenance views in ONE pass over the chain.
 
-    The ``delete``/``write_failed`` handling mirrors
-    ``AuditChain.content_drift`` deliberately: two definitions of "what is the
-    signed state of this path" would eventually disagree, and the one that
-    disagreed quietly would be this one."""
+    ``fold_signed_state`` is the rule of ``AuditChain.content_drift`` too: two
+    definitions of "what is the signed state of this path" would eventually
+    disagree, and the one that disagreed quietly would be this one."""
     import json
 
-    from ..auditing.chain import AuditChain
+    from ..auditing.chain import AuditChain, fold_signed_state
 
     by_hash: dict[str, str] = {}
     latest: dict[str, str] = {}
+    prior: dict[str, str | None] = {}
     # Through the chain's OWN reader (M-7): raw bytes split on b"\n". A second
     # text-mode `splitlines()` here also ended a record on \r, \v, \f, U+2028
     # and U+2029, so this view and `content_drift`'s could be made to disagree
@@ -103,9 +103,7 @@ def chain_provenance(chain_path: Path) -> ChainProvenance:
         digest = str(row.get("content_sha256") or "")
         if verb in ("write", "ingest") and digest:
             by_hash.setdefault(digest, path)
-            latest[path] = digest
-        elif verb in ("delete", "write_failed"):
-            latest.pop(path, None)
+        fold_signed_state(latest, prior, row)
     return ChainProvenance(by_hash, latest)
 
 

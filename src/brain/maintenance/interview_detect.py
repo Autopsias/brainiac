@@ -230,7 +230,7 @@ def read_held_back_reviews(vault: Any) -> dict[str, Any]:
     except (config.HostPathUnsafe, OSError, TypeError):
         return empty
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = json.loads(read_regular_text(p))
     except (OSError, ValueError):
         return empty
     if not isinstance(data, dict) or not isinstance(data.get("by_reason"), dict):

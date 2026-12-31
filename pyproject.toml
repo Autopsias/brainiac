@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 # check. The IMPORT package stays `brain` and the console script stays
 # `brain` — only the distribution/project name changes.
 name = "brainiac-cli"
-version = "0.29.1"
+version = "0.30.0"
 description = "Brainiac — local any-LLM second-brain core engine + brain CLI (Markdown truth, derived SQLite index)."
 readme = "README.md"
 license = "Apache-2.0"
@@ -291,9 +291,11 @@ testpaths = ["tests"]
 # happens to be in the venv — otherwise a git worktree silently tests the
 # parent checkout's engine. (pytest's own ini option; no conftest needed.)
 pythonpath = ["src"]
-# A full run leaves about 1 GB of files. Keep only those of failed tests, of one run.
+# A full run leaves about 1 GB of files, so keep only those of failed tests. 1000: pytest itself must not delete
+# older folders. A passed run frees its number, the next run takes it and loses its lock, and with 1 a third run
+# then deletes that folder in use (2026-12-29). On the Mac a daily job deletes what is left after a day.
 tmp_path_retention_policy = "failed"
-tmp_path_retention_count = 1
+tmp_path_retention_count = 1000
 markers = [
     "slow: heavy subprocess, headless browser, or end-to-end tests excluded from fast PR CI",
     "macos_host: needs the Mac itself (launchd, its file-path call) or a private file on it; other systems skip it, and tools/run_check.py runs it in a call that stays on the Mac",

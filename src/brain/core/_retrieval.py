@@ -9,6 +9,7 @@ from ._shared import (
     config,
 )
 from ..index_stages.retirement import retired_ids
+from ..retrieval import fold_level
 from ..retrieval.decision_support import (
     DECISION_SUPPORT_ENV as DECISION_SUPPORT_ENV,
     decision_support_enabled as decision_support_enabled,
@@ -39,8 +40,8 @@ class CoreRetrievalService(CoreBound):
             newest_hit_date, max_tier, exclude_ids=self._floored_ids(max_tier),
         )
     def _floored_ids(self, max_tier: str) -> list[str]:
-        """Notes the index still calls visible at ``max_tier`` but a durable tier
-        conflict withholds at the gate: an aggregate must not count them."""
+        """Every note above ``max_tier`` while a durable tier conflict exists, also
+        one that the index still calls visible. Empty, and no index read, without one."""
         from .. import classification as cls_mod
 
         if max_tier == cls_mod.TIERS[-1] or not any(self._host_conflict_policy()):
@@ -87,6 +88,7 @@ class CoreRetrievalService(CoreBound):
         """Run the S03 target probe after an unchanged production search."""
         return self._host.index.diagnose_target(
             query, target_id, max_tier=max_tier, trace=trace, final_rank=final_rank,
+            exclude_ids=set(self._floored_ids(max_tier)),
         )
     def annotate_create_safety(
         self, query: str, surfaced: list[dict[str, Any]], max_tier: str
@@ -96,7 +98,9 @@ class CoreRetrievalService(CoreBound):
         The engine can identify a full alias/title owner, but only the egress
         boundary knows whether every owner is visible at the caller's cap.
         """
-        return self._host.index.annotate_create_safety(query, surfaced, max_tier)
+        return self._host.index.annotate_create_safety(
+            query, surfaced, max_tier,
+            exclude_ids=set(self._floored_ids(max_tier)) if surfaced else ())
     def hybrid_search_graph(
         self, query: str, k: int = 10, *, rerank: bool = False, rerank_top: int = RERANK_TOP_DEFAULT,
         rrf_k: int = 60, depth: int = 2, graph_weight: float = 0.5,
@@ -156,7 +160,8 @@ class CoreRetrievalService(CoreBound):
         read — see :meth:`brain.index._tools._ToolMixin.grep`."""
         rows = self._raise_row_tiers(
             self._host.index.grep(pattern, k=k, regex=regex, max_tier=max_tier,
-                                  include_retired=include_retired)
+                                  include_retired=include_retired,
+                                  exclude_ids=() if max_tier is None else set(self._floored_ids(max_tier)))
         )
         if max_tier is not None:
             from .. import classification as cls_mod
@@ -188,6 +193,7 @@ class CoreRetrievalService(CoreBound):
 
     def _dossier_pool(
         self, query: str, *, k: int, variants: list[str] | None,
+        rerank_fused: bool | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any] | None, list[str]]:
         extra = [str(v).strip() for v in (variants or []) if str(v or "").strip()]
         pool_k = max(k * 2, 60)
@@ -195,6 +201,7 @@ class CoreRetrievalService(CoreBound):
             # return_trace=True selects the tuple arm of the declared union.
             fan_hits, fanout = cast("tuple[list[Hit], dict[str, Any]]", self._host.search_multi(
                 [query, *extra], k=pool_k, include_retired=True, return_trace=True,
+                rerank_fused=rerank_fused,
             ))
             pool = self._raise_row_tiers([h.to_dict() for h in fan_hits])
             probe_queries = list(fanout.get("variants") or [query])
@@ -220,6 +227,34 @@ class CoreRetrievalService(CoreBound):
                 if hd["id"] not in seen_ids:
                     decisions.append(hd)
                     seen_ids.add(hd["id"])
+
+    def _dossier_layers(
+        self, query: str, *, k: int, variants: list[str] | None,
+        rerank_fused: bool | None = None,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, dict[str, Any] | None]:
+        """``(decisions, sources, retired_excluded, fanout)`` of one sweep, UNFILTERED.
+
+        ``retired_excluded`` counts what the stated reader (``fold_level``) may see:
+        it reaches the reply as a number, and no gate looks at it."""
+        from .. import classification as cls_mod
+
+        pool, fanout, probe_queries = self._dossier_pool(
+            query, k=k, variants=variants, rerank_fused=rerank_fused,
+        )
+        # The SAME rule the ranker applies, never a re-reading of the hit's own
+        # flag: a deliverable marker carries no version state, so a local
+        # ``!= "false"`` test admitted every retired one (2026-08-25).
+        _retired = retired_ids(self._host.index.conn, [h["id"] for h in pool])
+        live = [h for h in pool if h["id"] not in _retired]
+        reader = cls_mod.ClassificationFilter(max_tier=fold_level.current() or cls_mod.TIERS[-1])
+        retired_excluded = sum(
+            h["id"] in _retired and reader.allows(h.get("classification")) for h in pool)
+        decisions = [h for h in live if h.get("type") == "decision"]
+        self._merge_decision_layer(decisions, probe_queries, k)
+        if not decision_support_enabled():
+            decisions = decisions[:max(5, k // 2)]
+        sources = [h for h in live if h.get("type") != "decision"][:k]
+        return decisions, sources, retired_excluded, fanout
 
     def _attach_tensions(
         self, query: str, decisions: list[dict[str, Any]],
@@ -295,22 +330,12 @@ class CoreRetrievalService(CoreBound):
           unchanged).
         """
         pair = self._normalize_compare_ids(compare_ids)
-        pool, fanout, probe_queries = self._dossier_pool(
+        decisions, sources, retired_excluded, fanout = self._dossier_layers(
             query, k=k, variants=variants,
         )
-        # The SAME rule the ranker applies, never a re-reading of the hit's own
-        # flag: a deliverable marker carries no version state, so a local
-        # ``!= "false"`` test admitted every retired one (2026-08-25).
-        _retired = retired_ids(self._host.index.conn, [h["id"] for h in pool])
-        live = [h for h in pool if h["id"] not in _retired]
-        retired_excluded = len(pool) - len(live)
-        decisions = [h for h in live if h.get("type") == "decision"]
-        self._merge_decision_layer(decisions, probe_queries, k)
         decision_limit = max(5, k // 2)
-        sources = [h for h in live if h.get("type") != "decision"][:k]
         extra_meta = self._dossier_meta(fanout, pair)
         if not decision_support_enabled():
-            decisions = decisions[:decision_limit]
             self._attach_tensions(query, decisions, sources)
             return {
                 "query": query,
@@ -373,15 +398,9 @@ class CoreRetrievalService(CoreBound):
                 config.graph_json_path(self._host.vault))
         res = self._host.index.graph_expand(
             seeds, depth=depth, k=k, use_ppr=use_ppr, extra_edges=extra_edges,
-            max_tier=max_tier)
-        if isinstance(res, dict) and isinstance(res.get("candidates"), list):
-            cands = self._raise_row_tiers(res["candidates"])
-            if max_tier is not None:
-                from .. import classification as cls_mod
-
-                flt = cls_mod.ClassificationFilter(max_tier=max_tier)
-                cands = flt.filter(cands)
-            res["candidates"] = cands
+            max_tier=max_tier,
+            exclude_ids=None if max_tier is None else self._floored_ids(max_tier))
+        self._raise_row_tiers(res["results"])  # with no ceiling, the caller's gate decides
         return res
     def get(self, note_id: str) -> dict[str, Any] | None:
         got = self._host.index.get(note_id)

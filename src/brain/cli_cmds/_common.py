@@ -6,6 +6,7 @@ reads this module's global.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import sys
@@ -56,6 +57,22 @@ def _json_default(o: Any) -> Any:
 # Untrusted note text must reach a terminal as text, never as ESC/OSC/C1 sequences
 # (F100): C0 except \t \n and CRLF's CR, DEL and C1 print as a visible ``\xNN``.
 _TERMINAL_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)")
+
+
+def _emit_failure(exc: BaseException, as_json: bool, human: str, vault: Any) -> None:
+    """Print a command's error, and the repair when the index file itself is damaged."""
+    from .. import config
+    from ..remediation import faults
+
+    payload = {"error": type(exc).__name__, "detail": str(exc)}
+    fault = faults.classify(exc)
+    if fault is not None and fault.cls == faults.INDEX_DAMAGED:
+        # Another SQLite file can give the same error, so look at the index itself.
+        with contextlib.suppress(config.VaultNotFoundError):  # never hide `exc`
+            if faults.index_damage(config.index_path(vault), deep=True):
+                payload["next_step"] = fault.next_action
+                human += f"\n{fault.next_action}"
+    _emit(payload, as_json, human)
 
 
 def _emit(obj: Any, as_json: bool, human: str | None = None, *, compact: bool = False) -> None:

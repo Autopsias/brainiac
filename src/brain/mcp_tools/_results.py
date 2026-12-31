@@ -429,7 +429,7 @@ def _compact_egress(out: dict[str, Any], budget: int) -> None:
     egress_obj = dict(out["egress"])
     out["egress"] = egress_obj
     _fit_str_field(egress_obj, "hint", out, budget)
-    for opt_key in ("hint", "warnings", "casing_mismatch_warnings", "total"):
+    for opt_key in ("hint", "casing_mismatch_warnings", "total"):
         if _json_size(out) <= budget:
             return
         egress_obj.pop(opt_key, None)

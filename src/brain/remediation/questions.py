@@ -277,18 +277,44 @@ def named(values: list[str], limit: int = 5) -> str:
     return shown + more
 
 
+def _quarantine_subjects(
+    results: Mapping[str, Any] | None, day: str,
+) -> dict[str, dict[str, Any]]:
+    """One subject per quarantine reason: the files of THIS run, on this day.
+
+    The finding text holds only a count, and :func:`routing._countless` drops it, so
+    one answer closed the question for every later file with the same reason. The key
+    gets a hash only: the names in ``files`` must not reach the mount."""
+    ingest = ((results or {}).get("sync") or {}).get("ingest") or {}
+    by_reason: dict[str, list[tuple[str, str]]] = {}
+    nested = set()
+    for entry in ingest.get("quarantined") or []:
+        if isinstance(entry, dict) and not entry.get("held"):
+            by_reason.setdefault(str(entry.get("reason", "unknown")), []).append(
+                (str(entry.get("file")), str(entry.get("receipt_id") or "")))
+            if entry.get("parent"):     # on disk this file has another name
+                nested.add(str(entry.get("reason", "unknown")))
+    return {f"quarantine:{reason}": {
+        "hash": digest([day, *("\0".join(f) for f in files)]), "detail": "",
+        "files": [] if reason in nested else [name for name, _receipt in files]}
+            for reason, files in by_reason.items()}
+
+
 def subjects_from_results(
-    results: Mapping[str, Any] | None,
-) -> dict[str, dict[str, str]]:
+    results: Mapping[str, Any] | None, day: str = "",
+) -> dict[str, dict[str, Any]]:
     """``{finding key: {"hash", "detail"}}`` for the owner-class SINGLETONS.
 
     ``detail`` is appended to the question text, because a question that says
     "19 gold documents are unreachable" cannot be answered — "reinstate them
     from the ``_resolved`` batch" needs to know WHICH."""
+    out = _quarantine_subjects(results, day)
+    # These keys have a target signature, which gives the subject; only the files are missing.
+    for key, targets in (((results or {}).get("remediation") or {}).get("exhausted") or {}).items():
+        out[key] = {"hash": digest(targets), "detail": "", "files": list(targets)}
     metrics = (results or {}).get("corpus_invariants")
     if not isinstance(metrics, dict):
-        return {}
-    out: dict[str, dict[str, str]] = {}
+        return out
     row = metrics.get("unreachable_gold")
     docs = row.get("unreachable_docs") if isinstance(row, dict) else None
     if isinstance(docs, list) and docs:

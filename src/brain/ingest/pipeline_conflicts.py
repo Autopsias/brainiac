@@ -9,13 +9,12 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from . import deliverable_claims as claims
 from . import handlers as H
 from . import pipeline_common as common
 from . import pipeline_files as files
-from . import pipeline_nested
 from . import tier_conflicts
 from .pipeline_records import ClaimRecord
 
@@ -30,7 +29,6 @@ class _ContainerWalk:
     targets: dict[str, dict[str, str]] = field(default_factory=dict)
     edges: list[tuple[str, str]] = field(default_factory=list)
     completed_containers: list[tuple[str, str]] = field(default_factory=list)
-    unseen_nested: list[tuple[str, dict[str, Any], int]] = field(default_factory=list)
     error: str | None = None
 
 
@@ -129,7 +127,7 @@ def _raw_originals_sha_index(vault: Path) -> dict[str, str]:
             fd = os.open(entry.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
             with os.fdopen(fd, "r", encoding="utf-8") as fh:
                 meta, _ = fm.parse_text(fh.read())
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             continue
         origin = str(meta.get("origin") or "").strip() if isinstance(meta, dict) else ""
         if not origin:
@@ -230,7 +228,6 @@ class _ContainerTreeWalker:
             m_id = self._lookup_member_id(m_sha)
             m_suffix = Path(m_name).suffix.lower()
             if not m_id:
-                self.walk.unseen_nested.append((cur_id, item, depth))
                 has_unseen = True
                 if _is_potential_container(m_suffix, "", []):
                     sub_err = self.walk_node(cur_id, m_bytes, m_suffix, m_sha, depth + 1)
@@ -326,45 +323,6 @@ def _ordered_conflict_targets(
     return ordered
 
 
-def _admit_unseen_members(
-    record: ClaimRecord,
-    unseen_nested: list[tuple[str, dict[str, Any], int]],
-    floors: list[tuple[str, str]],
-    admit_fn: Callable[[ClaimRecord], Any],
-) -> None:
-    from .. import classification as cls
-
-    trusted_floors = [f for f in floors if f[1] in tier_conflicts.TRUSTED_AUTHORITIES]
-    chosen = (
-        max(trusted_floors, key=lambda item: cls.rank(item[0]))
-        if trusted_floors
-        else max(floors, key=lambda item: cls.rank(item[0]))
-    )
-    req_tier, req_auth = chosen
-    budget = getattr(record, "budget", None)
-    if budget is None:
-        budget = {"bytes": 0, "items": 0}
-    else:  # the walk counted these members; the admission below counts them again
-        budget["items"] -= len(unseen_nested)
-        budget["bytes"] -= sum(len(item.get("data", b"")) for _, item, _ in unseen_nested)
-    grouped: dict[tuple[str, int], list[dict[str, Any]]] = {}
-    for parent_id, item, depth in unseen_nested:
-        grouped.setdefault((parent_id, depth), []).append(item)
-    for (parent_id, depth), items in grouped.items():
-        pipeline_nested.process_nested(
-            items,
-            parent_slug=parent_id,
-            depth=depth,
-            budget=budget,
-            drain=record.drain,
-            provenance=getattr(record, "provenance", None),
-            parent_tier=req_tier,
-            parent_tier_authority=req_auth,
-            origin=claims.origin_of(record.claimed) if record.claimed else None,
-            admit=admit_fn,
-        )
-
-
 def hold_existing(
     vault: Path, note_id: str, floors: list[tuple[str, str]],
     *, original_sha: str, incoming_name: str, index: Any | None,
@@ -388,8 +346,6 @@ def apply_duplicate_tier_conflicts(
     *,
     floors: list[tuple[str, str]],
     index: Any | None,
-    admit_unseen: bool = True,
-    admit_fn: Callable[[ClaimRecord], Any] | None = None,
 ) -> ConflictApplyResult:
     """Discover full container scope, backfill lineage, and commit conflicts in one atomic journal."""
     if not floors:
@@ -472,8 +428,6 @@ def apply_duplicate_tier_conflicts(
         if (walk.error is not None and (conflicts or batch["unresolved_containers"]))
         else None
     )
-    if walk.error is None and admit_unseen and walk.unseen_nested and admit_fn is not None:
-        _admit_unseen_members(record, walk.unseen_nested, floors, admit_fn)
 
     return ConflictApplyResult(
         conflicts=conflicts,
@@ -495,7 +449,7 @@ def read_archived_original_verified(
         fd = os.open(note_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(fd, "r", encoding="utf-8") as fh:
             text = fh.read()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     from .. import frontmatter as fm
 

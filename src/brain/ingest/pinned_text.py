@@ -23,6 +23,7 @@ import sys
 from collections.abc import Callable, Generator
 from pathlib import Path
 
+from .._support.regular_file import MAX_TEXT_CHARS
 from ..atomic_temp import atomic_temp_path
 from .pipeline_files import pinned_parent
 
@@ -55,8 +56,11 @@ def _open_leaf(name: Path, dir_fd: int | None, flags: int) -> int:
 
 
 def read_fd(fd: int) -> bytes:
-    chunks = []
+    chunks, size = [], 0
     while chunk := os.read(fd, 1 << 16):
+        size += len(chunk)
+        if size > MAX_TEXT_CHARS:
+            raise OSError(errno.EFBIG, "file too large")
         chunks.append(chunk)
     return b"".join(chunks)
 

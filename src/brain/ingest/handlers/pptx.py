@@ -9,7 +9,8 @@ from pathlib import Path
 
 from ...security import concealment
 from .base import (IMAGE_FORMATS, ExtractResult, Handler, density_gate, encrypted_office_gate,
-                   ocr_available, ocr_image, ooxml_expansion_gate, too_many_pixels)
+                   ocr_available, ocr_image, old_python_gate, ooxml_expansion_gate,
+                   too_many_pixels)
 from .tables import rows_to_markdown
 
 logger = logging.getLogger(__name__)
@@ -122,6 +123,8 @@ class PptxHandler(Handler):
     def extract(cls, path: Path) -> ExtractResult:
         if not _HAS_PPTX:
             return ExtractResult.quarantine("missing_dependency:python-pptx")
+        if (refused := old_python_gate()) is not None:
+            return refused
         prs = _open_presentation(path)
         if isinstance(prs, ExtractResult):
             return prs

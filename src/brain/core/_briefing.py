@@ -275,7 +275,6 @@ class CoreBriefingService(CoreBound):
 
         self._host._require_host("write the HTML morning brief")
         d = today or _dt.date.today()
-        flt = classification.ClassificationFilter(max_tier=max_tier)
 
         base = self._host.brief(max_recent=max_recent, drain=drain, max_tier=max_tier)
 
@@ -284,10 +283,12 @@ class CoreBriefingService(CoreBound):
         except Exception as exc:  # noqa: BLE001 — logs a warning and reports no stale links
             logging.getLogger(__name__).warning("brief_html: stale_wikilink_targets() failed; reporting none: %s", exc)
             stale_links = []
+        # The gate, not the index level: a tier conflict can hide an end already.
+        ends = {n["id"]: n for s in stale_links for n in (s["from"], s["target"]) if n}
+        visible = {n["id"] for n in egress.apply_gate(ends.values(), max_tier=max_tier)[0]}
         stale_links = [
             s for s in stale_links
-            if flt.allows((s.get("from") or {}).get("classification"))
-            and (s.get("target") is None or flt.allows((s.get("target") or {}).get("classification")))
+            if s["from"]["id"] in visible and (s["target"] is None or s["target"]["id"] in visible)
         ]
 
         try:

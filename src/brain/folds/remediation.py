@@ -333,6 +333,7 @@ class RemediationFoldsService(CoreBound):
             # exhausted files does not change.
             merged = list(dict.fromkeys(exceptions.get(key, []) + targets))
             exceptions[key] = merged
+            results.setdefault("exhausted", {})[key] = merged
         if not run.dry_run and outcome.exhausted:
             self._host._report_extract_exhaustions(run, outcome.exhausted)
 

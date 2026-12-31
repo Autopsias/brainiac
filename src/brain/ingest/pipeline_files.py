@@ -19,8 +19,10 @@ from . import pipeline_common as common
 from .pipeline_move_rescue import _DIR_FLAGS as _DIR_FLAGS
 from .pipeline_move_rescue import UnsafeVaultDir as UnsafeVaultDir
 from .pipeline_move_rescue import _open_dir_nofollow as _open_dir_nofollow
+from .pipeline_names import fit_name as fit_name
+from .pipeline_names import slugify_stem as slugify_stem
 from ..atomic_temp import write_text_atomic
-from .._support.regular_file import read_regular_text
+from .._support.regular_file import read_regular_bytes, read_regular_text
 from ..notes import _SLUG_RE
 
 
@@ -114,7 +116,7 @@ def read_private_record(vault: Path) -> dict[str, Any] | None:
     read it as empty would make every known file look new."""
     path = private_record_path(vault)
     try:
-        raw = path.read_bytes() if path is not None else None
+        raw = read_regular_bytes(path) if path is not None else None
     except FileNotFoundError:
         return None
     if raw is None:
@@ -274,9 +276,12 @@ def load_failures(vault: Path) -> dict[str, int]:
     if not path.exists():
         return {}
     try:
-        return json.loads(read_nofollow(path).decode("utf-8"))
-    except (OSError, ValueError, ReadRefused):
+        found = json.loads(read_nofollow(path).decode("utf-8"))
+    except (OSError, ValueError, RecursionError, ReadRefused):
         return {}
+    if not isinstance(found, dict):
+        return {}
+    return {key: count for key, count in found.items() if type(count) is int}
 
 
 def save_failures(vault: Path, failures: dict[str, int]) -> None:
@@ -374,22 +379,6 @@ def content_key(path: Path) -> str:
     Raises ``ReadRefused`` for one (and for a file over the ingest cap).
     """
     return sha256_bytes(read_nofollow(path, max_bytes=common.MAX_INGEST_BYTES))
-
-
-_SLUG_SANITIZE = re.compile(r"[^A-Za-z0-9]+")
-
-
-def slugify_stem(stem: str) -> str:
-    cleaned = _SLUG_SANITIZE.sub("-", stem).strip("-").lower()
-    if cleaned:
-        return cleaned
-    # LOW-02: a stem with no A-Za-z0-9 at all (a Portuguese/Japanese/etc.
-    # filename) collapsed to the same bare "file" for every such drop, so
-    # two of them on one day collided on one id (`<date>-file`). An 8-char
-    # sha256 prefix of the ORIGINAL stem keeps different non-Latin
-    # filenames apart while staying short and filesystem-safe.
-    digest = hashlib.sha256(stem.encode("utf-8")).hexdigest()[:8]
-    return f"file-{digest}"
 
 
 _ARCHIVE_NAME_SANITIZE = re.compile(r'[\x00-\x1f\x7f:"\\]')
@@ -536,6 +525,7 @@ def claim_path(path: Path, processing_dir: Path, levels: int = 2) -> Path | None
 
 
 def unique_destination(target_dir: Path, name: str) -> Path:
+    name = fit_name(name)
     stem, suffix = Path(name).stem, Path(name).suffix
     dest = target_dir / name
     i = 0
@@ -602,7 +592,7 @@ def _hold(claimed: Path, origin: claims.Origin, reason: str, warnings: list[str]
     """Keep a deliverable that cannot be imported; return where it is now."""
     inbox = claimed.parents[5]
     root = inbox / claims.HELD_DIRNAME / origin.level / (origin.project or "_none")
-    dest = _fresh_folder(root, 4) / claimed.name
+    dest = _fresh_folder(root, 4) / fit_name(claimed.name)
     move_path(claimed, dest, _HELD_LEVELS)
     lines = [f"held_reason: {reason}", *(f"- {w}" for w in warnings),
              f"- {claims.held_fields(claimed, dest)['remedy']}"]
@@ -769,7 +759,7 @@ def existing_note_classification(vault: Path, existing_id: str) -> str | None:
 
     try:
         meta, _ = fm.parse_text(read_regular_text(note_path))
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     value = meta.get("classification")
     return str(value) if value else None

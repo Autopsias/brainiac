@@ -459,65 +459,6 @@ def record_tier_conflict_batch(
     }
 
 
-def record_tier_conflict(
-    vault: Path,
-    *,
-    existing_id: str,
-    existing_tier: str,
-    required_tier: str,
-    original_sha: str,
-    incoming_file: str,
-    authority: str,
-    parent: str | None = None,
-    index: Any | None = None,
-    fail_after_journal: bool = False,
-) -> dict[str, Any] | None:
-    """Persist a durable conflict floor and invalidate stale local derivatives."""
-    if authority not in ALL_AUTHORITIES:
-        raise ValueError(f"unknown conflict authority: {authority!r}")
-    req_norm = cls.normalize(required_tier)
-    if existing_tier in cls.TIERS and cls.rank(req_norm) <= cls.rank(existing_tier):
-        return None
-    vault = Path(vault)
-    recover_conflict_journal(vault, index=index)
-    ledger = conflict_ledger_path(vault)
-    store = _validate_store(_read_json_safe(ledger), ledger)
-    entry = _build_conflict_entry(
-        vault,
-        store,
-        existing_id=existing_id,
-        existing_tier=existing_tier,
-        required_tier=required_tier,
-        original_sha=original_sha,
-        incoming_file=incoming_file,
-        authority=authority,
-        parent=parent,
-        index=index,
-        now=_now_iso(),
-    )
-    if entry is None:
-        return None
-    jpath = conflict_journal_path(vault)
-    _validate_entry(existing_id, entry, jpath)
-    _write_json_atomic(jpath, {"op": "upsert", "record": entry})
-    if fail_after_journal:
-        raise RuntimeError("simulated interruption after conflict journal write")
-    merged = _merge_entry(store, entry)
-    _validate_entry(existing_id, merged, ledger)
-    _write_json_atomic(ledger, store)
-
-    eff = str(merged["effective_tier"])
-    snapshot_invalidated = _invalidate_stale_local_snapshot(
-        vault, existing_id, str(merged["rel_path"]), eff,
-    )
-    index_updated = _reconcile_live_index(index, vault, merged, allow_lower=False)
-    jpath.unlink(missing_ok=True)
-    return {
-        **merged,
-        "index_updated": index_updated,
-        "stale_snapshot_invalidated": snapshot_invalidated,
-    }
-
 
 def resolve_unresolved_container(
     vault: Path,
@@ -742,8 +683,10 @@ def resolve_tier_conflict(
     reviewer: str = "host",
     audit_chain: Any | None = None,
     index: Any | None = None,
+    floor: str | None = None,
 ) -> dict[str, Any]:
-    """Audited host review resolution for a pending conflict entry."""
+    """Audited host review resolution for a pending conflict entry. A dismissal never
+    goes below ``floor``, which is kept in the entry, so a replay after a crash obeys it."""
     if decision not in ("confirm", "dismiss"):
         raise ValueError(f"decision must be 'confirm' or 'dismiss', got {decision!r}")
     clean_reviewer = _sanitize_reviewer(reviewer)
@@ -763,6 +706,8 @@ def resolve_tier_conflict(
 
     now = _now_iso()
     updated = _apply_resolution_decision(entry, note_id, decision)
+    if floor:
+        updated["pre_untrusted_floor"] = _strictest(entry.get("pre_untrusted_floor"), floor)
     u_action, u_record = _unresolved_resolution_update(
         store["unresolved_containers"].get(note_id), note_id, decision, now,
     )

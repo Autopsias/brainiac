@@ -6,6 +6,7 @@ import sqlite3
 from typing import Any
 
 from ..frontmatter import phrase_tokens
+from ..retrieval import reader_scope
 
 
 def identity_owner_rowids(
@@ -25,7 +26,8 @@ def identity_owner_rowids(
             "SELECT note_rowid, 1 FROM aliases WHERE alias_norm=?",
             (query_norm, query_norm),
         ).fetchall()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        reader_scope.refuse(exc, "the search for exact names")
         return set(), set(), set()
     title = {int(rowid) for rowid, is_alias in rows if not is_alias}
     aliases = {int(rowid) for rowid, is_alias in rows if is_alias}
@@ -74,8 +76,9 @@ def title_phrase_records(index: Any) -> list[dict[str, Any]]:
             "COALESCE(NULLIF(effective_date,''), NULLIF(document_date,''), created) "
             "FROM notes"
         ).fetchall()
-    except sqlite3.OperationalError:
-        rows = []
+    except sqlite3.OperationalError as exc:
+        reader_scope.refuse(exc, "the search for exact names")
+        return []  # not cached: the next read can succeed
     records = [
         {
             "rowid": int(row[0]),

@@ -561,7 +561,7 @@ class _ConcealedHtmlParser(html.parser.HTMLParser):
     #: from an ``<svg>`` neither of them extracts would put characters between
     #: two halves of an admitted chunk and read as a shortfall that is not one.
     _SKIP = frozenset({"script", "style", "noscript", "svg", "canvas",
-                       "iframe", "object", "embed"})
+                       "iframe", "object"})
 
     def __init__(self, sheet: dict[str, str] | None = None,
                  seen: Callable[[str], None] | None = None) -> None:

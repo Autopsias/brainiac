@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 
 from .. import classification as cls
@@ -78,11 +79,13 @@ def _target_stages(
         "dense": _stage(
             trace.dense_order,
             rowid,
-            rank=dense_rank,
+            rank=None if dense_rank == "beyond" else dense_rank,
             cutoff=trace.candidate_limit,
             matched=dense_rank is not None,
         ),
     }
+    if dense_rank == "beyond":
+        stages["dense"]["beyond_nearest"] = index.backend.max_k
     if identity_redacted:
         stages["exact"] = {
             "rank": None,
@@ -148,8 +151,14 @@ def diagnose_target(
     max_tier: str,
     trace: Any,
     final_rank: int | None,
+    exclude_ids: Collection[str] = (),
 ) -> dict[str, Any]:
-    """Project the production trace through target-safe egress rules."""
+    """Project the production trace through target-safe egress rules.
+
+    ``exclude_ids`` are hidden by a level conflict that the index does not show
+    yet: each gets the reply of a missing id, before any inspection."""
+    if target_id in exclude_ids:
+        return _missing_target(target_id, max_tier, trace)
     row = index.conn.execute(
         "SELECT rowid, classification FROM notes WHERE id=?", (target_id,)
     ).fetchone()
@@ -159,7 +168,7 @@ def diagnose_target(
     if not cls.ClassificationFilter(max_tier=max_tier).allows(classification):
         return {"target": "withheld", "verdict": "withheld"}
     identity_redacted = target_id in index.identity_egress_redacted_ids(
-        query, max_tier
+        query, max_tier, exclude_ids=exclude_ids
     )
     stages = _target_stages(
         index, query, rowid, trace, identity_redacted=identity_redacted

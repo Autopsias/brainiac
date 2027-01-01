@@ -49,7 +49,7 @@ _PS_UPLOAD_OPTS = frozenset(
     }
 )
 _PS_BODY_OPTS = frozenset({"-form", "-body"})
-_PS_READ_CMDLETS = frozenset({"get-content", "gc", "get-item", "gi"})
+_PS_READ_CMDLETS = frozenset({"get-content", "gc", "cat", "type", "get-item", "gi"})
 _PS_CD_CMDLETS = frozenset(
     {
         "set-location",

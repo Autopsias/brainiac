@@ -37,6 +37,7 @@ import os
 import re
 import time
 from collections.abc import Sequence
+from functools import partial
 from typing import NamedTuple
 
 from ._common import (
@@ -50,6 +51,7 @@ from ._common import (
     _UPLOAD_EQ_PREFIXES as _UPLOAD_EQ_PREFIXES,
     _UPLOAD_FLAGS as _UPLOAD_FLAGS,
     _URL_RE as _URL_RE,
+    _SEND_WRAPS,
     ShellAnalysis as ShellAnalysis,
     _at_path as _at_path,
     _bin_name as _bin_name,
@@ -59,6 +61,7 @@ from ._common import (
     _is_git_outbound as _is_git_outbound,
     _read_all_attachments as _read_all_attachments,
     _resolve_dir_change as _resolve_dir_change,
+    _wrapped_at,
 )
 from .control import Cwds, TooManyPaths, Values, bash_paths
 from .lexer import (
@@ -77,6 +80,16 @@ from .lexer import (
 from .paths import (
     Reach,
     is_contained_write,
+)
+from .piped import (
+    FileAt,
+    Pipes,
+    existing_files,
+    inner_command,
+    is_network_target,
+    only_reads_text,
+    possible_folders,
+    reader_words,
 )
 from .plain import settled
 
@@ -98,6 +111,8 @@ _INTERPRETERS = frozenset(
     }
 )
 _SHELL_BINS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
+#: Wrappers that are programs: a `cd` behind one does not move the shell.
+_PROGRAMS = frozenset(_SEND_WRAPS) - set("env xargs nice timeout command builtin nohup exec".split())
 
 
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -113,6 +128,10 @@ class _SegResult(NamedTuple):
     exits_branch: bool = False
     resolved: tuple[str, ...] = ()
     words: tuple[Reach, ...] = ()
+    reads: tuple[FileAt, ...] = ()  # words of a command that prints its files
+    maybe_cwds: tuple[str | None, ...] = ()  # of a `cd` after `then`: it may not run
+    sends: bool = False  # can send its input off this computer; a local write does not
+    text_only: bool = False  # `grep`/`sed`: sends only through a later stage
 
 
 def _strip_env_prefixes(argv: list[str]) -> list[str]:
@@ -254,6 +273,11 @@ def _unwrap_once(
         return (_unwrap_timeout(rest), None, [])
     if name == "xargs":
         return (_unwrap_xargs(rest, attachments), None, [])
+    if name in _PROGRAMS:
+        rem = rest[_wrapped_at(name, rest) :]
+        if name == "flock" and rem[:1] in (["-c"], ["--command"]):
+            return (None, next(iter(rem[1:]), None), [])
+        return (rem, None, [])
     if name in _SHELL_BINS:
         return (None, _extract_shell_c(rest), [])
     return (None, None, [])
@@ -265,6 +289,7 @@ def _unwrap_command(
     seg_cwd: str | None,
     *,
     max_steps: int = _MAX_UNWRAP_DEPTH,
+    ran: set[str] | None = None,  # gets the name of each wrapper that is removed
 ) -> tuple[list[str], str | None, str | None, str | None]:
     cur = _strip_env_prefixes(argv)
     eff_cwd = seg_cwd
@@ -274,6 +299,8 @@ def _unwrap_command(
         next_argv, shell_c, chdirs = _unwrap_once(
             _bin_name(cur[0]), cur[1:], attachments
         )
+        if ran is not None and (next_argv is not None or shell_c is not None):
+            ran.add(_bin_name(cur[0]))
         for d in chdirs:
             eff_cwd = _resolve_dir_change(eff_cwd, d)
         if shell_c is not None:
@@ -358,6 +385,7 @@ def _classify_find_execs(
     extras: list[str] = []
     resolved: list[str] = []
     words: list[Reach] = []
+    reads: list[FileAt] = []
     for sub_argv in exec_cmds:
         res = _classify_argv(
             sub_argv,
@@ -376,6 +404,7 @@ def _classify_find_execs(
             extras.append(res.extra)
         resolved.extend(res.resolved)
         words.extend(res.words)
+        reads.extend(res.reads)
     return _SegResult(
         outbound,
         None,
@@ -383,6 +412,8 @@ def _classify_find_execs(
         "\n".join(extras),
         resolved=tuple(resolved),
         words=tuple(words),
+        reads=tuple(reads),
+        sends=outbound,
     )
 
 
@@ -419,10 +450,30 @@ def _classify_shell_c(
         False,
         sub.resolved_paths,
         sub.words,
+        sends=sub.outbound,
     )
 
 
-def _classify_argv(
+def _classify_argv(argv: list[str], **given) -> _SegResult:
+    """:func:`_classify_unwrapped`, which also keeps what a URL before the program meant."""
+    ran: set[str] = set()  # never a word that is only an argument or a variable
+    res = _classify_unwrapped(argv, ran=ran, **given)
+    if _PROGRAMS.isdisjoint(ran) or res.deny == _TOO_MANY_PATHS:
+        return res
+    if res.deny:  # shell text behind a program that the analysis cannot read
+        text = " ".join(argv)
+        if _URL_RE.search(text) or not _OUTBOUND_BINS.isdisjoint(re.findall(r"[\w.-]+", text)):
+            return res
+        res = _SegResult(True, cand_cwd=given["shell_cwds"][0])
+    elif not any(_URL_RE.search(t) for t in argv):
+        return res
+    own = _collect_attachments(_bin_name(argv[0]), argv[1:])
+    atts = res.atts + tuple((p, c) for p in own for c in given["shell_cwds"])
+    # The program may send what a pipe hands it, as an unknown command with a URL did.
+    return res._replace(outbound=True, atts=atts, sends=True, text_only=False)
+
+
+def _classify_unwrapped(
     argv: list[str],
     *,
     shell_cwds: list[str | None],
@@ -431,11 +482,12 @@ def _classify_argv(
     heredoc_text: str,
     deadline: float,
     depth: int,
+    ran: set[str],
 ) -> _SegResult:
     shell_cwd = shell_cwds[0]
     cmd_atts: list[str] = []
     unwrapped, shell_c, cmd_cwd, unwrap_err = _unwrap_command(
-        argv, cmd_atts, shell_cwd, max_steps=_MAX_UNWRAP_DEPTH - depth
+        argv, cmd_atts, shell_cwd, max_steps=_MAX_UNWRAP_DEPTH - depth, ran=ran
     )
     if unwrap_err:
         return _SegResult(False, unwrap_err)
@@ -469,7 +521,7 @@ def _classify_argv(
                 depth=depth,
             )
             return found._replace(atts=atts + found.atts, cand_cwd=shell_cwd)
-    cd_changed = name in ("cd", "pushd")
+    cd_changed = name in ("cd", "pushd") and _PROGRAMS.isdisjoint(ran)
     cand_cwd = (
         _resolve_dir_change(shell_cwd, _extract_cd_target(unwrapped[1:]))
         if cd_changed
@@ -496,6 +548,9 @@ def _classify_argv(
         cd_changed,
         name in ("exit", "return"),
         resolved,
+        reads=reader_words(name, unwrapped[1:], eff_cwds),
+        sends=outbound and name != "tee",
+        text_only=outbound and only_reads_text(unwrapped[0], unwrapped[1:]),
     )
 
 
@@ -525,8 +580,8 @@ def _classify_segment(
         for d in out_targets
         for c in shell_cwds
     )
-    res = _classify_argv(
-        argv,
+    classify = partial(
+        _classify_argv,
         shell_cwds=shell_cwds,
         trusted_cwd=trusted_cwd,
         guard_vault=guard_vault,
@@ -534,19 +589,30 @@ def _classify_segment(
         deadline=deadline,
         depth=depth,
     )
+    res = classify(argv)
     if res.deny:
         return (res, open_braces)
+    if (bare := inner_command(argv_tokens)) != argv:
+        inner = classify(bare)
+        if inner.deny:
+            return (inner, open_braces)
+        res = res._replace(
+            outbound=res.outbound or inner.outbound,
+            atts=tuple(dict.fromkeys(res.atts + inner.atts)),
+            extra="\n".join(filter(None, (res.extra, inner.extra))),
+            resolved=res.resolved + inner.resolved,
+            words=res.words + inner.words,
+            reads=tuple(dict.fromkeys(res.reads + inner.reads)),
+            maybe_cwds=(inner.cand_cwd,) if inner.cd_changed else (),
+            sends=res.sends or inner.sends,
+            text_only=res.text_only and (inner.text_only or not inner.sends),
+        )
+    if any(is_network_target(d) for d in out_targets):
+        redir_atts += tuple(existing_files(res.reads, deadline))
+        res = res._replace(sends=True, text_only=False)
     return (
-        _SegResult(
-            redir_outbound or res.outbound,
-            None,
-            redir_atts + res.atts,
-            res.extra,
-            res.cand_cwd,
-            res.cd_changed,
-            res.exits_branch,
-            res.resolved,
-            res.words,
+        res._replace(
+            outbound=redir_outbound or res.outbound, atts=redir_atts + res.atts
         ),
         open_braces,
     )
@@ -684,6 +750,7 @@ def analyze_bash(
     cur_cwd: str | None = cwd
     alt_cwds: list[str | None] = []
     in_pipe = False
+    pipes = Pipes(deadline, command)
     or_pending: tuple[bool, str | None] = (False, None)
     subshell_stack: list[
         tuple[str | None, list[str | None], tuple[bool, str | None]]
@@ -691,7 +758,7 @@ def analyze_bash(
     open_braces = 0
     root_cwd = trusted_cwd if trusted_cwd is not None else (cwd or "")
 
-    for seg, sep in segments:
+    for index, (seg, sep) in enumerate(segments):
         opens = sum(1 for tok, is_op in seg if is_op and tok == "(")
         closes = sum(1 for tok, is_op in seg if is_op and tok == ")")
         for _ in range(opens):
@@ -715,11 +782,14 @@ def analyze_bash(
         cur_cwd, alt_cwds, in_pipe, or_pending = _advance_cwd(
             cur_cwd, alt_cwds, in_pipe, or_pending, res, sep
         )
+        alt_cwds = [*alt_cwds, *possible_folders(res.maybe_cwds)]
         for _ in range(min(closes, len(subshell_stack))):
             cur_cwd, alt_cwds, or_pending = subshell_stack.pop()
             in_pipe = sep in ("|", "|&")
         any_outbound = any_outbound or res.outbound
-        all_attachments.extend(res.atts)
+        sends = res.sends or (pipes.net and res.outbound)
+        later = segments[index + 1 :] if res.text_only and not pipes.net else None
+        all_attachments += [*res.atts, *pipes.stage(seg, sep, res.reads, sends, later)]
         all_resolved.extend(res.resolved)
         words.extend(res.words)
         if res.extra:

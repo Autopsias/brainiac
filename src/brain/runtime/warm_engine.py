@@ -4,7 +4,7 @@ WHY. A cold `brain search` spent ~8 of its 14 s loading the embedder and the
 reranker and warming caches; the same search in a warm process took 0.6 s
 without rerank and ~9 s with it (measured 2026-11-28, load 12-42).
 
-WHAT. The read verbs (READ_VERBS) hand their argv to this process over a Unix
+WHAT. The model-loading read verbs (READ_VERBS) hand their argv to this process over a Unix
 socket and print its answer. The socket lives in a 0700 folder under
 `config_hostpaths.host_private_base()`, so only the owning account can connect.
 Each request runs the normal `cli.main` with a FRESH BrainCore (fresh index
@@ -29,10 +29,9 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-READ_VERBS = frozenset({
-    "search", "hybrid-search", "diagnose", "dossier", "grep", "bases-query",
-    "graph-expand", "get", "read", "recent",
-})
+# Only the verbs that load a model. The engine answers one request at a time, so a
+# short read (`recent`, `get`, `grep`) sent here would wait behind a search.
+READ_VERBS = frozenset({"search", "hybrid-search", "diagnose", "dossier"})
 _GLOBAL_OPTS_WITH_VALUE = {"--vault"}
 _MAX_REQUEST = 1 << 20
 

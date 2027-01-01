@@ -224,7 +224,6 @@
   "brain.mcp_supersede_verbs": "brain.mcp_tools._supersede_verbs",
   "brain.mcp_verbs": "brain.mcp_tools._verbs",
   "brain.model_slot": "brain.retrieval.model_slot",
-  "brain.multihop": "brain.retrieval.multihop",
   "brain.originals_resolve": "brain.cli_cmds.originals_resolve",
   "brain.overlay_core": "brain.overlays.core",
   "brain.overlay_generated": "brain.overlays.generated",

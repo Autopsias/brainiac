@@ -351,6 +351,8 @@ def check_quarantine(vault: Path) -> dict:
     A held deliverable (``inbox/_held/``) is shown without its project name and never
     fails the report: the ``deliverable-held`` alert asks the owner, and the counts
     must match an older engine's (``update.components.only_existing_vault_warnings``)."""
+    from ..maintenance.healthlog import pending_file_state
+
     surface = "Quarantined drops (dropped in, not ingested)"
     qdir = Path(vault) / "inbox" / "_quarantine"
     held_dir = Path(vault) / "inbox" / "_held"
@@ -360,16 +362,13 @@ def check_quarantine(vault: Path) -> dict:
     resolved = 0
     try:
         for f in qdir.rglob("*"):
-            if not f.is_file() or f.name.endswith(".reason.txt"):
-                continue
-            if f.name in {".DS_Store", "DISPOSITION.md"} or f.name.endswith(".RESOLVED.txt"):
-                continue
-            if any(p.name.startswith("_resolved") for p in f.relative_to(qdir).parents):
+            state = pending_file_state(f, qdir)
+            if state == "resolved":
                 resolved += 1
+            if state != "pending":
                 continue
             live[f.relative_to(qdir).parts[0]] = live.get(f.relative_to(qdir).parts[0], 0) + 1
-        held = sum(f.is_file() and f.name != ".DS_Store" and not f.name.endswith(".reason.txt")
-                   for f in held_dir.rglob("*"))
+        held = sum(pending_file_state(f, held_dir) == "pending" for f in held_dir.rglob("*"))
     except OSError as exc:
         return _row(surface, UNKNOWN, f"could not read {qdir}: {exc}")
     total = sum(live.values())

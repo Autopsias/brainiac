@@ -31,7 +31,7 @@
     "primary_package": {
       "excluded_from_transitive": true,
       "name": "brainiac-cli",
-      "version": "0.30.0"
+      "version": "0.31.0"
     },
     "targets": {
       "py3.10:linux-arm64:audit": {
@@ -77215,6 +77215,6 @@
       }
     }
   },
-  "public_key": "cd1e2790ed5dde49397d90b963768ee4e1ae8fb51fecdc037cc0ad9c4dbc8283",
-  "signature": "68c3e43a5d5f60259d9157749ebd6858d1fc506d45e55ef276f6ac017a175741541d19c9dac4baab89e2f056c40d172cd78cf73df1518511e7f32ada6d6b060a"
+  "public_key": "84be3d21503855e4a718c141fa3e9df2cd6e7b0ec37e25beade90f1b6afbf495",
+  "signature": "a8a2384c4126b72d9264a78292d061bd6591497d12a61ed5c7d701a5521f9e84341f8ee1c4e8bc3da822d43ef006f562a62446bc3af6329de6f32efd98af430d"
 }

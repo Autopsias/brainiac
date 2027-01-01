@@ -131,7 +131,6 @@ class BrainIndex:
         # lexicon are both derived from the immutable ``notes`` table, so build
         # them once per index lifetime (not per query). None until first use.
         self._link_graph: Any | None = None
-        self._entity_lex: Any | None = None
         # ADR-0008's title-phrase tier verifies candidate titles itself instead
         # of trusting FTS token-OR semantics. Cache both the small immutable
         # projection and a token -> title-record prefilter per index generation:
@@ -568,39 +567,6 @@ class BrainIndex:
 
     def _link_graph_cached(self) -> Any:
         return self._graph._link_graph_cached()
-
-    def _entity_lexicon_cached(self) -> Any:
-        return self._graph._entity_lexicon_cached()
-
-    def hybrid_search_graph(
-        self,
-        query: str,
-        k: int = 10,
-        *,
-        rerank: bool = False,
-        rerank_top: int = RERANK_TOP_DEFAULT,
-        rrf_k: int = 60,
-        depth: int = 2,
-        graph_weight: float = 0.5,
-        seed_flat_top: int = 3,
-        flat_pool: int = 30,
-        return_trace: bool = False,
-    ) -> list[Hit] | tuple[list[Hit], dict]:
-        return self._graph.hybrid_search_graph(
-            query,
-            k,
-            rerank=rerank,
-            rerank_top=rerank_top,
-            rrf_k=rrf_k,
-            depth=depth,
-            graph_weight=graph_weight,
-            seed_flat_top=seed_flat_top,
-            flat_pool=flat_pool,
-            return_trace=return_trace,
-        )
-
-    def _graph_hit(self, note_id: str) -> Hit | None:
-        return self._graph._graph_hit(note_id)
 
     def _apply_rerank(
         self,

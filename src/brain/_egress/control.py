@@ -29,7 +29,7 @@ from functools import partial
 
 from . import program
 from .fetch import FETCH, fetched
-from ._common import _GIT_GLOBAL_TAKES_ARG, _bin_name
+from ._common import _GIT_GLOBAL_TAKES_ARG, _WRAPS, _bin_name
 from .assigned import _ASSIGN_RE, MAX_TEXT, TooManyPaths, Values, _assignments, _bounded
 from .defaults import SOME, edited, filled, known_words, split_words, whole_words
 from .find import _FIND, _exec_bodies, _find_tests, _root_end
@@ -101,17 +101,6 @@ _READ = frozenset(
 )
 _GIT_READ = frozenset("commit log show diff grep add tag blame status".split())
 _KEYWORDS = frozenset("if then else elif do while until ! { time coproc".split())
-#: Programs that run the command after them, and their options that take a value.
-_WRAPS = {
-    "sudo": frozenset("-u -g -h -p -C -D -R -T -U".split()),
-    "doas": frozenset("-u -C".split()),
-    "env": frozenset("-u -C -S".split()),
-    "xargs": frozenset("-I -L -n -P -d -s -E -J -a -R".split()),
-    "nice": frozenset({"-n"}),
-    "timeout": frozenset("-s -k --signal --kill-after".split()),
-    "parallel": frozenset("-j -S -N -n -a -I --jobs --joblog".split()),
-    **dict.fromkeys("command builtin nohup exec setsid busybox toybox".split(), frozenset[str]()),
-}
 #: Modes that leave the owner in, so the guard still runs from that directory.
 _OPEN_MODE_RE = re.compile(
     r"[0-7]?7[0-7]{2}|[ugoa]*\+[rwxXst]+|[go]+[-+=][rwxXstugo]*"
@@ -721,7 +710,8 @@ def _set_by_command(segments: Segments, heredoc_text: str) -> Values:
         elif name in ("echo", "printf"):
             fed.extend(args)
     # Only a value that can leave the directory matters; the rest stays unknown.
-    lines = [v for f in fed for v in {f, *f.split()} if v[:1] in ("~", "/", "$")]
+    # A fixed order: with a set, one run in two refused the same harmless loop as too long.
+    lines = [v for f in fed for v in dict.fromkeys((f, *f.split())) if v[:1] in ("~", "/", "$")]
     if lines:
         _bounded(len(readers) * len(lines))
         out.extend({r: [*lines, "$_"]} for r in readers)

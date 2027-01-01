@@ -404,7 +404,7 @@ run_result() {
     fi
   else
     # shortcut: non-macOS hosts parse with python3; no python3 reads as failed.
-    python3 - "$OUT" <<'PY' 2>/dev/null || echo failed
+    python3 -I - "$OUT" <<'PY' 2>/dev/null || echo failed
 import json, sys
 r = json.load(open(sys.argv[1], encoding="utf-8"))
 status = str(r.get("status", ""))
@@ -429,7 +429,7 @@ json_value() {
     v="$(plutil -extract "$1" raw -o - "$OUT" 2>/dev/null || true)"
     case "$v" in ''|*[!0-9.]*) echo null ;; *) echo "$v" ;; esac
   else
-    python3 - "$OUT" "$1" <<'PY' 2>/dev/null || echo null
+    python3 -I - "$OUT" "$1" <<'PY' 2>/dev/null || echo null
 import json, sys
 v = json.load(open(sys.argv[1], encoding="utf-8"))
 for k in sys.argv[2].split("."):
@@ -441,8 +441,33 @@ PY
 
 # Write a record atomically; a failed write fails the task (74), so no reader
 # ever sees a success the runner could not record.
+# The Cowork sandbox can write <vault>/.brain/, so no step goes by that path:
+# .brain is opened without following a link, and the temp file is created and
+# written through one handle that a swapped name cannot redirect.
 write_record() {
-  if ! { mkdir -p "$(dirname "$1")" && [ ! -d "$1" ] && TMP="$(mktemp "$1.XXXXXX")" && printf '%s\n' "$2" > "$TMP" && chmod 644 "$TMP" && { [ ! -L "$1" ] || rm -f "$1"; } && mv -f "$TMP" "$1"; }; then
+  if ! python3 -I - "$BRAIN_VAULT" "${1##*/}" "$2" 2>> "$LOG" <<'PY'
+import os, secrets, sys
+vault, name, text = sys.argv[1:4]
+folder = os.O_RDONLY | os.O_DIRECTORY
+os.makedirs(vault, exist_ok=True)
+root = os.open(vault, folder)
+try:
+    os.mkdir(".brain", 0o755, dir_fd=root)
+except FileExistsError:
+    pass
+brain = os.open(".brain", folder | os.O_NOFOLLOW, dir_fd=root)
+tmp = f"{name}.{secrets.token_hex(8)}"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=brain)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        os.fchmod(out.fileno(), 0o644)
+        out.write(text + "\n")
+    os.replace(tmp, name, src_dir_fd=brain, dst_dir_fd=brain)  # replaces a link, never follows it
+except BaseException:
+    os.unlink(tmp, dir_fd=brain)
+    raise
+PY
+  then
     echo "=== brain-nightly: could not write $1 ===" >> "$LOG"
     exit 74
   fi

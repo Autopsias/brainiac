@@ -7,6 +7,34 @@ Ruling 3, superseding the earlier opaque `v1, v2, ...` counter).
 
 ## [Unreleased]
 
+## [0.31.0] — 2027-01-01
+### Security
+- **The guard now checks a file that a pipe hands to a command that sends data.** `cat notes.md | curl -d @- …` passed, although `curl -d @- … < notes.md` was refused. Both are now inspected for the terms of your vault. This covers the usual commands that print a file (`cat`, `grep`, `base64`, `tar` and others), also in a group or a loop. The guard also sees a sending command after `do`, `then`, `!` or a `case` pattern; before, it did not. The limits are in `docs/security-acceptances.md`, A-06, limit 2.
+- **The report of `brain sync` and `brain rebuild` no longer names a file that an open level conflict hides.** The search already hid such a file from a reader with a limited level, but the report could still show its id and its path. Such a reader now sees only the number of files.
+- **The guard sees a sending command behind `stdbuf`, `caffeinate`, `sudo`, `flock` and similar programs.** Before, it did not check such a command.
+- **The guard reads a file named by a bundled or short option,** for example `curl -sT file`, `curl -sd@file`, `gh issue create -F file` or `wget --post-fi=file`.
+- **The guard again reads a piped file when `grep` or `sed` hands it to a later command that can send it.**
+- **The host jobs no longer write through a linked `.brain` folder, and no longer load a Python file from the current folder.**
+- **A new vault now waits for your approval.** The hourly job only reports a setup request (`brain alerts` says so; `brain provision-drain` shows the command). You approve it with `brain provision-local <vault> --workspace <folder>`. Before, any folder next to a registered workspace was set up on its own.
+### Fixed
+- **The long-running server sees what another process added or rebuilt,** on search, dossier, get, grep and recent. Before, it could call an existing note only "probable" or miss a newer note until a restart.
+- **The resident server keeps its `own_output` and `drift` marks** after it answers a question that needs a second look at the vault.
+- **Two slow paths are fixed:** a note with thousands of spaces after `generated_by:`, and an email with many nested parts.
+- **An email keeps a file that sits inside its formatted text.** A PDF inside the HTML side of a message was left out with no warning. The original `.eml` stays in `raw/originals/`: import it again to get the file.
+- **`brain recent`, `get` and `grep` no longer wait behind a search.** The resident process now answers only the commands that load a model.
+- **`brain status` reports a job that stopped running,** with the same rule as `brain doctor` (`escalated_branches`).
+- **The hint about newer notes no longer counts retired notes.**
+- **The quarantine counts of `doctor`, the monthly summary and the health history now use one rule.** Hidden files, reason files and resolved files are not counted.
+- **`brain connect` reads the switch `BRAIN_MCP_SKILLS_DISABLED`,** the same name as the server.
+- **The guard no longer counts a web address in a `grep` or `sed` pattern as a send.**
+- **The guard gives the same answer each time.** It refused some harmless commands with `while read` loops as too long in about half of the runs.
+- **A digitally signed email keeps its attachments.** The import put one empty file in their place and gave no warning. A forwarded email inside a signed email also keeps its text. Import an earlier signed email again to get its attachments.
+- **The guard no longer refuses a command whose input is `/dev/null`.** That input is always empty, so nothing can leave the Mac with it. A real input file is inspected as before.
+
+### Removed
+
+- The unused graph search (`hybrid_search_graph`, `retrieval/multihop.py`) is removed. No command or server tool called it.
+
 ## [0.30.0] — 2026-12-31
 ### Security
 - **`brain maintain` no longer names hidden notes to a reader with a limited level.** Such a reader now gets dates and counts, and no warning lines. A full reader and the hourly job see the same report as before.

@@ -541,6 +541,23 @@ owner-gated.**
 2. **The guard matches declared terms on word boundaries.** It cannot see a
    paraphrase, an undeclared codename, or a fact the model restates in its own
    words. It is a floor, not a seal.
+   It also reads the files a command sends. Since 2026-12-31 this includes a file that a
+   pipe hands on (`cat f | curl -d @- …`), when a known program that prints files
+   (`READERS` in `src/brain/_egress/piped.py`) names it. These still get through:
+   - a file that another program reads (`python3 x.py | curl …`, `git show … | curl …`), or
+     that a quoted shell reads (`sh -c 'cat f' | curl …`);
+   - a file that `find` finds (`find … -exec cat {} \; | curl …`, `find … -exec curl -d @{} …`);
+   - a brace list in an upload option (`curl -d @{a,b}.md`), and a group sent to `/dev/tcp`
+     (`{ cat f; } > /dev/tcp/…`);
+   - a folder (`grep -r x folder | …`, `tar c folder | …`), and a name in a variable
+     (`cat $F | …`), as with `curl -d @$F`;
+   - a file that one command writes and a later command sends under another name.
+   - an option value or a name of digits after a `cd` into a folder that the guard cannot know
+     (`cd "$D" && grep --file=f x | …`), because most such words are counts (`head -20`);
+   - a file that `scp` or `rsync` copies: the guard judges the text of that command only.
+   - a relative file name after a `cd` that may not run (`if …; then cd d; fi`), when a second
+     `cd`, a `&`, `sh -c`, `find -exec` or a `case x in (x) cd d` stands between them; and after
+     a `cd` into a folder that the same command makes (`mkdir d; cd d; curl -T ../f …`).
 3. **On the host, the union follows what a call NAMES on disk, and the primary
    read channel names nothing** (s06 rounds 7-8, 2026-09-03). Each call resolves
    its vault from the host registry, matching the working directory, any

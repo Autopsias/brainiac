@@ -131,7 +131,7 @@ EOF
 # Iterate REGISTERED host workspaces (dedup by vault_path) — vault-generic:
 # a new `brainiac-install`/`brainiac-cowork-setup` registration is picked up
 # on the next Sunday with zero extra wiring.
-python3 - "$REGISTRY" <<'PY' | while IFS=$'\t' read -r VAULT WS; do
+python3 -I - "$REGISTRY" <<'PY' | while IFS=$'\t' read -r VAULT WS; do
 import json, sys
 seen = set()
 for e in json.load(open(sys.argv[1])).get("entries", []):
@@ -179,7 +179,7 @@ PY
   STATUS_DIAG=$(BRAIN_VAULT="$VAULT" "$BRAIN_BIN" --role vm status --json 2>&1 || true)
   DOCTOR_DIAG=$(BRAIN_VAULT="$VAULT" "$BRAIN_BIN" --role vm doctor --json 2>&1 || true)
 
-  if ! python3 - "$SETTINGS_JSON" "$MCP_JSON" "$RUN_WORKDIR" "$PACKET_JSON" "$VAULT" "$BRAIN_BIN" "$STATUS_DIAG" "$DOCTOR_DIAG" <<'PY'
+  if ! python3 -I - "$SETTINGS_JSON" "$MCP_JSON" "$RUN_WORKDIR" "$PACKET_JSON" "$VAULT" "$BRAIN_BIN" "$STATUS_DIAG" "$DOCTOR_DIAG" <<'PY'
 import hashlib, json, os, subprocess, sys
 from pathlib import Path
 
@@ -377,7 +377,11 @@ PY
   SPEND_OP_ID=""
   SPEND_RESERVED_USD=""
   SPEND_DECISION="$("$SPEND_PY" - "$VAULT" "$CLAUDE_HAS_BUDGET" "$SCRIPT_DIR" <<'PY'
-import os, sys
+import sys
+# `python -` puts the current folder first on the import path; drop it before any import.
+if sys.path[:1] == [""]:
+    del sys.path[0]
+import os
 from pathlib import Path
 vault, has_budget, script_dir = sys.argv[1], sys.argv[2] == "1", Path(sys.argv[3])
 try:
@@ -485,7 +489,7 @@ $PACKET_TEXT"
     # live at Internal, bind them into a host context manifest for locked
     # revalidation during `brain write --untrusted-author`, check symlink
     # containment, and stage host-assembled notes outside the vault.
-    if python3 - "$OUT_JSON" "$PACKET_JSON" "$VAULT" "$BRAIN_BIN" "$PROPOSAL_DIR" "$COMMIT_LIST" "$ACTIONS_JSON" "$CONTEXT_MANIFEST" <<'PY' 2>>"$LOG"
+    if python3 -I - "$OUT_JSON" "$PACKET_JSON" "$VAULT" "$BRAIN_BIN" "$PROPOSAL_DIR" "$COMMIT_LIST" "$ACTIONS_JSON" "$CONTEXT_MANIFEST" <<'PY' 2>>"$LOG"
 import datetime as dt
 import hashlib
 import json
@@ -737,7 +741,7 @@ PY
       else
         # Record host-validated action requests into .brain/memory/hot.md (never inbox.jsonl)
         # via a regular-file, single-link check and contained atomic replacement.
-        python3 - "$VAULT" "$ACTIONS_JSON" <<'PY' 2>>"$LOG" || true
+        python3 -I - "$VAULT" "$ACTIONS_JSON" <<'PY' 2>>"$LOG" || true
 import datetime as dt, errno, json, os, stat, sys, tempfile
 from pathlib import Path
 
@@ -859,7 +863,11 @@ PY
   # reservation unresolved in the ledger rather than releasing it.
   if [ -n "$SPEND_OP_ID" ]; then
     "$SPEND_PY" - "$SPEND_OP_ID" "$OUT_JSON" "$SCRIPT_DIR" >>"$LOG" 2>&1 <<'PY' || true
-import json, math, sys
+import sys
+# `python -` puts the current folder first on the import path; drop it before any import.
+if sys.path[:1] == [""]:
+    del sys.path[0]
+import json, math
 from pathlib import Path
 op_id, out_json, script_dir = sys.argv[1], sys.argv[2], Path(sys.argv[3])
 try:
@@ -895,7 +903,7 @@ PY
   fi
 
   # Render a human-readable transcript from the structured NDJSON into $LOG.
-  python3 - "$OUT_JSON" >> "$LOG" 2>>"$LOG" <<'PY' || true
+  python3 -I - "$OUT_JSON" >> "$LOG" 2>>"$LOG" <<'PY' || true
 import json, sys
 try:
     with open(sys.argv[1]) as fh:
@@ -926,7 +934,7 @@ PY
 
   # Heartbeat (WATCHDOG-01) + OBS-04 metering + validated action_required.
   mkdir -p "$(dirname "$STATE")" 2>>"$LOG" || true
-  python3 - "$STATE" "$VAULT" "$RC" "$OUT_JSON" "$OUTCOME" "$ACTIONS_JSON" <<'PY'
+  python3 -I - "$STATE" "$VAULT" "$RC" "$OUT_JSON" "$OUTCOME" "$ACTIONS_JSON" <<'PY'
 import json, sys, datetime
 from pathlib import Path
 path, vault, rc, out_json, outcome, actions_path = (

@@ -99,7 +99,7 @@ def two_passes(
     if limited is None:
         with folding_for(max_tier):
             return search(), None, None if max_tier in (None, cls.TIERS[-1]) else SHARED_PLACES
-    reader_scope.forget(core.index)  # the count and the exact-name check read the names again
+    reader_scope.refresh(core.index)  # for the count and the exact-name check
     left = search_deadline.remaining()
     if left is not None and left < COUNT_PASS_MIN_SECONDS:
         return limited[0], None, COUNT_INCOMPLETE
@@ -109,8 +109,7 @@ def two_passes(
     except Exception:  # noqa: BLE001 — a failed count must never cost the results; the reply says so
         counted, complete = None, False
     if not reader_scope.still_holds(limited[1]):  # a note can have a higher level now
-        if reader_scope.rebuilt(core.index):  # the open file is the old one
-            reader_scope.reopen(core.index)
+        reader_scope.refresh(core.index)  # after a rebuild the open file is the old one
         with folding_for(max_tier):
             return search(), None, SHARED_PLACES
     return limited[0], counted, None if complete else COUNT_INCOMPLETE

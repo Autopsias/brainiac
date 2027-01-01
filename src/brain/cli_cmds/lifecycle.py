@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -391,6 +392,8 @@ def _run_provision_drain(args, ctx) -> int:
         for h in res["handled"]:
             lines.append(f"  {h.get('vault')}: {h.get('status')}"
                          + ("" if h.get("ok") else " (NOT ok)"))
+        for w in res["waiting"]:
+            lines.append(f"  WAITING for your approval: {w['command'] or w['text']}")
         for s in res["stuck_claims"]:
             lines.append(f"  STUCK claim (crashed drain?): {s}")
         _emit(None, False, "\n".join(lines))
@@ -422,6 +425,19 @@ def _render_provision_local(res: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _render_approval(res) -> str:
+    if res["status"] == "refused":
+        return f"provision-local refused: {res['reason']}"
+    lines = [f"provision-local: {res['status']} for {res['vault']!r}"]
+    if not res.get("ok"):
+        lines.append(f"failed: {res.get('failed_wires') or res.get('error') or 'unknown'}. "
+                     "The request still waits.")
+    sweep = res.get("sweep") or {}
+    if sweep.get("status") in ("pending", "failed"):
+        lines.append(f"Run the same command once more: {sweep.get('detail', '')}")
+    return "\n".join(lines)
+
+
 def _run_provision_local(args, ctx) -> int:
     """CMD-01/CMD-02: the ONE command that wires a vault.
 
@@ -430,8 +446,16 @@ def _run_provision_local(args, ctx) -> int:
     exactly what made a half-completed provisioning unrepairable. Runs every
     wire, prints one line each, exits 1 naming any that failed.
     """
+    from ..setup import provision
     from ..setup.provision_wire import provision_local
 
+    # C1: this command is the owner's approval of a waiting Cowork request. The
+    # path AS TYPED is checked, before `vault_root` resolves any link in it.
+    typed = args.vault_path or args.vault or os.environ.get("BRAIN_VAULT") or "vault"
+    approved = provision.approve(typed, args.workspace)
+    if approved:  # the protected setup ran, or was refused: never run it again by path
+        _emit(approved if args.json else _render_approval(approved), args.json)
+        return 0 if approved["ok"] else 1
     vault = ctx.config.vault_root(args.vault_path or args.vault, allow_missing=True)
     res = provision_local(vault, args.workspace, model_dir=args.model_dir,
                           snapshot_dir=args.snapshot_dir)

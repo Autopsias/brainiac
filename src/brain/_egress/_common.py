@@ -132,6 +132,49 @@ _DATA_FLAGS = frozenset(
 )
 
 
+#: Programs that run the command after them, and their options that take a value.
+#: ``control`` reads only these: to it, an unknown wrapper is the stricter case.
+_WRAPS = {
+    "sudo": frozenset("-u -g -h -p -C -D -R -T -U".split()),
+    "doas": frozenset("-u -C".split()),
+    "env": frozenset("-u -C -S".split()),
+    "xargs": frozenset("-I -L -n -P -d -s -E -J -a -R".split()),
+    "nice": frozenset({"-n"}),
+    "timeout": frozenset("-s -k --signal --kill-after".split()),
+    "parallel": frozenset("-j -S -N -n -a -I --jobs --joblog".split()),
+    **dict.fromkeys("command builtin nohup exec setsid busybox toybox".split(), frozenset[str]()),
+}
+#: The same list with the names and options that the send check also needs.
+_SEND_WRAPS = {
+    **_WRAPS,
+    "sudo": _WRAPS["sudo"] | frozenset(
+        "-r -t --user --group --host --prompt --close-from --chdir --chroot --role --type "
+        "--other-user --command-timeout".split()
+    ),
+    "doas": _WRAPS["doas"] | {"-a"},
+    "stdbuf": frozenset("-i -o -e --input --output --error".split()),
+    "caffeinate": frozenset("-t -w".split()),
+    "flock": frozenset("-w -E --timeout --wait --conflict-exit-code".split()),
+    "ionice": frozenset("-c -n -p -P -u --class --classdata --pid --pgid --uid".split()),
+    "arch": frozenset("-arch -e -d".split()),
+    "xcrun": frozenset("-sdk --sdk -toolchain --toolchain".split()),
+}
+
+
+def _wrapped_at(name: str, args: Sequence[str]) -> int:
+    """Index in ``args`` of the command that the wrapper ``name`` runs."""
+    takes, i = _SEND_WRAPS[name], 0
+    while i < len(args) and args[i].startswith("-") and args[i] != "--":
+        tok, step = args[i], 2 if args[i] in takes else 1
+        # In a bundle (`sudo -Eu root`) the value follows only a last letter.
+        if step == 1 and tok[1:2] != "-" and name not in ("arch", "xcrun"):
+            first = next((j for j in range(1, len(tok)) if f"-{tok[j]}" in takes), 0)
+            step = 2 if first == len(tok) - 1 > 0 else 1
+        i += step
+    i += list(args[i : i + 1]) == ["--"]
+    return i + (name == "flock")  # its lock file
+
+
 _INLINE_NET_RE = re.compile(
     r"(?:https?|ftp|sftp|ssh)://|\b(?:urllib|http\.client|requests|httpx|"
     r"aiohttp|socket|smtplib|ftplib|xmlrpc|XMLHttpRequest|WebSocket|"
@@ -260,7 +303,49 @@ def _collect_attachments(name: str, args: list[str]) -> list[str]:
             if p := _extract_inline_attachment(name, tok):
                 files.append(p)
             i += 1
-    return files
+    return files + _option_files(name, args)
+
+
+#: ``curl`` letters that take a value: the rest of the bundle, or the next word.
+_CURL_VALUE = frozenset("AbcCdDeEFHKmoPQrtTuUwxXyYz")
+#: ``gh`` commands where ``-F`` names a file; in ``gh api`` it is a ``key=value`` field.
+_GH_BODY = frozenset(("issue", "pr", "release"))
+
+
+def _option_files(name: str, args: Sequence[str]) -> list[str]:
+    """Files named by bundled, abbreviated and per-program options. It only adds."""
+    out: list[str | None] = []
+    for tok, after in zip(args, [*args[1:], ""]):
+        flag, eq, val = tok.partition("=")
+        val = val if eq else after
+        if name == "curl" and re.match(r"-[^-]", tok):
+            out.append(_curl_bundle_file(tok, after))
+        elif name == "curl" and flag == "--url-query" and not val.startswith("+"):
+            out.append(_at_path(val, allow_name_at=True))
+        elif name == "curl" and flag == "--cookie" and "=" not in val:
+            out.append(val)
+        elif name == "wget" and len(flag) > len("--post-") and any(
+            full.startswith(flag) for full in ("--post-file", "--body-file")
+        ):
+            out.append(val)
+        elif name == "gh" and _GH_BODY.intersection(args):
+            if tok.startswith("-F"):
+                out.append(tok[2:].removeprefix("=") or after)
+            elif flag == "--notes-file":
+                out.append(val)
+    return [p for p in out if p and p != "-"]
+
+
+def _curl_bundle_file(tok: str, after: str) -> str | None:
+    at = next((j for j in range(1, len(tok)) if tok[j] in _CURL_VALUE), 0)
+    if not at:
+        return None
+    letter, val = tok[at], tok[at + 1 :] or after
+    if letter in "TK":
+        return val
+    if letter == "b":
+        return None if "=" in val else val
+    return _at_path(val, allow_form_lt=letter == "F") if letter in "dFH" else None
 
 
 def _extract_inline_attachment(name: str, tok: str) -> str | None:

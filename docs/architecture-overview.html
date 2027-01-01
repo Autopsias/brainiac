@@ -243,7 +243,7 @@
     <tr><td>Ingestion</td><td><code>init.py</code>, <code>core.py</code></td><td>drains <code>inbox/</code> → immutable <code>raw/</code> sources (PDF/DOCX/PPTX/XLSX/image extraction)</td></tr>
     <tr><td>Snapshot</td><td><code>snapshot.py</code></td><td>atomic, generation-stamped read-only copy of the index, published for the VM</td></tr>
     <tr><td>Maintenance</td><td><code>maintenance.py</code>, <code>brief.py</code>, <code>golden_probe.py</code></td><td>the hourly umbrella's branch logic, health metrics history, watchdogs, weekly retrieval-regression probe</td></tr>
-    <tr><td>Graph layer</td><td><code>graph.py</code>, <code>graphify.py</code>, <code>multihop.py</code></td><td>wikilink graph expansion (discovery-only, never authoritative) + bounded monthly link-discovery build</td></tr>
+    <tr><td>Graph layer</td><td><code>graph.py</code>, <code>graphify.py</code></td><td>wikilink graph expansion (discovery-only, never authoritative) + bounded monthly link-discovery build</td></tr>
     <tr><td>MCP adapter</td><td><code>mcp_adapter.py</code></td><td>optional stdio server for clients that can't run a shell: the full set of read verbs plus three non-read tools — <code>capture</code> (stages an unsigned draft), <code>supersede</code> and <code>unsupersede</code></td></tr>
     <tr><td>Client wiring</td><td><code>connect.py</code></td><td><code>brain connect</code> writes per-client config: claude-code, claude-desktop, codex, gemini</td></tr>
     <tr><td>Lifecycle</td><td><code>doctor.py</code>, <code>update.py</code>, <code>backup.py</code>, <code>encryption.py</code></td><td>health checks, self-update, encrypted backup (AES-256-GCM, off by default)</td></tr>

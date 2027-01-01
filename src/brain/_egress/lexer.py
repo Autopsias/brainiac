@@ -538,7 +538,8 @@ def _extract_redirects_ops(
             continue
         if is_op and tok == "<" and i + 1 < n:
             nxt, _ = _tok_pair(tokens[i + 1])
-            in_files.append(nxt)
+            if nxt != "/dev/null":  # always empty, so it carries nothing out
+                in_files.append(nxt)
             i += 2
             continue
         rem.append((tok, is_op))

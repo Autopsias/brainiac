@@ -344,9 +344,6 @@ class BrainCore:
     def annotate_create_safety(self, query: str, surfaced: list[dict[str, Any]], max_tier: str) -> set[str]:
         return self._core_retrieval_svc.annotate_create_safety(query, surfaced, max_tier)
 
-    def hybrid_search_graph(self, query: str, k: int=10, *, rerank: bool=False, rerank_top: int=RERANK_TOP_DEFAULT, rrf_k: int=60, depth: int=2, graph_weight: float=0.5, seed_flat_top: int=3, flat_pool: int=30, return_trace: bool=False):
-        return self._core_retrieval_svc.hybrid_search_graph(query, k, rerank=rerank, rerank_top=rerank_top, rrf_k=rrf_k, depth=depth, graph_weight=graph_weight, seed_flat_top=seed_flat_top, flat_pool=flat_pool, return_trace=return_trace)
-
     def grep(self, pattern: str, *, k: int=20, regex: bool=False, max_tier: str | None=None, include_retired: bool=False) -> list[dict[str, Any]]:
         return self._core_retrieval_svc.grep(pattern, k=k, regex=regex, max_tier=max_tier, include_retired=include_retired)
 

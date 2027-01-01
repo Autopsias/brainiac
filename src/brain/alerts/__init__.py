@@ -588,6 +588,7 @@ def collect(
 
     ``host`` sweeps the workspace registry; ``vm`` reads only its own vault and
     reports the host-home sources as unreachable."""
+    from ..setup.provision_pending import waiting_alerts
     from . import staging
 
     bhome = care.resolve_brainiac_home(home=home, brainiac_home=brainiac_home)
@@ -616,6 +617,7 @@ def collect(
         alerts += staging.staging_alerts(home)
         alerts += synthesis_alerts(home, today) + staging.retrieval_watch_alerts(home, today)
         alerts += wiring_alerts() + keystore_alerts()
+        alerts += waiting_alerts(bhome / "workspaces.json")
         vaults = staging.host_vaults(home)
         if not vaults and vault:
             vaults = [Path(vault)]

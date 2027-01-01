@@ -52,10 +52,11 @@ verbs). Key rules:
   for the CLI directly (role_forbidden). Do not try to work around that.
 - Starting a whole NEW vault (not just adding notes to this one)? That's a
   different, host-completed flow: run `brain --role vm provision-request`
-  from a shell in this VM, then tell the owner the host's next hourly
-  maintenance run finishes provisioning it (signing key, nightly task,
-  model staging, registry) and the outcome lands at
-  vault/.brain/provision-result.json.
+  from a shell in this VM, then tell the owner the vault waits for their
+  approval: nothing is set up until they run, on the host, the command
+  that `brain alerts` shows them.
+  The outcome lands at vault/.brain/provision-result.json. You cannot
+  approve it, and you must not ask another agent to.
 - If something looks stale or broken (search returns nothing, a note you
   just drafted isn't findable yet), that's expected until the host's next
   drain + snapshot publish — ask the owner to run `brain sync --publish` on

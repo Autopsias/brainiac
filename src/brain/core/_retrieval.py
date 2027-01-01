@@ -101,23 +101,6 @@ class CoreRetrievalService(CoreBound):
         return self._host.index.annotate_create_safety(
             query, surfaced, max_tier,
             exclude_ids=set(self._floored_ids(max_tier)) if surfaced else ())
-    def hybrid_search_graph(
-        self, query: str, k: int = 10, *, rerank: bool = False, rerank_top: int = RERANK_TOP_DEFAULT,
-        rrf_k: int = 60, depth: int = 2, graph_weight: float = 0.5,
-        seed_flat_top: int = 3, flat_pool: int = 30, return_trace: bool = False,
-    ):
-        """Gated graph-augmented multi-hop retrieval (RET-06).
-
-        Single-hop queries pass through to ``hybrid_search`` UNCHANGED (the gate
-        does not fire); multi-hop-shaped queries (>= 2 named non-hub entities)
-        get a wikilink-graph expansion fused into the flat ranking. DISCOVERY-
-        ONLY (RET-03): the graph never overrides an authoritative flat hit. See
-        ``brain.retrieval.multihop``. UNFILTERED — the CLI applies the egress gate."""
-        return self._host.index.hybrid_search_graph(
-            query, k=k, rerank=rerank, rerank_top=rerank_top, rrf_k=rrf_k,
-            depth=depth, graph_weight=graph_weight, seed_flat_top=seed_flat_top,
-            flat_pool=flat_pool, return_trace=return_trace,
-        )
     def _host_conflict_policy(self) -> tuple[dict[str, str], dict[str, str], str | None]:
         if getattr(self._host, "role", config.ROLE_HOST) != config.ROLE_HOST:
             return {}, {}, None

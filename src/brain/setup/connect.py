@@ -425,12 +425,13 @@ def _entry_diff(name: str, old_entry: Any, new_entry: Any, path: Path) -> str:
 
 def _native_skill_capability(env: dict) -> tuple[bool, str]:
     from .._support.mcp_profiles import (
-        PROFILE_ENV_VAR, PROFILE_GUIDE_ONLY, PROFILE_INTERACTIVE, REVOKED_ENV_VAR, resolve_profile,
+        PROFILE_ENV_VAR, PROFILE_GUIDE_ONLY, PROFILE_INTERACTIVE, REVOKED_ENV_VAR,
+        SKILLS_DISABLE_ENV_VAR, resolve_profile,
     )
     truthy = {"1", "true", "yes", "on"}
     if str(env.get(REVOKED_ENV_VAR, "")).strip().lower() in truthy:
         return False, "revoked"
-    if str(env.get("BRAIN_MCP_DISABLE_SKILLS", "")).strip().lower() in truthy:
+    if str(env.get(SKILLS_DISABLE_ENV_VAR, "")).strip().lower() in truthy:
         return False, "skills_disabled"
     try:
         prof = resolve_profile(env.get(PROFILE_ENV_VAR) or None)

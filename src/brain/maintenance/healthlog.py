@@ -60,23 +60,25 @@ def new_health_run_id() -> str:
     return f"{int(time.time() * 1000):x}-{uuid.uuid4().hex[:8]}"
 
 
-def _count_files(dir_path: Path) -> int:
-    """Recursive PENDING file count under ``dir_path`` — 0 if it does not
-    exist yet (a fresh vault has no ``_quarantine``/``_duplicate`` dir at
-    all).
+def pending_file_state(path: Path, root: Path) -> str | None:
+    """The one counting rule for the quarantine, held and duplicate folders.
 
-    Anything under a ``_resolved/`` directory is triaged, not pending, and
-    is excluded — the 2026-08-15 retirement session parked 212 files under
-    ``_quarantine/_resolved/`` and the quarantine trend alert then fired
-    nightly for a growth that was 99% already-dispositioned content (835 of
-    841 files). Hidden files (``.DS_Store``) are excluded for the same
-    reason: they are not content awaiting an owner."""
+    ``"pending"`` waits for the owner; ``"resolved"`` is under a ``_resolved*/``
+    folder; ``None`` is not content (a folder, a hidden file, a note about a file).
+    """
+    name = path.name
+    if (not path.is_file() or name.startswith(".") or name == "DISPOSITION.md"
+            or name.endswith((".reason.txt", ".RESOLVED.txt"))):
+        return None
+    folders = path.relative_to(root).parts[:-1]
+    return "resolved" if any(p.startswith("_resolved") for p in folders) else "pending"
+
+
+def _count_files(dir_path: Path) -> int:
+    """Recursive PENDING file count under ``dir_path``; 0 if it does not exist."""
     if not dir_path.is_dir():
         return 0
-    return sum(
-        1 for p in dir_path.rglob("*")
-        if p.is_file() and not p.name.startswith(".")
-        and "_resolved" not in p.relative_to(dir_path).parts)
+    return sum(pending_file_state(p, dir_path) == "pending" for p in dir_path.rglob("*"))
 
 
 def _acquire_health_history_lock(

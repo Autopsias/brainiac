@@ -201,8 +201,9 @@ def rebuilt(index: Any) -> bool:
 
 
 def forget(index: Any) -> None:
-    """Drop the names that the index remembers: they can be older than another process's sync."""
-    vars(index).update({name: empty() for name, empty in _MEMORY.items()})
+    """Drop what the index remembers of the notes: it can be older than another process's sync."""
+    vars(index).update({name: empty() for name, empty in _MEMORY.items()},
+                       _link_graph=None)
 
 
 def reopen(index: Any) -> bool:
@@ -212,9 +213,35 @@ def reopen(index: Any) -> bool:
     if file_id(index.db_path) is None:
         return False
     index.close()
-    vars(index).update({name: empty() for name, empty in _MEMORY.items()},
-                       _link_graph=None, _entity_lex=None)
+    forget(index)
     return True
+
+
+def refresh(index: Any) -> None:
+    """Before a read: open a rebuilt index, and forget the names that a commit made old.
+
+    A server keeps one index for its life, so others can change it at any time. Nothing
+    happens inside a limited search, which checks its own state, or inside our own write."""
+    conn = index._conn
+    if _scope.get() is not None or (conn is not None and conn.in_transaction):
+        return
+    if conn is not None and rebuilt(index) and reopen(index):
+        conn = None
+    # data_version counts the commits of others, total_changes our own writes.
+    seen = None if conn is None else (
+        conn, conn.total_changes, conn.execute("PRAGMA data_version").fetchone()[0])
+    if seen is None or getattr(index, "_seen_state", None) != seen:
+        forget(index)
+        index._seen_state = seen
+
+
+def fresh(method: Callable[..., Any]) -> Callable[..., Any]:
+    """``refresh`` the index of an index service before this read of it."""
+    @functools.wraps(method)
+    def run(service: Any, *args: Any, **kwargs: Any) -> Any:
+        refresh(service._host)
+        return method(service, *args, **kwargs)
+    return run
 
 
 @contextlib.contextmanager

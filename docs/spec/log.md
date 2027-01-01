@@ -185,3 +185,35 @@ A: "R18 no path hacks"
 ## L46 · 2026-12-18 · review · requirements · accept
 P: R19 (built; see SPEC.md) is one of your requirements.
 A: "R19 type debt burned"
+
+## L47 · 2026-12-31 · vision · purpose · accept
+P: Brainiac is for a person without technical training: after setup, routine use needs no manual maintenance, and it asks only for a decision or an action.
+A: "A1"
+
+## L48 · 2026-12-31 · vision · principles · accept
+P: Principle 1 heading: "Your files are the memory; the search index can be rebuilt." New line: "The keys and the audit chain stay outside the vault; Brainiac cannot rebuild them, so they need their own copy."
+A: "B1"
+
+## L49 · 2026-12-31 · vision · principles · accept
+P: Brainiac sets no read limit of its own for the user's assistant; the data rule of that assistant applies, and the user can still set a limit.
+A: "C1"
+
+## L50 · 2026-12-31 · vision · principles · accept
+P: Brainiac keeps all of the memory within the vault.
+A: "D1"
+
+## L51 · 2026-12-31 · vision · principles · accept
+P: Brainiac's part in security is the way in, which is the documents that it stores; websites and email belong to the assistant, and Brainiac does not promise to close them.
+A: "E1"
+
+## L52 · 2026-12-31 · vision · principles · accept
+P: An assistant that the user works with is the user's own AI, also when an employer supplies it.
+A: "F1"
+
+## L53 · 2026-12-31 · vision · - · answer
+Q: G. Do you accept the length of 873 words against a template limit of 700? G1 keep it; G2 remove lines one by one.
+A: "G1"
+
+## L54 · 2026-12-31 · vision · - · answer
+Q: H. Do you close the vision as final, with the E and B lines as they are? H1 close it; H2 change a line first.
+A: "HH1"

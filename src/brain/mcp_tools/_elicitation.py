@@ -482,6 +482,7 @@ def _live_core(server: Any, core: Any, *, role: str) -> Any:
     """Yield a BrainCore bound to the current on-disk index (survives atomic rebuilds)."""
     vault = getattr(server, "_brain_vault", None)
     if vault and getattr(core, "index", None) is not None:
+        from .. import egress
         from ..core import BrainCore
 
         fresh = BrainCore(vault=str(vault), role=role)
@@ -492,6 +493,8 @@ def _live_core(server: Any, core: Any, *, role: str) -> Any:
                 fresh.index.close()
             except Exception:  # noqa: BLE001 — best-effort close of short-lived handle
                 pass
+            # The fresh core took over the marks; give them back, or they stop when it is freed.
+            egress.register_drift_source(core)
         return
     yield core
 

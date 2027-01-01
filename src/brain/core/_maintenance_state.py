@@ -160,12 +160,14 @@ class MaintenanceStateService(CoreBound):
         session-start hook already reads (one file, two consumers)."""
         import datetime as _dt
 
+        from .. import maintenance as maint
+
         state = self._host._load_maintain_state()
         if not state:
             return {"status": "no-record", "note": "no maintain-state.json yet — brain maintain has not run"}
         today = today or _dt.date.today()
         branches: dict[str, Any] = {}
-        stale, repeated_failures = [], []
+        stale, repeated_failures, escalated = [], [], []
         for branch, entry in state.items():
             if str(branch).startswith("_"):
                 continue  # [S04 fix 7] marker, not a branch (mirrors maintain()'s own filter)
@@ -187,12 +189,17 @@ class MaintenanceStateService(CoreBound):
             }
             if branch == "daily" and (entry.get("failed") or (age_hours is not None and age_hours > 48)):
                 stale.append(branch)
-            if int(entry.get("consecutive_failures", 0)) >= 2:
+            if int(entry.get("consecutive_failures", 0) or 0) >= 2:
                 repeated_failures.append(branch)
-        overall = "stale" if stale else ("repeated_failures" if repeated_failures else "ok")
+            # The same rule as `brain doctor`: a job that stopped running, or lock skips.
+            if maint.branch_escalation(branch, entry, today)["escalate"]:
+                escalated.append(branch)
+        overall = ("stale" if stale else "repeated_failures" if repeated_failures
+                   else "escalated" if escalated else "ok")
         return {
             "status": overall, "stale_branches": stale,
-            "repeated_failure_branches": repeated_failures, "branches": branches,
+            "repeated_failure_branches": repeated_failures,
+            "escalated_branches": escalated, "branches": branches,
         }
     def _hot_md_path(self) -> Path:
         return config.memory_dir(self._host.vault) / "hot.md"

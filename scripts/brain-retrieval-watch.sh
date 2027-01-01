@@ -64,7 +64,7 @@ log() { echo "[retrieval-watch $(date +%H:%M:%S)] $*"; }
 mkdir -p "$RUNS" "$(dirname "$OUT")" "$(dirname "$BASE")"
 
 COLLISION_RC=0
-"$PY" - "$BASE" "$STATE" "$OUT" "$COMPARE" "$VERDICT" "$HOT" <<'PYEOF' || COLLISION_RC=$?
+"$PY" -I - "$BASE" "$STATE" "$OUT" "$COMPARE" "$VERDICT" "$HOT" <<'PYEOF' || COLLISION_RC=$?
 import os, sys
 
 base_raw, state_raw, out_raw, compare_raw, verdict_raw, hot_raw = sys.argv[1:7]
@@ -132,7 +132,7 @@ if [ "$CAPTURE_RC" -ne 0 ]; then
 fi
 
 # EV-01: a capture with failed queries is never pinned or compared.
-if ! "$PY" - "$TMP_OUT" <<'PYEOF'
+if ! "$PY" -I - "$TMP_OUT" <<'PYEOF'
 import json, sys
 oc = json.load(open(sys.argv[1], encoding="utf-8")).get("outcomes") or {}
 n = sum(1 for o in oc.values() if o.get("status") == "error")
@@ -165,7 +165,7 @@ if [ ! -f "$BASE" ]; then
   write_baseline_atomic "first run — pinned baseline established at $BASE"
 fi
 
-if ! "$PY" - "$BASE" "$TMP_OUT" <<'PYEOF'
+if ! "$PY" -I - "$BASE" "$TMP_OUT" <<'PYEOF'
 import json, sys
 
 def capture_rerank_settings(path: str) -> dict:
@@ -283,9 +283,11 @@ state FAIL
   echo "- action: run /autoresearch (on-invoke tuning) in the engine repo; if a"
   echo "  change is KEPT, apply it as a reviewed code change and refresh the"
   echo "  baseline (run scripts/brain-retrieval-watch.sh --rebaseline)"
-} | PYTHONSAFEPATH=1 PYTHONPATH="$REPO/src${PYTHONPATH:+:$PYTHONPATH}" "$PY" -c \
-    'import sys; from brain.ingest.pinned_text import cli_append; sys.exit(cli_append(sys.argv[1]))' "$HOT" \
+} | PYTHONPATH="$REPO/src${PYTHONPATH:+:$PYTHONPATH}" "$PY" -c \
+    'import sys; sys.path[:1] == [""] and sys.path.pop(0); from brain.ingest.pinned_text import cli_append; sys.exit(cli_append(sys.argv[1]))' "$HOT" \
   || log "WARNING — hot.md entry not written (refused or unwritable; see stderr)"
+# The pop: -c puts the current folder first on the import path (PYTHONSAFEPATH
+# is ignored below Python 3.11).
 # Not `>> "$HOT"`: .brain/ is VM-writable on a co-located mount, and a shell
 # append follows a planted link to any owner file (security finding F7).
 osascript -e 'display notification "retrieval quality regressed vs baseline — run /autoresearch" with title "brainiac retrieval-watch"' 2>/dev/null || true

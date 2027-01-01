@@ -36,7 +36,9 @@ def render_human(report: dict[str, Any]) -> str:
         text = care.sanitize_notice_text(item["text"])
         prefix = f"{scope}: " if scope else ""
         if care.is_actionable_class(cclass):
-            actionable.append(f"  ! {prefix}{text}")
+            command = item.get("command")  # exact host-built line, never scrubbed
+            actionable.append(f"  ! {prefix}{text}"
+                              + (f"\n      {command}" if command else ""))
         elif cclass != care.CLASS_SILENT:
             info_lines.append(f"  i [{cclass}] {prefix}{text}")
     lines = actionable or ["  no alerts"]
@@ -87,6 +89,8 @@ def one_line(report: dict[str, Any], *, mark_notified: bool = True) -> str:
                 to_mark.append((inc_key, inc_id, cclass, item.get("reason_code")))
         scope = care.sanitize_notice_text(item.get("scope") or "")
         text = care.sanitize_notice_text(item["text"])
+        if item.get("command"):
+            text = f"{text} Run: {item['command']}"
         parts.append(f"{scope}: {text}" if scope else text)
     if not parts:
         return ""

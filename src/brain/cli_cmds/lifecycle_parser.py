@@ -222,9 +222,9 @@ def _add_provision_drain(sub) -> None:
     sp = sub.add_parser(
         "provision-drain",
         help="HOST-broker (PRV-10): scan registered-workspace parents for "
-             "pending provision requests and complete each (init --full "
-             "--apply + sync --publish + model + registry); also runs as a "
-             "fold on the hourly maintain daily branch",
+             "pending provision requests. A new vault is only reported: approve "
+             "it with provision-local. Also runs as a fold on the hourly "
+             "maintain daily branch",
     )
     sp.add_argument("--json", action="store_true")
 
@@ -232,7 +232,8 @@ def _add_provision_drain(sub) -> None:
 def _add_provision_local(sub) -> None:
     # `help=` reaches `brain --help`, `description=` reaches
     # `brain provision-local --help`; the macOS sentence has to be on both.
-    blurb = ("HOST-broker: wire ONE vault end to end in a single command — "
+    blurb = ("HOST-broker: wire ONE vault end to end in a single command (also "
+             "the approval of a waiting Cowork request) — "
              "init --full --apply, the Cowork workspace staging, the host and "
              "cowork-vm registry rows, this vault's Claude Desktop MCP entry, "
              "and <workspace>/deliverables as a nightly sweep source. "

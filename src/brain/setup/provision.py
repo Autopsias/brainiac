@@ -13,19 +13,25 @@ The lane mirrors VM-draft → host-commit capture:
 - **Host side** (``brain provision-drain``, host-broker; also a fold on the
   hourly ``brain maintain`` daily branch): scan the PARENT directories of
   already-registered workspaces for pending markers and complete each one —
-  ``brain init --full --apply`` (key check + nightly registration + seed),
-  ``brain sync --publish``, model staging, registry upsert.
+  consume markers of registered vaults, report new ones. The owner's approval
+  runs ``brain init --full --apply``, ``brain sync --publish``, model staging
+  and the registry upsert.
 
-Security rules (owner ruling 2026-08-16: automatic, no approval gate):
+Security rules. Decision C1 (2027-01-01) replaces the 2026-08-16 ruling
+("automatic, no approval gate") for NEW vaults:
 
+- A NEW vault waits for the owner. The unattended drain (hourly fold and
+  ``brain provision-drain``) only reports it: the marker stays and nothing is
+  created. The owner approves on the host with
+  ``brain provision-local <vault> --workspace <dir>``; ``brain provision-drain`` and the
+  exceptions page show that command (``provision_pending``).
 - The vault path is derived from WHERE the marker sits, never from fields
   inside it — a forged marker cannot point the drain at an arbitrary path.
 - Only direct children of registered-workspace parents are scanned, and a
   symlinked workspace that resolves elsewhere is skipped, reported.
-- An already-registered vault is never re-provisioned (marker consumed,
+- A request for an already-registered vault works as before (marker consumed,
   reported as ``already-registered``).
-- Every provision is reported through the maintain results → health report,
-  never silent.
+- Nothing is silent: each outcome and each waiting request is reported.
 
 Scope limit, stated plainly: the FIRST vault on a machine still needs one
 host ``/brainiac-install`` — with an empty registry there are no roots to
@@ -42,6 +48,7 @@ import json
 import os
 import shutil
 import subprocess
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -64,9 +71,9 @@ from .provision_engine import (  # noqa: F401  (facade re-export)
     _staging_root as _staging_root,
 )
 from .provision_mcp import mcp_server_name, register_mcp  # noqa: F401
+from .provision_pending import REQUEST_NAME, registered, resolve_inside, waiting
 from .provision_summary import _wire_summary
 
-REQUEST_NAME = "provision-request.json"
 CLAIM_NAME = REQUEST_NAME + ".claimed"
 RESULT_NAME = "provision-result.json"
 
@@ -107,26 +114,9 @@ def write_request(vault: str | os.PathLike[str], *, role: str) -> dict[str, Any]
     atomic_temp.write_json_atomic(marker, payload)
     return {"action": "provision-request", "status": "staged",
             "request": str(marker),
-            "note": "the host completes provisioning on its next hourly "
-                    "maintenance run; the outcome lands beside this marker "
-                    f"as {RESULT_NAME}"}
-
-
-def _registered(entries: list[dict]) -> tuple[set[Path], set[Path]]:
-    """(scan roots, registered vault realpaths) from the registry."""
-    roots: set[Path] = set()
-    vaults: set[Path] = set()
-    for e in entries:
-        ws = e.get("workspace_path") or ""
-        vp = e.get("vault_path") or ""
-        if ws:
-            roots.add(Path(real_key(ws)).parent)
-        if vp:
-            # THE key (realpath + NFC): macOS `readdir` hands the drain an NFD
-            # spelling of a path the registry stores in NFC, and a realpath-only
-            # comparison calls those two different vaults.
-            vaults.add(Path(real_key(vp)))
-    return roots, vaults
+            "note": "a new vault waits for the owner's approval on the host: "
+                    "`brain provision-drain` there shows the command. The outcome lands "
+                    f"beside this marker as {RESULT_NAME}"}
 
 
 def _stage_model(vault: Path, src: Path) -> dict[str, Any]:
@@ -235,7 +225,7 @@ def _provision_one(vault: Path, workspace: Path, *, entries: list[dict],
 
 def maintain_fold(
     results: dict[str, Any],
-    auto_fixed: list[dict[str, Any]],
+    auto_fixed: list[dict[str, Any]],  # the fold never sets a vault up (C1)
     action_required: list[dict[str, Any]],
 ) -> None:
     """PRV-10 daily fold: drain pending requests and shape the outcomes into
@@ -245,16 +235,15 @@ def maintain_fold(
     from .. import maintenance as maint
 
     res = drain()
-    if not (res["handled"] or res["stuck_claims"]):
+    if not (res["handled"] or res["stuck_claims"] or res["waiting"]):
         return
     results["provision_drain"] = res
+    for w in res["waiting"]:
+        action_required.append(maint.action_required_item(
+            "a new vault is waiting for your approval", w["text"],
+            w["command"] or "rename the folder, then run `brain provision-drain`", w["vault"]))
     for h in res["handled"]:
-        if h.get("status") == "provisioned" and h.get("ok"):
-            auto_fixed.append(maint.auto_fixed_item(
-                "provision-drain", h.get("vault", ""),
-                "provisioned a Cowork-requested vault "
-                "(init --full --apply + sync --publish + registry)"))
-        elif not h.get("ok"):
+        if not h.get("ok"):
             action_required.append(maint.action_required_item(
                 f"vault provisioning failed: {h.get('vault')}",
                 f"status={h.get('status')} "
@@ -277,13 +266,60 @@ def maintain_fold(
             "inspect, then rename back to provision-request.json to retry", s))
 
 
+def approve(vault: str | os.PathLike[str], workspace: str | os.PathLike[str], *,
+            registry_path: Optional[Path] = None, lock_path: Optional[Path] = None,
+            runner: Callable[..., Any] = subprocess.run) -> Optional[dict[str, Any]]:
+    """The owner's approval, called by ``brain provision-local`` only.
+
+    None when no new-vault request is involved. Otherwise the result of the
+    claimed, pinned setup the drain runs for an approved vault; the status
+    ``refused`` means the caller must not touch the path at all."""
+    typed = Path(vault).expanduser().absolute()
+    home = Path(os.environ.get("BRAINIAC_HOME", Path.home() / ".brainiac"))
+    entries = workspaces.list_entries(
+        registry_path=registry_path or home / "workspaces.json")
+    same_folder = real_key(typed.parent) == real_key(workspace)
+    # Resolved ONCE: the sandbox can turn `vault` into a link to another waiting
+    # vault after the check below, so nothing later may resolve it again.
+    target = Path(real_key(typed.parent)) / typed.name
+    # Before any look that follows a link: a link may point at a registered vault.
+    # Where a sandbox request can come from, the workspace must resolve to its own
+    # name. This judges `target` itself: a later is_symlink() can see a swap back.
+    root = Path(real_key(typed.parent.parent))
+    linked_workspace = (root in registered(entries)[0] and target.parent
+                        != root / unicodedata.normalize("NFC", typed.parent.name))
+    if same_folder and (linked_workspace or typed.is_symlink()
+                        or (typed / ".brain").is_symlink()):
+        return {"ok": False, "status": "refused", "reason":
+                f"{str(typed)!r} is (or holds) a link the sandbox can point anywhere"}
+    looked = target if same_folder else Path(real_key(typed))
+    if looked in registered(entries)[1] or not request_path(looked).is_file():
+        return None
+    if not same_folder:
+        return {"ok": False, "status": "refused", "reason":
+                "a Cowork request waits here: --workspace must be the folder "
+                "that holds the vault"}
+    res = drain(registry_path=registry_path, lock_path=lock_path, runner=runner,
+                approve=target)
+    done = next((h for h in res["handled"]
+                 if real_key(h["vault"]) == str(target)), None)
+    if done and done.get("status") == "skipped-symlink-escape":
+        return {**done, "status": "refused",
+                "reason": "the vault folder changed into a link"}
+    # A request that was here and is gone must not fall back to an unprotected setup.
+    return done or {"ok": False, "status": "refused",
+                    "reason": "the request changed during the approval; run `brain provision-drain`"}
+
+
 def drain(*, registry_path: Optional[Path] = None,
+          approve: Optional[Path] = None,
           lock_path: Optional[Path] = None,
           runner: Callable[..., Any] = subprocess.run) -> dict[str, Any]:
-    """Scan registered-workspace parents for pending requests; complete each.
+    """Scan registered-workspace parents for pending requests.
 
-    Returns ``{"handled": [...], "stuck_claims": [...], "roots": [...]}`` —
-    empty ``handled`` on the (overwhelmingly common) no-request run.
+    A new vault is set up only when it is ``approve`` (the owner's command);
+    every other one is listed in ``waiting``, untouched. Returns
+    ``{"handled": [...], "waiting": [...], "stuck_claims": [...], "roots": [...]}``.
     """
     # Resolve from the ENVIRONMENT at call time, not the module-load-time
     # constants — test isolation (a monkeypatched $BRAINIAC_HOME/$HOME) must
@@ -292,10 +328,11 @@ def drain(*, registry_path: Optional[Path] = None,
     registry_path = registry_path or home / "workspaces.json"
     lock_path = lock_path or home / "workspaces.lock"
     entries = workspaces.list_entries(registry_path=registry_path)
-    roots, registered_vaults = _registered(entries)
+    roots, registered_vaults = registered(entries)
 
     handled: list[dict[str, Any]] = []
     stuck: list[str] = []
+    waiting_list: list[dict[str, Any]] = []
     for root in sorted(roots):
         if not root.is_dir():
             continue
@@ -305,23 +342,16 @@ def drain(*, registry_path: Optional[Path] = None,
         for marker in sorted(root.glob(f"*/vault/.brain/{REQUEST_NAME}")):
             vault = marker.parent.parent
             workspace = vault.parent
-            real_workspace = Path(os.path.realpath(workspace))
-            real_vault = Path(os.path.realpath(vault))
-            # The VM owns everything under `workspace` (PRV-10) and can make
-            # `vault` itself a symlink to an arbitrary host directory while
-            # still passing the workspace-parent check below. Require the
-            # resolved vault to land exactly at <real workspace>/vault, or
-            # the drain would init/sync/register/MCP-wire an attacker-chosen
-            # path instead of the requested workspace's own vault.
-            if real_workspace.parent != root or real_vault != real_workspace / "vault":
+            paths = resolve_inside(marker, root)  # refuses a VM-planted link
+            if paths is None:
                 handled.append({"vault": str(vault), "status": "skipped-symlink-escape",
                                 "ok": False})
                 continue
-            # `.brain` is VM-writable too: a symlinked one would carry the
-            # claim and the result file to a host directory (F6).
-            if marker.parent.is_symlink():
-                handled.append({"vault": str(vault), "status": "skipped-symlink-escape",
-                                "ok": False})
+            real_workspace, real_vault = paths
+            # C1: a new vault is not claimed or touched without the owner.
+            if (Path(real_key(real_vault)) not in registered_vaults
+                    and (approve is None or Path(real_key(real_vault)) != approve)):
+                waiting_list.append(waiting(real_vault, real_workspace))
                 continue
             claim = marker.with_name(CLAIM_NAME)
             try:
@@ -367,7 +397,11 @@ def drain(*, registry_path: Optional[Path] = None,
                               mode=0o644)
             except OSError:
                 pass
-            claim.unlink(missing_ok=True)
+            if res.get("ok") or Path(real_key(vault)) in registered(
+                    workspaces.list_entries(registry_path=registry_path))[1]:
+                claim.unlink(missing_ok=True)
+            else:  # a failed approval keeps waiting, and stays visible
+                os.replace(claim, marker)
             handled.append(res)
-    return {"action": "provision-drain", "handled": handled,
+    return {"action": "provision-drain", "handled": handled, "waiting": waiting_list,
             "stuck_claims": stuck, "roots": [str(r) for r in roots]}

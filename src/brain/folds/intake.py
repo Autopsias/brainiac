@@ -81,10 +81,10 @@ class IntakeFoldsService(CoreBound):
             )
 
     def provision_drain_fold(self, run: MaintenanceRun) -> None:
-        """Drain pending new-vault provision requests written by a Cowork session.
+        """Report pending new-vault provision requests written by a Cowork session.
 
-        PRV-10 (VM-request → host-drain, owner ruling 2026-08-16: automatic,
-        loudly reported). Rides the hourly daily branch instead of a new
+        PRV-10. A new vault waits for the owner (decision C1, 2027-01-01); only
+        requests of registered vaults are consumed here. Rides the hourly daily branch instead of a new
         scheduled task (AGENTS.md §6). Cheap no-op scan when no request is
         pending."""
         try:

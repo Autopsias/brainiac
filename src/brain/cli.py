@@ -292,8 +292,8 @@ VM_ALLOWED = frozenset(
         "capture",
         "brief",
         "digest",
-        # PRV-10: the new-vault request marker. A plain-file drop the host drain
-        # completes; the VM leg still never signs, registers, or touches the
+        # PRV-10: the new-vault request marker. A plain-file drop the owner
+        # approves on the host (`provision-local`); the VM leg still never signs, registers, or touches the
         # registry (`provision-drain` stays host-broker only).
         "provision-request",
     }

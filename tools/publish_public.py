@@ -356,6 +356,14 @@ def phase_local_deploy(version: str) -> str:
     # the main checkout's stale files (v0.20.50 deployed 0.20.49).
     # The closing doctor reads the MARKETPLACE checkout's dist/COMPAT: package it too (v0.20.51).
     market = _marketplace_checkout()
+    # That doctor also reads its version: an older one fails every surface after the whole update (v0.30.0).
+    pyproject = market / "pyproject.toml" if market else None
+    if pyproject and pyproject.is_file():
+        found = re.search(r'(?m)^version\s*=\s*"([^"]+)"', pyproject.read_text(encoding="utf-8"))
+        if found and found.group(1) != version:
+            raise PublishError(
+                f"{market} is at {found.group(1)}, not {version}; nothing was installed. Run "
+                f"`git -C '{market}' merge --ff-only v{version}`, then resume with --from deploy")
     packager = market / "tools" / "package_clients.py" if market else None
     if packager and packager.is_file() and market.resolve() != REPO_ROOT.resolve():
         _need(_run([sys.executable, str(packager)], cwd=market, timeout=600), f"packaging {market}")

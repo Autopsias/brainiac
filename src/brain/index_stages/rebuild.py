@@ -478,13 +478,19 @@ def _write_kept_labels(
     save_classification_floors_ledger(live_db, floor_by_id, floor_by_path)
 
 
-def _refused_file(conn: Any, record: dict) -> dict[str, Any]:
+def _refused_file(
+    conn: Any, record: dict, floor: Callable[[str, str | None], str | None],
+) -> dict[str, Any]:
     """One kept record as the report names it, with the id that is stored now."""
+    from .floors import _strictest_tier as strictest
+
     row = conn.execute("SELECT id FROM notes WHERE path=?", (record["_db_path"],)).fetchone()
     return {
         "path": record["path"], "reason": record["reason"],
         "stored_id": row[0] if row else None,
-        "classification": _strictest_tier(record["from"], record["to"]),
+        "classification": strictest([
+            record["from"], record["to"], record.get("_kept_tier"),
+            floor(record.get("_note_id") or "", record["_db_path"])]),
     }
 
 
@@ -515,7 +521,10 @@ def rebuild_index(
     _commit_empty_rebuild(index, plan, format_version)
     _write_kept_labels(index, plan, retry, live_db_path=live_db_path)
     index._seen_ids = None
-    refused_files = [_refused_file(index.conn, record) for record in plan.kept]
+    from .shared_ids import conflict_level
+
+    floor = conflict_level(vault)
+    refused_files = [_refused_file(index.conn, record, floor) for record in plan.kept]
     return {
         "indexed": len(plan.notes),
         "excluded_machine_output": plan.scan_stats.get("excluded_machine_output", 0),

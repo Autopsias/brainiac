@@ -67,6 +67,8 @@ from ..security.exceptions_verify import (
 )
 from ..remediation import exceptions as _rex
 from ..remediation import state as _rs
+from ..runtime.pathkey import real_key
+from ..setup.provision_pending import pending_requests
 from .render import render_page  # re-exported: the page's one
 # renderer, split out on 2026-08-22 when this file hit the 500-line bound.
 
@@ -190,6 +192,11 @@ def collect_exceptions_data(core: Any, today: datetime.date | None = None) -> di
             "classification": q.get("classification"),
             "batch": pending_by_key.get(key),
         })
+    findings = _current_findings(vault, d)
+    # Read live, not from the feed: gone as soon as the vault is registered.
+    findings["needs_step"] += [
+        (p["key"], f"{p['text']} Command: {p['command']}" if p["command"] else p["text"])
+        for p in pending_requests() if p["page_vault"] == real_key(vault)]
     return {
         "today": d,
         # The workspace folder name, exactly as `alerts.py` derives it — one
@@ -197,7 +204,7 @@ def collect_exceptions_data(core: Any, today: datetime.date | None = None) -> di
         # two open tabs are indistinguishable.
         "vault_name": vault.parent.name or str(vault),
         "questions": questions,
-        "findings": _current_findings(vault, d),
+        "findings": findings,
         "healed": _healed_summary(vault),
         "cost_trend": _cost_trend(vault),
     }

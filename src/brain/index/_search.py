@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from .. import classification as cls_mod
 from ..frontmatter import normalize_identity, phrase_tokens
+from ..index_stages.retirement import RETIRED_PREDICATE
 from ..index_stages.search_identity import (
     identity_owner_rowids,
     identity_records,
@@ -171,6 +172,7 @@ class SearchService(HostBound):
         """Back-compat alias for :meth:`hybrid_search` (reranking off)."""
         return self._host.hybrid_search(query, k=k)
 
+    @reader_scope.fresh
     def hybrid_search(
         self,
         query: str,
@@ -197,6 +199,7 @@ class SearchService(HostBound):
                 rerank_gate=rerank_gate, trace=None, include_retired=include_retired,
             )
 
+    @reader_scope.fresh
     def hybrid_search_with_trace(
         self,
         query: str,
@@ -389,7 +392,8 @@ class SearchService(HostBound):
         # "unknown" sorts lexicographically above every real date and would
         # both inflate the count and win the MAX.
         where = (f"{date_expr} > ? AND {date_expr} GLOB "
-                 "'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'")
+                 "'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' "
+                 f"AND NOT {RETIRED_PREDICATE}")
         params: list[str] = [newest_hit_date]
         if max_tier != cls_mod.TIERS[-1]:
             # Below the MNPI cap, count only notes the caller could actually
@@ -402,7 +406,7 @@ class SearchService(HostBound):
             where += " AND id NOT IN (SELECT value FROM json_each(?))"
             params.append(json.dumps(exclude_ids))
         row = self._host.conn.execute(
-            f"SELECT COUNT(*), MAX({date_expr}) FROM notes WHERE {where}",  # nosec B608 — placeholders only
+            f"SELECT COUNT(*), MAX({date_expr}) FROM notes AS n WHERE {where}",  # nosec B608 — constants and placeholders
             params).fetchone()
         return {"newest_hit_date": newest_hit_date,
                 "newer_count": int(row[0] or 0),

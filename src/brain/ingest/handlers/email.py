@@ -164,14 +164,7 @@ def _extract_body(
     # concealment detector, so its source is uncovered and the note is
     # stamped `unknown` rather than `full` (V9, 2026-09-02).
     concealed: list[dict[str, Any]] | None = None
-    text_part = html_part = None
-    for part in _body_parts(msg):
-        ctype = part.get_content_type()
-        if ctype == "text/plain" and text_part is None:
-            text_part = part
-        elif ctype == "text/html" and html_part is None:
-            html_part = part
-
+    text_part, html_part = _first_texts(msg)
     plain = _part_text(text_part).strip() if text_part is not None else ""
     if text_part is not None and (_has_visible(plain) or html_part is None):
         return plain, warnings, concealed, "email:body_plain"
@@ -192,6 +185,17 @@ def _extract_body(
 
     warnings.append("no_body_part: neither text/plain nor text/html present")
     return "", warnings, concealed, ""
+
+
+def _first_texts(msg: Message) -> tuple[Message | None, Message | None]:
+    text_part = html_part = None
+    for part in _body_parts(msg):
+        ctype = part.get_content_type()
+        if ctype == "text/plain" and text_part is None:
+            text_part = part
+        elif ctype == "text/html" and html_part is None:
+            html_part = part
+    return text_part, html_part
 
 
 def _body_parts(msg: Message) -> Iterator[Message]:
@@ -239,12 +243,60 @@ def _read_message(path: Path) -> EmailMessage | ExtractResult:
         )
 
 
+def _body_holders(part: Message, body: tuple[Message | None, ...], found: set[int]) -> set[int]:
+    """The id of each part that is a body part or holds one. One pass over the whole message."""
+    holds = any(part is text for text in body)
+    if part.is_multipart():
+        for child in cast(list[Message], part.get_payload()):
+            _body_holders(child, body, found)
+            holds = holds or id(child) in found
+    if holds:
+        found.add(id(part))
+    return found
+
+
+def _attached_parts(
+    msg: Message, body: tuple[Message | None, ...], holders: set[int],
+    nested: bool = False, other_forms: bool = False,
+) -> Iterator[Message]:
+    """Every leaf that is not the body, at any depth.
+
+    ``iter_attachments`` is not enough: it never enters the body container, so a
+    file inside ``multipart/alternative`` or ``related`` was lost with no warning.
+    """
+    if not _is_container(msg):
+        return
+    # Under an `alternative`, a text with no file name is the body in another form or a piece of it.
+    other_forms = other_forms or msg.get_content_subtype() == "alternative"
+    # A picture beside the HTML body is a logo that the body shows, not a file someone sent.
+    pictures_of_body = nested and msg.get_content_subtype() == "related" and id(msg) in holders
+    for part in cast(list[Message], msg.get_payload()):
+        if _is_container(part):
+            yield from _attached_parts(part, body, holders, True, other_forms)
+        elif any(part is text for text in body) or part.get_content_maintype() == "multipart":
+            continue  # a `multipart` that is not a container has a broken boundary
+        elif (other_forms and part.get_content_maintype() == "text"
+              and part.get_filename() is None and part.get_content_disposition() != "attachment"):
+            continue
+        elif (pictures_of_body and part.get_content_maintype() == "image"
+              and part.get_content_disposition() != "attachment"):
+            continue
+        else:
+            yield part
+
+
+def _is_container(part: Message) -> bool:
+    return part.is_multipart() and part.get_content_maintype() == "multipart"
+
+
 def _attachment_payloads(
     msg: EmailMessage,
     warnings: list[str],
 ) -> tuple[list[dict[str, Any]], list[tuple[str, str, int]]]:
     try:
-        attachments = list(msg.iter_attachments())
+        body = _first_texts(msg)
+        parts = _attached_parts(msg, body, _body_holders(msg, body, set()))
+        attachments = cast(list[EmailMessage], list(parts))
     except Exception:  # coverage-audit: no manifest lines are admitted, so none are claimed  # noqa: BLE001 — logs and admits no attachments
         logger.warning("email attachments could not be listed; none are admitted", exc_info=True)
         attachments = []

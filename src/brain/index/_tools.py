@@ -16,6 +16,7 @@ from ..provenance import (
     header_row_fields,
     parse_index_frontmatter,
 )
+from ..retrieval import reader_scope
 from ._settings import (
     GREP_REGEX_TIMEOUT_S,
     MAX_GREP_PATTERN_LEN,
@@ -185,6 +186,7 @@ class ToolService(HostBound):
             "is_latest_version": str(r[8] or ""),
         }
 
+    @reader_scope.fresh
     def grep(
         self, pattern: str, *, k: int = 20, ignore_case: bool = True,
         regex: bool = False, max_tier: str | None = None, include_retired: bool = False,
@@ -284,6 +286,7 @@ class ToolService(HostBound):
         _over_budget()  # the line step, the snippet and the sort are work too
         return out[:k]
 
+    @reader_scope.fresh
     def bases_query(
         self,
         filters: dict[str, str] | None = None,
@@ -385,6 +388,7 @@ class ToolService(HostBound):
         return [dict(zip(keys, r)) | {"concealment": stored_verdict(r[8]), "vault_path": self._host._vault_path(r[4])}
                 for r in rows]
 
+    @reader_scope.fresh
     def graph_expand(
         self, seeds: list[str], *, depth: int = 2, k: int = 10, use_ppr: bool = True,
         extra_edges: list[tuple[str, str]] | None = None,
@@ -401,6 +405,7 @@ class ToolService(HostBound):
         return _expand(self._host.conn, seeds, depth=depth, k=k, use_ppr=use_ppr,
                         extra_edges=extra_edges, max_tier=max_tier, exclude_ids=exclude_ids or ())
 
+    @reader_scope.fresh
     def get(self, note_id: str) -> dict[str, Any] | None:
         r = self._host.conn.execute(  # nosec B608 - two module literals only
             "SELECT id,title,type,classification,zone,path,created,updated,sha256,body,"
@@ -423,6 +428,7 @@ class ToolService(HostBound):
                                      "frontmatter": parse_index_frontmatter(r[15]),
                                      "vault_path": self._host._vault_path(r[5])}
 
+    @reader_scope.fresh
     def recent(
         self, limit: int = 10, *, include_retired: bool = False
     ) -> list[dict[str, Any]]:

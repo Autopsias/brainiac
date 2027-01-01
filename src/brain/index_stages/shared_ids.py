@@ -6,6 +6,7 @@ one. This module only reports that: it changes no row of a note.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -27,11 +28,21 @@ def _name(path: str, vault: Path) -> str:
         return _chain_key(path, vault)
 
 
+def conflict_level(vault: Path) -> Callable[[str, str | None], str | None]:
+    """The level that an open conflict sets for a file; the rows of the index can lack it."""
+    from ..runtime.tier_conflicts import effective_conflict_policy, floor_for_note
+
+    policy = effective_conflict_policy(vault)
+    return lambda note_id, path: (
+        floor_for_note(note_id, _chain_key(path, vault), "", *policy) if path else None)
+
+
 def report_unlisted(
     index: IndexHost, on_disk: dict[str, Note], refused: list[dict], *, vault: Path,
 ) -> dict[str, list[dict]]:
     """Run after the upsert, in its transaction. Only the COUNT goes into the
     index: the snapshot copies the index to the shared folder."""
+    floor = conflict_level(vault)
     rows = index.conn.execute("SELECT path, id, classification FROM notes").fetchall()
     row_id = {str(p): str(i) for p, i, _tier in rows}
     holder: dict[str, str] = {}
@@ -52,24 +63,26 @@ def report_unlisted(
                 "stored_id": row_id.get(path),
                 "holder": _chain_key(held_by, vault) if held_by else None,
                 "classification": _strictest_tier(
-                    [record["from"], record["to"], *tiers.get(note.id, [])]),
+                    [record["from"], record["to"], *tiers.get(note.id, []),
+                     floor(note.id, path), floor(note.id, held_by)]),
             })
 
     skip = {record["path"] for record in refused}
     groups: dict[str, list[tuple[str, Note]]] = {}
     for path, note in on_disk.items():
         if path not in row_id and _chain_key(path, vault) not in skip:
-            groups.setdefault(note.id, []).append((_name(path, vault), note))
+            groups.setdefault(note.id, []).append((path, note))
     shared = []
     for note_id, lost in groups.items():
         found = holder.get(note_id)
         shared.append({
             "id": note_id,
             "found": _name(found, vault) if found else None,
-            "not_found": [rel for rel, _note in lost],
-            "no_id_line": [rel for rel, note in lost if not note.meta.get("id")],
+            "not_found": [_name(path, vault) for path, _note in lost],
+            "no_id_line": [_name(path, vault) for path, note in lost if not note.meta.get("id")],
             "classification": _strictest_tier(
-                [*tiers.get(note_id, []), *(note.classification for _rel, note in lost)]),
+                [*tiers.get(note_id, []), *(note.classification for _path, note in lost),
+                 *(floor(note_id, path) for path in (found, *(path for path, _note in lost)))]),
         })
     index._set_meta(COUNT_KEY, str(sum(len(lost) for lost in groups.values())))
     return {"shared_ids": shared, "refused_files": refused_files}

@@ -21,6 +21,7 @@ from typing import Any
 from .. import classification as cls
 from .._support import skill_pointers
 from .._support.mcp_profiles import (
+    SKILLS_DISABLE_ENV_VAR,
     PROFILE_GUIDE_ONLY,
     PROFILE_INTERACTIVE,
     effective_profile,
@@ -34,7 +35,6 @@ from ._results import SafeResultError, decode_cursor, encode_cursor
 SKILLS_EXTENSION_KEY = "io.modelcontextprotocol/skills"
 SKILLS_PROTOCOL_VERSION = "2026-07-28"
 SKILL_URI_PREFIX = "skill://brainiac/"
-SKILLS_DISABLE_ENV_VAR = "BRAIN_MCP_SKILLS_DISABLED"
 SKILLS_TTL_ENV_VAR = "BRAIN_MCP_SKILLS_TTL_MS"
 SKILLS_SUPPRESSED_ENV_VAR = "BRAIN_MCP_SUPPRESSED_SKILLS"
 SKILLS_PUBKEY_ENV_VAR = "BRAIN_SKILLS_PUBLIC_KEY"

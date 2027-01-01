@@ -331,25 +331,6 @@ class GraphProtocol(Protocol):
 
     def _link_graph_cached(self) -> Any: ...
 
-    def _entity_lexicon_cached(self) -> Any: ...
-
-    def hybrid_search_graph(
-        self,
-        query: str,
-        k: int = ...,
-        *,
-        rerank: bool = ...,
-        rerank_top: int = ...,
-        rrf_k: int = ...,
-        depth: int = ...,
-        graph_weight: float = ...,
-        seed_flat_top: int = ...,
-        flat_pool: int = ...,
-        return_trace: bool = ...,
-    ) -> list[Hit] | tuple[list[Hit], dict]: ...
-
-    def _graph_hit(self, note_id: str) -> Hit | None: ...
-
     def _apply_rerank(
         self,
         query: str,
@@ -476,7 +457,6 @@ class IndexHost(
     _concealment_column: bool | None
     _conn: sqlite3.Connection | None
     _embedder: Embedder | None
-    _entity_lex: Any | None
     _frontmatter_column: bool | None
     _identity_owner_cache: dict[str, tuple[frozenset[int], frozenset[int], frozenset[int]]]
     _link_graph: Any | None

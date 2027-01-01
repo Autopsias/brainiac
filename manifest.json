@@ -347,6 +347,7 @@
     "src/brain/_egress/find.py",
     "src/brain/_egress/lexer.py",
     "src/brain/_egress/paths.py",
+    "src/brain/_egress/piped.py",
     "src/brain/_egress/plain.py",
     "src/brain/_egress/program.py",
     "src/brain/_egress/ps.py",
@@ -752,7 +753,6 @@
     "src/brain/retrieval/model_slot.py",
     "src/brain/retrieval/model_worker.py",
     "src/brain/retrieval/multi_limits.py",
-    "src/brain/retrieval/multihop.py",
     "src/brain/retrieval/note_hashes.py",
     "src/brain/retrieval/reader_scope.py",
     "src/brain/retrieval/rerank.py",
@@ -810,6 +810,7 @@
     "src/brain/setup/provision_claim.py",
     "src/brain/setup/provision_engine.py",
     "src/brain/setup/provision_mcp.py",
+    "src/brain/setup/provision_pending.py",
     "src/brain/setup/provision_stage.py",
     "src/brain/setup/provision_summary.py",
     "src/brain/setup/provision_wire.py",
@@ -937,5 +938,5 @@
     "vault/raw/2026-06-27-arctic-vs-e5-benchmark.md",
     "vault/raw/README.md"
   ],
-  "count": 936
+  "count": 937
 }

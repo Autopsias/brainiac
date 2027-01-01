@@ -243,6 +243,9 @@
 
 - **`UPD-01` (`stuck-drafts` 48h alert):** Triggered after a skipped duplicate id
   sat unseen in `capture-inbox/` for 11 days.
+- **`PRV-10`, decision C1 (2027-01-01):** a new vault waits for the owner's
+  `brain provision-local`; the hourly drain only reports it. Replaces the
+  2026-08-16 "automatic, no approval gate" ruling for new vaults.
 - **`PRV-10` (2026-08-17):** Added VM `provision-request` -> host
   `provision-drain` flow across registered parent roots.
 - **2026-07-20 (Scheduled task curation & `CC-01`/`CC-02`):** Owner ruled against

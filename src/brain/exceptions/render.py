@@ -388,6 +388,11 @@ def render_page(
     findings = data["findings"]
     feed_issue = findings.get("missing") or findings.get("stale") or findings.get("unverified")
     needs_step = findings.get("needs_step") or []
+    if not full:  # the shared copy never names another vault's folder
+        needs_step = [(k, "A new vault is waiting for your approval. Run "
+                       "`brain alerts` on your Mac.")
+                      if k.startswith("provision-waiting:") else (k, t)
+                      for k, t in needs_step]
     dead = findings.get("dead_automation") or []
     untriaged = findings.get("untriaged") or []
     other = findings.get("other") or []

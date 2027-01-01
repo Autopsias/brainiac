@@ -14,6 +14,7 @@ import os
 import stat
 import time
 
+from .healthlog import pending_file_state
 from .._support.regular_file import read_regular_text
 
 
@@ -528,8 +529,8 @@ def quarantine_triage_summary(vault: Path, today: datetime.date | None = None) -
     result: dict[str, Any] = {
         "total": 0, "by_reason": {}, "oldest_age_days": None, "total_bytes": 0,
     }
-    reason_dirs = sorted(p for p in qdir.iterdir() if p.is_dir() and p.name != "_resolved"
-                         ) if qdir.is_dir() else []
+    reason_dirs = sorted(p for p in qdir.iterdir() if p.is_dir()
+                         and not p.name.startswith("_resolved")) if qdir.is_dir() else []
     reason_dirs += [held] if held.is_dir() else []
 
     now_ts = time.mktime(today.timetuple()) if today else time.time()
@@ -537,7 +538,7 @@ def quarantine_triage_summary(vault: Path, today: datetime.date | None = None) -
     for reason_dir in reason_dirs:
         count = 0
         for f in reason_dir.rglob("*"):
-            if not f.is_file() or f.name.endswith(".reason.txt"):
+            if pending_file_state(f, reason_dir) != "pending":
                 continue
             count += 1
             try:

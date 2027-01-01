@@ -162,6 +162,14 @@ Runs the full suite in a clean worktree at the tag, the export, both
 contamination gates (self-test first), the build, and the Windows CI check,
 then stops before anything uploads. Two expected stops and their meanings:
 
+**Start the 12-case Windows test when the install tests (step 4) have built the package, and put its
+result in the card** (about 2 hours, about 2 USD on the owner's AWS account; the pipeline's own
+Windows check is much shorter):
+`uv run --no-project tools/windows_check_aws.py start --work <new folder> --package-file <wheel> --package-sha256 <sha256>`,
+then `collect --work <same folder>` until it no longer ends with 75. The wheel and its sha256 are in
+`~/.cache/brainiac-release-pilot/<X.Y.Z>/`. *Why:* 0.30.0 reached its card without this test, the owner
+asked for it, and it found a wrong exit code in the scheduled jobs.
+
 Before the step-4 card, also run the public CI's semgrep, architecture-invariant, and type-diagnostic checks on the tag (the pipeline does not): `semgrep --config p/python --config p/secrets --config p/github-actions --timeout 30 --error --skip-unknown-extensions src tools scripts .github packaging`, `$PY tools/check_architecture_invariants.py --final --require-zero-sys-path`, and `uvx ty check --output-format concise src/brain` (must report `<= 19` diagnostics; `check_architecture_invariants.py` alone only reads the existing `.type-exceptions` file and does not run `ty`). A finding in any of them is a stop. *Why:* v0.20.50–v0.20.53 went public with a red semgrep check, and v0.26.1 and v0.27.0 went public with `lint.yml` red on `> 19` type diagnostics.
 
 - **Contamination hits** — scrub the named class in the tracked files,

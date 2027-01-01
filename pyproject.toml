@@ -26,7 +26,7 @@ dependencies = [
     "tokenizers>=0.15,<1.0",
     "numpy>=1.24,<3",
     "sqlite-vec>=0.1.6",
-    "huggingface-hub>=0.20,<2",
+    "huggingface-hub>=0.20,<3",
     "cryptography>=49,<51",
     "PyYAML>=6",
     "regex>=2023.0.0",
@@ -86,7 +86,7 @@ corporate = [
     "tokenizers>=0.15,<1.0",
     "numpy>=1.24,<3",
     "sqlite-vec>=0.1.6",
-    "huggingface-hub>=0.20,<2",
+    "huggingface-hub>=0.20,<3",
     "cryptography>=49,<51",
     "PyYAML>=6",
 ]
